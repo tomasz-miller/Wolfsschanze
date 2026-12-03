@@ -552,6 +552,57 @@ describe('narrow corridors, path drops and alerted facing (fix round 2)', () => 
     });
   });
 
+  it('patrols knotted at a room mouth, the higher id just off its end waypoint, get moving again (fix round 3)', () => {
+    // Replay of a knot seen on ROOMS: the lower id heads into the east room along row 2; the higher id has just left
+    // its end waypoint (17.5,3.5) for the corridor and is still in that waypoint's tile. Their circles touch.
+    const w = mk(
+      ROOMS,
+      [
+        { type: 'enemy', kind: 'guard', x: 1.5, y: 2.5, facing: 'E', patrol: [{ x: 17.5, y: 2.5 }, { x: 1.5, y: 2.5 }] },
+        { type: 'enemy', kind: 'guard', x: 17.5, y: 3.5, facing: 'W', patrol: [{ x: 2.5, y: 3.5 }, { x: 17.5, y: 3.5 }] },
+      ],
+      { x: 1, y: 5 },
+    );
+    const [lo, hi] = w.enemies;
+    lo!.pos = { x: 16.81, y: 2.5 }; // heading for (17.5,2.5), walking the loop backwards
+    lo!.patrolDir = -1;
+    lo!.patrolIdx = 0;
+    hi!.pos = { x: 17.05, y: 3.05 }; // heading for (2.5,3.5), one step off (17.5,3.5)
+    hi!.patrolDir = -1;
+    hi!.patrolIdx = 0;
+    lo!.path = [{ x: 17.5, y: 2.5 }];
+    hi!.path = [{ x: 16.5, y: 2.5 }];
+    for (let x = 15.5; x > 3; x--) hi!.path.push({ x, y: 2.5 });
+    hi!.path.push({ x: 2.5, y: 3.5 });
+    // Already held up by each other, out of phase: the higher id has waited longer.
+    lo!.blocked = 0.3;
+    lo!.blockedBy = hi!.id;
+    lo!.repath = 0.2;
+    hi!.blocked = 0.72;
+    hi!.blockedBy = lo!.id;
+    expect(dist(lo!.pos, hi!.pos)).toBeGreaterThanOrEqual(2 * ENEMY_RADIUS);
+    const start = w.enemies.map((e) => ({ ...e.pos }));
+    const freedAt = [-1, -1];
+    const still = [0, 0];
+    let longestStill = 0;
+    for (let i = 0; i < 60 * 60; i++) {
+      run(w, 1);
+      expect(dist(lo!.pos, hi!.pos)).toBeGreaterThanOrEqual(2 * ENEMY_RADIUS - 1e-6);
+      for (const [k, e] of w.enemies.entries()) {
+        expect(e.state).toBe('patrol');
+        if (freedAt[k]! < 0 && dist(e.pos, start[k]!) > 0.05) freedAt[k] = i;
+        still[k] = e.moved ? 0 : still[k]! + 1;
+        longestStill = Math.max(longestStill, still[k]!);
+      }
+    }
+    // Both move again within about 2 s, and nobody stands still for more than 3 s over the next minute.
+    for (const t of freedAt) {
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThanOrEqual(60 * 2);
+    }
+    expect(longestStill).toBeLessThanOrEqual(60 * 3);
+  });
+
   it('dropping the path at a closed locked door clears the jam state', () => {
     const LOCKED = ['############', '#....B.....#', '############', '#.##########', '############'];
     const w = mk(

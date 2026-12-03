@@ -87,8 +87,9 @@ function startChase(e: Enemy): void {
  * Called when `e` has been held up by another enemy for longer than BLOCKED_REPATH_TIME. Looks for a path to `goal`
  * that treats the blocker's tile as a wall. Without one, in a mutual jam (both hold each other up) between two patrols
  * one of them turns round (see canTurnRound); otherwise the enemy with the higher id gives way and the other waits for
- * it. A blocker counts as jammed only while it is itself pushing (see isPushing), never on a leftover `blockedBy`. Returns true when `e` is stuck: no way around and no jam to wait out.
- * Waits (returns false) while the repath timer has not run out.
+ * it. A blocker counts as jammed only while it is itself pushing (see isPushing), never on a leftover `blockedBy`.
+ * Returns true when `e` is stuck: no way around and no jam to wait out. Waits (returns false) while the repath timer
+ * has not run out.
  */
 function unblock(world: World, e: Enemy, goal: Vec2): boolean {
   if (e.repath > 0) return false;
@@ -107,7 +108,9 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
   if (b.blockedBy === e.id && isPushing(b)) {
     if (e.state === 'patrol' && b.state === 'patrol') {
       // Head-on patrols with no way round (R11l): one of them turns round instead of backing off, the higher id
-      // if it can, otherwise the lower id. The other waits, marked as held up, until the way is clear.
+      // if it can, otherwise the lower id. The other waits, marked as held up, until the way is clear. If neither
+      // can turn (a single-waypoint patrol against one parked at its route end, say), the give-way below still runs
+      // between the two patrols.
       const [hi, lo] = e.id > b.id ? [e, b] : [b, e];
       const turner = canTurnRound(hi) ? hi : canTurnRound(lo) ? lo : undefined;
       if (turner === e) {
@@ -141,11 +144,11 @@ function waypointBehind(e: Enemy): number {
 }
 
 /**
- * A patrol can turn round if it has more than one waypoint and the waypoint behind it is not in the tile it stands
- * in (at the end of its route there is nowhere to turn back to).
+ * A patrol can turn round if it has more than one waypoint and is not standing on the waypoint behind it (parked at
+ * the end of its route there is nowhere to turn back to). One that has just left that waypoint can still turn.
  */
 function canTurnRound(e: Enemy): boolean {
-  return e.patrol.length > 1 && !sameTile(e.pos, e.patrol[waypointBehind(e)]!);
+  return e.patrol.length > 1 && dist(e.pos, e.patrol[waypointBehind(e)]!) > ARRIVE_EPS;
 }
 
 /** Reverses the patrol direction, heads for the waypoint behind and plans again on the next tick. */
