@@ -9,11 +9,11 @@ export const PALETTE: readonly [number, number, number][] = [
   [92, 98, 88], // 3 uniform mid
   [62, 68, 64], // 4 uniform dark
   [38, 46, 42], // 5 helmet dark
-  [60, 72, 64], // 6 helmet mid
-  [112, 128, 114], // 7 helmet highlight
-  [226, 188, 156], // 8 skin light
-  [192, 150, 120], // 9 skin mid
-  [120, 84, 72], // 10 skin shadow
+  [58, 68, 62], // 6 helmet mid
+  [94, 108, 98], // 7 helmet highlight (dull)
+  [212, 188, 166], // 8 skin light (pale, neutral)
+  [170, 144, 124], // 9 skin mid
+  [98, 78, 70], // 10 skin shadow
   [74, 46, 30], // 11 belt / leather
   [102, 68, 42], // 12 leather highlight
   [196, 176, 92], // 13 buckle brass

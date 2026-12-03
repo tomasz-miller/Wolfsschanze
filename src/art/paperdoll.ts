@@ -215,61 +215,99 @@ const GROUND = 46;
 // Head
 // ---------------------------------------------------------------------------------------------
 
-/** Helmet dome with a flared rim, centred on column boundary `cx`; `face` selects front/back/side details. */
+/**
+ * Plain M35-style steel helmet on a stern face. Front/back are centred on column boundary 16 + dx, the side view
+ * (facing screen-right) on 15 + dx. Dome ~1 px wider than the head, sitting low over the brow with a short visor,
+ * and a flared skirt that comes down over the ears and nape. `pain` opens the mouth and squeezes the eyes.
+ */
 function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void {
   if (view === 'side') {
     const cx = 15 + dx;
-    u.rect(cx - 4, 17, 4, 2, t.sD); // neck
-    u.ellipse(cx, 8.5, 7.5, 6, t.h); // dome
-    u.rect(cx - 5, 11, 5, 4, t.hD); // neck guard
-    u.rect(cx + 1, 11, 6, 5, t.sL); // face
-    u.rect(cx + 1, 11, 6, 1, t.sD); // shadow under the rim
-    u.rect(cx + 6, 12, 1, 4, t.s); // jaw shade
-    u.set(cx + 7, 13, t.s); // nose
-    u.set(cx + 7, 12, t.sL);
-    u.set(cx + 4, 12, t.eye);
-    u.rect(cx + 2, 16, 4, 1, t.s); // chin
-    if (pain) u.rect(cx + 4, 15, 2, 2, t.mouth);
-    else u.set(cx + 4, 14, t.sD);
+    u.rect(cx - 3, 16, 4, 3, t.sD); // neck
+    // face profile, rows 10..17
+    u.rect(cx + 1, 10, 5, 2, t.sL);
+    u.rect(cx + 1, 12, 6, 1, t.sL);
+    u.rect(cx + 1, 13, 7, 1, t.sL); // nose tip at cx + 7
+    u.rect(cx + 1, 14, 6, 2, t.sL);
+    u.rect(cx + 1, 16, 5, 1, t.sL);
+    u.rect(cx + 2, 17, 4, 1, t.s); // chin
+    u.rect(cx + 1, 11, 6, 1, t.sD); // shadow under the visor
+    u.rect(cx + 1, 14, 1, 3, t.s); // cheek away from the light
+    u.set(cx + 7, 14, t.sD); // shadow under the nose
+    u.set(cx + 6, 14, t.sD);
+    u.rect(cx + 4, 12, 2, 1, t.eye); // eye slit
+    if (pain) {
+      u.rect(cx + 4, 15, 2, 2, t.mouth);
+      u.set(cx + 4, 12, t.eye);
+    } else {
+      u.rect(cx + 4, 16, 3, 1, t.sD); // flat mouth
+    }
     u.set(cx - 1, 13, t.s); // ear
-    u.line(cx - 1, 11, cx + 2, 16, t.hD); // chin strap
-    u.ellipse(cx + 2, 10, 9.5, 2, t.hD); // flared rim
-    u.line(cx - 2, 4, cx + 1, 2, t.hL);
-    u.set(cx - 4, 5, t.hL);
-    u.set(cx - 5, 6, t.hL);
-    u.rect(cx - 6, 8, 3, 1, t.hL);
-    u.line(cx + 5, 3, cx + 6, 5, t.hD);
+    u.set(cx - 1, 14, t.s);
+    // helmet: dome, short visor and a skirt whose lower edge slopes down and back over the neck
+    for (let y = 2; y <= 16; y++) {
+      for (let x = cx - 8; x <= cx + 7; x++) {
+        const rim = 9 + Math.round(((cx + 7 - x) * 6) / 15);
+        const dx2 = (x + 0.5 - (cx - 0.5)) / 6.5;
+        const dy2 = (y + 0.5 - 7.5) / 5.7;
+        const inDome = dx2 * dx2 + dy2 * dy2 <= 1;
+        const inSkirt = y >= 9 && x >= cx - 8 && x <= cx + 5;
+        const visor = x >= cx + 6 && y >= 8 && y <= 9;
+        if (y > rim || !(inDome || inSkirt || visor)) continue;
+        u.set(x, y, y >= rim - (x >= cx + 6 ? 1 : 0) ? t.hD : x <= cx - 5 && y >= 4 ? t.hD : t.h);
+      }
+    }
+    u.line(cx, 13, cx + 3, 17, t.hD); // chin strap
+    u.set(cx + 1, 3, t.hL); // dull highlight on the upper front of the dome
+    u.set(cx + 2, 4, t.hL);
     return;
   }
   const cx = 16 + dx;
-  u.rect(cx - 2, 17, 4, 2, t.sD); // neck
-  u.ellipse(cx, 8.5, 7.5, 6, t.h); // dome
+  u.rect(cx - 2, 18, 4, 2, t.sD); // neck
+  u.ellipse(cx, 7.8, 6, 6, t.h); // dome
+  u.rect(cx - 6, 8, 12, 2, t.h);
   if (view === 'front') {
-    u.rect(cx - 5, 11, 10, 5, t.sL); // face
-    u.rect(cx + 3, 12, 2, 4, t.s); // shade on the right cheek
-    u.rect(cx - 4, 16, 8, 1, t.s); // chin
-    u.rect(cx - 5, 11, 10, 1, t.sD); // shadow under the rim
-    u.set(cx - 3, 12, t.eye);
-    u.set(cx + 2, 12, t.eye);
-    u.set(cx - 3, 13, pain ? t.eye : t.sD); // brow / squint
-    u.set(cx + 2, 13, pain ? t.eye : t.sD);
-    u.set(cx, 13, t.s); // nose
-    u.set(cx, 14, t.s);
-    u.rect(cx - 1, 15, 2, pain ? 2 : 1, pain ? t.mouth : t.sD); // mouth
-    u.rect(cx - 5, 12, 1, 5, t.hD); // chin straps
-    u.rect(cx + 4, 12, 1, 5, t.hD);
+    u.rect(cx - 4, 10, 8, 7, t.sL); // face
+    u.rect(cx - 3, 17, 6, 1, t.sL); // angular jaw, narrowing to the chin
+    u.rect(cx - 2, 17, 4, 1, t.s);
+    u.rect(cx + 2, 12, 2, 5, t.s); // cheek away from the light
+    u.rect(cx - 4, 11, 8, 1, t.sD); // shadow band under the rim
+    u.rect(cx - 4, 12, 2, 1, t.eye); // eye slits
+    u.rect(cx + 2, 12, 2, 1, t.eye);
+    u.set(cx - 4, 11, pain ? t.eye : t.sD);
+    u.set(cx + 3, 11, pain ? t.eye : t.sD);
+    u.set(cx - 1, 13, t.s); // nose
+    u.set(cx, 13, t.s);
+    u.set(cx, 14, t.sD); // shadow under the nose
+    if (pain) {
+      u.rect(cx - 1, 15, 2, 2, t.mouth);
+    } else {
+      u.rect(cx - 1, 16, 3, 1, t.sD); // flat mouth
+    }
+    // skirt: down along the temples to mouth level with a slight outward kick
+    u.rect(cx - 6, 10, 2, 6, t.h);
+    u.rect(cx + 4, 10, 2, 6, t.hD);
+    u.set(cx - 7, 15, t.hD);
+    u.set(cx + 6, 15, t.hD);
+    u.rect(cx - 6, 15, 2, 1, t.hD);
+    u.rect(cx + 4, 15, 2, 1, t.hD);
+    u.rect(cx - 6, 10, 12, 1, t.hD); // dark underside of the visor
+    u.set(cx - 4, 16, t.hD); // chin strap along the jaw
+    u.set(cx - 3, 17, t.hD);
+    u.set(cx + 3, 16, t.hD);
+    u.set(cx + 2, 17, t.hD);
   } else {
-    u.rect(cx - 5, 11, 10, 3, t.hD); // neck guard
-    u.rect(cx - 4, 14, 8, 3, t.sD); // nape
-    u.rect(cx - 4, 14, 8, 1, t.hD);
+    u.rect(cx - 6, 10, 12, 6, t.h); // skirt over the back of the head
+    u.rect(cx - 6, 14, 12, 2, t.hD);
+    u.rect(cx - 7, 15, 14, 1, t.hD); // flared lower edge
+    u.rect(cx - 6, 10, 12, 1, t.hD);
+    u.rect(cx - 3, 16, 6, 2, t.sD); // nape
+    u.rect(cx - 3, 17, 6, 1, t.hD);
   }
-  u.ellipse(cx, 10, 9.5, 2, t.hD); // flared rim
-  u.line(cx - 5, 4, cx - 2, 3, t.hL);
-  u.set(cx - 6, 5, t.hL);
-  u.set(cx - 7, 6, t.hL);
-  u.rect(cx - 7, 8, 2, 1, t.hL);
-  u.rect(cx + 5, 5, 2, 3, t.hD);
-  u.set(cx + 4, 4, t.hD);
+  u.set(cx - 3, 3, t.hL); // dull highlight on the upper front of the dome
+  u.set(cx - 2, 3, t.hL);
+  u.set(cx - 4, 4, t.hL);
+  u.rect(cx + 4, 4, 2, 4, t.hD);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -573,12 +611,12 @@ function deathFrame(cv: Canvas, t: Tones, stage: 0 | 1 | 2 | 3, view: DollView):
     g.rect(2, 41, 3, 3, t.sL);
     g.limb(13, 29, 7, 24, 3, t.u);
     g.rect(4, 21, 3, 3, t.sL);
-    g.ellipse(8, 31, 6, 5.5, t.h); // helmet, tilted back
-    g.ellipse(11, 35, 3.5, 3, t.sL);
-    g.set(11, 35, t.eye);
-    g.set(13, 35, t.eye);
-    g.rect(9, 38, 4, 1, t.sD);
-    g.ellipse(10, 33, 6, 1.5, t.hD);
+    g.ellipse(8, 31, 5.5, 5.5, t.h); // helmet, tilted back
+    g.ellipse(11, 35, 3, 3, t.sL);
+    g.rect(10, 35, 3, 1, t.eye); // eye slit
+    g.rect(10, 38, 3, 1, t.sD); // flat mouth
+    g.limb(6, 33, 12, 33, 2, t.hD); // visor edge
+    g.limb(4, 34, 5, 38, 2, t.hD); // skirt flaring behind the head
     g.line(4, 28, 7, 26, t.hL);
     // rifle flying out of the hands
     g.limb(3, 17, 9, 14, 2, t.m);
@@ -600,13 +638,14 @@ function deathFrame(cv: Canvas, t: Tones, stage: 0 | 1 | 2 | 3, view: DollView):
   cv.rect(28, 41, 4, 1, t.bootsL);
   cv.rect(29, 45, 3, 2, t.boots);
   cv.rect(12, 43, 3, 3, t.sD); // neck
-  cv.ellipse(7, 43, 6, 5, t.h); // helmet, top-down
-  cv.rect(4, 39, 5, 1, t.hL);
-  cv.set(3, 41, t.hL);
-  cv.rect(11, 41, 4, 5, t.sL); // face turned up
-  cv.set(12, 42, t.eye);
-  cv.set(12, 44, t.sD);
-  cv.ellipse(8, 42, 4, 2, t.hD);
+  cv.ellipse(7, 43, 5.5, 4.5, t.h); // helmet, top-down
+  cv.rect(2, 40, 2, 7, t.hD); // flared skirt at the back
+  cv.rect(4, 39, 4, 1, t.hL);
+  cv.rect(11, 40, 2, 7, t.hD); // visor edge
+  cv.rect(13, 41, 2, 5, t.sL); // face turned up
+  cv.set(13, 42, t.eye);
+  cv.set(13, 44, t.eye);
+  cv.set(14, 45, t.sD);
   cv.limb(17, 44, 21, 46, 3, t.uL); // arm along the body
   cv.rect(21, 45, 3, 2, t.sL);
   // rifle lying on the floor in front of the body
