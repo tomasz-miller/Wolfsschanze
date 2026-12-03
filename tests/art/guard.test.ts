@@ -56,6 +56,15 @@ describe('guard sprite set', () => {
     }
   });
 
+  it('guard helmet top row is the same in every upright view', () => {
+    const firstRow = (f: Sprite): number => {
+      for (let y = 0; y < f.h; y++) if (opaqueInRow(f, y) > 0) return y;
+      return -1;
+    };
+    const tops = (['front', 'side', 'back'] as const).flatMap((v) => g.views[v].map(firstRow));
+    expect(new Set(tops).size).toBe(1);
+  });
+
   it('walk frames differ from the standing frame', () => {
     for (const v of ['front', 'side', 'back'] as const) {
       const [stand, walk] = [g.views[v][0]!, g.views[v][1]!];

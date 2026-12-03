@@ -249,7 +249,7 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
       for (let x = cx - 8; x <= cx + 7; x++) {
         const rim = 9 + Math.round(((cx + 7 - x) * 6) / 15);
         const dx2 = (x + 0.5 - (cx - 0.5)) / 6.5;
-        const dy2 = (y + 0.5 - 7.5) / 5.7;
+        const dy2 = (y + 0.5 - 8.7) / 4.7;
         const inDome = dx2 * dx2 + dy2 * dy2 <= 1;
         const inSkirt = y >= 9 && x >= cx - 8 && x <= cx + 5;
         const visor = x >= cx + 6 && y >= 8 && y <= 9;
@@ -258,8 +258,8 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
       }
     }
     u.line(cx, 13, cx + 3, 17, t.hD); // chin strap
-    u.set(cx + 1, 3, t.hL); // dull highlight on the upper front of the dome
-    u.set(cx + 2, 4, t.hL);
+    u.set(cx + 1, 5, t.hL); // dull highlight on the upper front of the dome
+    u.set(cx + 2, 6, t.hL);
     return;
   }
   const cx = 16 + dx;
@@ -310,7 +310,7 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
     u.rect(cx - 6, 14, 12, 2, t.hD);
     u.rect(cx - 7, 15, 14, 1, t.hD); // flared lower edge
     u.rect(cx - 6, 10, 12, 1, t.hD);
-    u.rect(cx - 5, 16, 10, 1, t.hD); // skirt continues lower at the nape
+    u.rect(cx - 4, 16, 8, 1, t.hD); // skirt continues lower at the nape, tapering
     u.rect(cx - 3, 17, 6, 1, t.sD);
   }
   u.set(cx - 2, 5, t.hL); // dull highlight, upper left of the dome
