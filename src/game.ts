@@ -6,13 +6,16 @@ import { FlashTracker } from './render/lighting';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
 import { parseLevel } from './level/parse';
-import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from './sim/world';
+import { loadoutFromSearch } from './dev/loadout';
+import { createWorld, step, takeEvents } from './sim/world';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 const overlay = document.getElementById('overlay');
 if (!canvas || !overlay) throw new Error('#game canvas or #overlay not found');
 
 const SENSITIVITY = 1;
+/** `?give=all` starts (and restarts) with every weapon and full ammo. */
+const LOADOUT = loadoutFromSearch(window.location.search);
 
 document.body.style.cssText = 'margin:0;background:#000;overflow:hidden;';
 canvas.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);image-rendering:pixelated;';
@@ -29,7 +32,7 @@ resize();
 
 // Parsed once: the renderer caches the light bake per level object, so a restart reuses it.
 const level = parseLevel(TEST_LEVEL);
-let world = createWorld(level, 1, DEFAULT_LOADOUT);
+let world = createWorld(level, 1, LOADOUT);
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
 let flashes = new FlashTracker();
@@ -46,7 +49,7 @@ function setPaused(p: boolean): void {
 setPaused(true);
 
 function restartLevel(): void {
-  world = createWorld(level, 1, DEFAULT_LOADOUT);
+  world = createWorld(level, 1, LOADOUT);
   flashes = new FlashTracker();
   sink.loop('siren', false);
   footsteps.reset();

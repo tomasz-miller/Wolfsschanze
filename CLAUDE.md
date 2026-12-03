@@ -25,13 +25,15 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 `?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every sprite frame zoomed, on grey and dark backgrounds, and at several light levels.
 
+`?give=all` (`http://localhost:5173/?give=all`) starts the game, and every restart, with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`). Without it the world uses `DEFAULT_LOADOUT` (knife and pistol).
+
 ## Architecture
 
 **Entry and loop.**
 - `src/main.ts` only dispatches: it loads `dev/spriteSheet.ts` for `?dev=sprites` and `game.ts` otherwise.
 - `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the pause overlay and the temporary "Level complete. Click to restart" screen. The real summary screen comes in Task 18.
 - The loop is a fixed 60 Hz step (`core/fixedStep.ts`, `DT = 1/60`, max 5 steps per frame).
-- Input is read lazily on the first sim step of a frame, so frames with zero steps drop nothing. Space (`use`) is edge-triggered.
+- Input is read lazily on the first sim step of a frame, so frames with zero steps drop nothing. Space (`use`) is edge-triggered. Left click sets both `fire` (held, for automatic weapons) and the edge-triggered `firePressed`; single-shot weapons buffer one press that arrives during cooldown (`Player.firePending`).
 
 **Simulation (`src/sim`, `src/level`) is deterministic and pure.**
 - No DOM, `Math.random`, `Date.now` or `performance.now`. All randomness comes from the world's seeded `Rng` (mulberry32).
