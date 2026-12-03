@@ -388,9 +388,9 @@ export function applyFogPass(fb: Framebuffer, cam: Camera, lights: readonly Fram
   }
 }
 
-/** Bulb core + soft additive halo around every lit lamp, occluded by wall depth, dimmed by fog. */
+/** Bulb core + soft additive halo around every lit lamp, occluded by wall depth and sprite pixels, dimmed by fog. */
 export function drawLampGlows(fb: Framebuffer, cam: Camera, lights: readonly FrameLight[]): void {
-  const { w, rgb, depth } = fb;
+  const { w, rgb, depth, spriteDepth } = fb;
   const invDet = 1 / (cam.planeX * cam.dirY - cam.dirX * cam.planeY);
   for (let k = 0; k < lights.length; k++) {
     const l = lights[k]!;
@@ -423,6 +423,7 @@ export function drawLampGlows(fb: Framebuffer, cam: Camera, lights: readonly Fra
         const ddy = py + 0.5 - sy;
         const d = Math.sqrt(ddx * ddx + ddy * ddy);
         if (d > R) continue;
+        if (spriteDepth[py * w + px]! < tY) continue;
         const i = (py * w + px) * 3;
         if (d < rc) {
           rgb[i] = coreR;

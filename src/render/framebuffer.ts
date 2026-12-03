@@ -16,6 +16,8 @@ export interface Framebuffer {
   depth: Float32Array;
   /** Euclidean camera distance of every written pixel (perpendicular distance times ray length). */
   pixDist: Float32Array;
+  /** Perpendicular camera distance of the nearest opaque sprite pixel, w*h; Infinity where no sprite was drawn. Reset by drawSprites. */
+  spriteDepth: Float32Array;
 }
 
 export function createFramebuffer(w: number, h: number): Framebuffer {
@@ -26,5 +28,6 @@ export function createFramebuffer(w: number, h: number): Framebuffer {
     out: new Uint32Array(w * h),
     depth: new Float32Array(w),
     pixDist: new Float32Array(w * h),
+    spriteDepth: new Float32Array(w * h).fill(Infinity),
   };
 }

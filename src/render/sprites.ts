@@ -66,7 +66,8 @@ interface Projected {
 /**
  * Depth-tested, lit sprite pass. Same projection as walls (column from cameraX in -1..1, height
  * VIEW_H / perpDist, horizon at VIEW_H/2), so feet sit on the floor. Far to near; palette index 0 is transparent;
- * a column is skipped where a wall is nearer than the sprite. Writes fb.pixDist so the fog pass covers sprites.
+ * a column is skipped where a wall is nearer than the sprite. Writes fb.pixDist so the fog pass covers sprites,
+ * and fb.spriteDepth (reset here each frame) so lamp glows behind a sprite are hidden.
  */
 export function drawSprites(
   fb: Framebuffer,
@@ -74,7 +75,9 @@ export function drawSprites(
   cam: Camera,
   sampleLight: (x: number, y: number) => [number, number, number],
 ): void {
-  const { w, rgb, pixDist, depth } = fb;
+  const { w, rgb, pixDist, depth, spriteDepth } = fb;
+  // Reset every frame, also when there are no sprites, so lamp glows never see stale occluders.
+  spriteDepth.fill(Infinity);
   const invDet = 1 / (cam.planeX * cam.dirY - cam.dirX * cam.planeY);
   const half = VIEW_H / 2;
 
@@ -128,6 +131,7 @@ export function drawSprites(
         const p = y * w + x;
         const i = p * 3;
         pixDist[p] = dist;
+        spriteDepth[p] = ty;
         rgb[i] = PAL_R[idx]! * lr;
         rgb[i + 1] = PAL_G[idx]! * lg;
         rgb[i + 2] = PAL_B[idx]! * lb;
