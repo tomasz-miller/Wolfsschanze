@@ -40,7 +40,8 @@ export type ShadeFn = (
   out: Float32Array,
 ) => void;
 
-const PLANE_LEN = 0.66;
+/** Length of the camera plane vector: the screen half-width at distance 1 (FOV of about 67 degrees). */
+export const PLANE_LEN = 0.66;
 
 export function cameraFromPlayer(p: Player): Camera {
   const dirX = Math.cos(p.angle);

@@ -2,6 +2,7 @@ import { createGameLoop } from './platform/loop';
 import { createInput } from './platform/input';
 import { computeViewport } from './platform/viewport';
 import { CanvasRenderer } from './render/canvasRenderer';
+import { HitConfirm } from './render/crosshair';
 import { FlashTracker } from './render/lighting';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
@@ -36,6 +37,7 @@ let world = createWorld(level, 1, LOADOUT);
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
 let flashes = new FlashTracker();
+let hits = new HitConfirm();
 const sink = createWebAudioSink();
 const footsteps = createFootsteps();
 
@@ -53,6 +55,7 @@ setPaused(true);
 function restartLevel(): void {
   world = createWorld(level, 1, LOADOUT);
   flashes = new FlashTracker();
+  hits = new HitConfirm();
   sink.loop('siren', false);
   footsteps.reset();
   ended = null;
@@ -88,6 +91,7 @@ const loop = createGameLoop({
       step(world, cmd);
       const events = takeEvents(world);
       flashes.trackFlashes(events, world.tick);
+      hits.track(events);
       routeEvents(events, world, sink);
       footsteps.update(world, sink);
     }
@@ -98,7 +102,7 @@ const loop = createGameLoop({
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     }
   },
-  render: (_alpha, t) => renderer.render(world, t, flashes.activeDynLights(world.tick)),
+  render: (_alpha, t) => renderer.render(world, t, flashes.activeDynLights(world.tick), hits.sample(t)),
   isPaused: () => paused,
 });
 loop.start();

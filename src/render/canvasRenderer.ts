@@ -5,6 +5,8 @@ import type { ParsedLevel } from '../level/parse';
 import type { World } from '../sim/types';
 import { bakeLighting } from './bake';
 import type { Baked } from './bake';
+import { drawCrosshair } from './crosshair';
+import type { HitMark } from './crosshair';
 import { HUD_H, SCREEN_H, SCREEN_W, VIEW_H, createFramebuffer } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { applyFogPass, drawLampGlows, frameLights, makeShade, scatterLights } from './lighting';
@@ -17,7 +19,7 @@ import { buildTextures } from './textures';
 import { WeaponBob, drawWeaponView } from './weaponView';
 
 export interface Renderer {
-  render(world: World, timeSec: number, dyn?: readonly DynLight[]): void;
+  render(world: World, timeSec: number, dyn?: readonly DynLight[], hit?: HitMark | null): void;
 }
 
 /** First-person weapon for renderView: its sprites and the renderer-owned bob state. */
@@ -26,9 +28,14 @@ export interface WeaponViewInput {
   bob: WeaponBob;
 }
 
+/** Crosshair for renderView: the hit confirm to show on it, if any. */
+export interface CrosshairInput {
+  hit: HitMark | null;
+}
+
 /**
  * The world part of a frame: geometry+shading -> sprites -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
- * (view rows only). Without `weapon` no weapon is drawn.
+ * -> crosshair (view rows only). Without `weapon` no weapon is drawn; without `crosshair` no crosshair.
  */
 export function renderView(
   fb: Framebuffer,
@@ -40,6 +47,7 @@ export function renderView(
   gamma: number,
   art: SpriteArt,
   weapon?: WeaponViewInput,
+  crosshair?: CrosshairInput,
 ): void {
   const shade = makeShade(world, baked, dyn, timeSec);
   drawWorldGeometry(fb, world, tex, shade);
@@ -54,6 +62,8 @@ export function renderView(
     drawWeaponView(fb, world, weapon.art, sampleLight(pos.x, pos.y), weapon.bob.update(pos.x, pos.y, timeSec));
   }
   postProcess(fb, gamma);
+  // After the pack: drawn straight into the output for the weapon in hand, so it stays crisp.
+  if (crosshair) drawCrosshair(fb, world.player.current, crosshair.hit);
 }
 
 const HUD_PLACEHOLDER = 0xff1a1414; // ABGR
@@ -69,6 +79,8 @@ export class CanvasRenderer implements Renderer {
   private bakedFor: { level: ParsedLevel; baked: Baked } | null = null;
   /** Brightness exponent for postProcess (1 = neutral); an options slider sets it later. */
   gamma = 1;
+  /** Draws the crosshair (and its hit confirm) when true; an options toggle sets it later. */
+  crosshair = true;
 
   constructor(canvas: HTMLCanvasElement) {
     canvas.width = SCREEN_W;
@@ -92,9 +104,10 @@ export class CanvasRenderer implements Renderer {
     return this.bakedFor.baked;
   }
 
-  render(world: World, timeSec: number, dyn: readonly DynLight[] = []): void {
+  render(world: World, timeSec: number, dyn: readonly DynLight[] = [], hit: HitMark | null = null): void {
     const { fb } = this;
-    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon);
+    const crosshair = this.crosshair ? { hit } : undefined;
+    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon, crosshair);
     fb.out.fill(HUD_PLACEHOLDER, HUD_START, HUD_START + HUD_H * SCREEN_W);
     this.ctx.putImageData(this.image, 0, 0);
   }
