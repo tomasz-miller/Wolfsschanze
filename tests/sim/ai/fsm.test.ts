@@ -3,6 +3,7 @@ import type { Vec2 } from '../../../src/core/math';
 import { createRng } from '../../../src/core/rng';
 import { parseLevel } from '../../../src/level/parse';
 import type { LevelObject, LevelSource } from '../../../src/level/types';
+import { lineOfSight } from '../../../src/sim/ai/perception';
 import { hashWorld } from '../../../src/sim/hash';
 import {
   CHASE_HOLD_DIST,
@@ -456,5 +457,156 @@ describe('blocked paths and stale jam state (fix round 1)', () => {
         expect(e.angle).toBeCloseTo(Math.atan2(w.player.pos.y - e.pos.y, w.player.pos.x - e.pos.x), 12);
       }
     }
+  });
+});
+
+describe('narrow corridors, path drops and alerted facing (fix round 2)', () => {
+  const dist = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y);
+
+  // Two 3x3 rooms joined by a 12-tile, one-tile-wide corridor on row 2; the player is sealed in a pocket at (1,5).
+  const ROOMS = [
+    '####################',
+    '#...############...#',
+    '#..................#',
+    '#...############...#',
+    '####################',
+    '#.##################',
+    '####################',
+  ];
+
+  /** Each guard patrols between the two rooms at the ends of the corridor; they meet head-on in the corridor. */
+  function roomPatrols(): World {
+    return mk(
+      ROOMS,
+      [
+        { type: 'enemy', kind: 'guard', x: 2.5, y: 1.5, facing: 'E', patrol: [{ x: 17.5, y: 1.5 }, { x: 2.5, y: 1.5 }] },
+        { type: 'enemy', kind: 'guard', x: 17.5, y: 3.5, facing: 'W', patrol: [{ x: 2.5, y: 3.5 }, { x: 17.5, y: 3.5 }] },
+      ],
+      { x: 1, y: 5 },
+    );
+  }
+
+  /** Steps `w` for `ticks`, checking every tick that the guards never overlap, never give way and keep patrolling. */
+  function runPatrols(w: World, ticks: number, onTick: (i: number) => void = () => {}): void {
+    const [a, b] = w.enemies;
+    for (let i = 0; i < ticks; i++) {
+      run(w, 1);
+      expect(dist(a!.pos, b!.pos)).toBeGreaterThanOrEqual(2 * ENEMY_RADIUS - 1e-6);
+      for (const e of [a!, b!]) {
+        expect(e.state).toBe('patrol');
+        expect(e.giveWay).toBe(0);
+      }
+      onTick(i);
+    }
+  }
+
+  it('head-on patrols in a one-tile corridor: the higher id turns round, no give-way, both keep patrolling', () => {
+    const w = roomPatrols();
+    const [a, b] = w.enemies;
+    expect(a!.patrolDir).toBe(1);
+    expect(b!.patrolDir).toBe(1);
+    const reached = [new Set<number>(), new Set<number>()];
+    let turned = false;
+    runPatrols(w, 60 * 40, () => {
+      for (const [k, e] of [a!, b!].entries()) {
+        e.patrol.forEach((p, j) => {
+          if (dist(e.pos, p) < 1e-6) reached[k]!.add(j);
+        });
+      }
+      if (b!.patrolDir === -1) turned = true;
+    });
+    expect(reached[0]!.size).toBeGreaterThanOrEqual(2);
+    expect(reached[1]!.size).toBeGreaterThanOrEqual(2);
+    expect(turned).toBe(true);
+  });
+
+  it('head-on corridor patrols are deterministic', () => {
+    const sim = () => {
+      const w = roomPatrols();
+      run(w, 60 * 40);
+      return hashWorld(w);
+    };
+    expect(sim()).toBe(sim());
+  });
+
+  it('patrols in a corridor closed at both ends never deadlock at its end', () => {
+    // The higher id reaches the end of its route with the lower id behind it and cannot turn back to where it
+    // stands, so the lower id turns round instead (otherwise both would wait for each other for good).
+    const grid = ['################', '#..............#', '################', '#.##############', '################'];
+    const w = mk(
+      grid,
+      [
+        { type: 'enemy', kind: 'guard', x: 1.5, y: 1.5, facing: 'E', patrol: [{ x: 14.5, y: 1.5 }, { x: 1.5, y: 1.5 }] },
+        { type: 'enemy', kind: 'guard', x: 14.5, y: 1.5, facing: 'W', patrol: [{ x: 1.5, y: 1.5 }, { x: 14.5, y: 1.5 }] },
+      ],
+      { x: 1, y: 3 },
+    );
+    const walked = w.enemies.map((e) => e.walk);
+    runPatrols(w, 60 * 40, (i) => {
+      if ((i + 1) % (60 * 5) !== 0) return;
+      // Both guards cover ground in every 5 s window.
+      for (const [k, e] of w.enemies.entries()) {
+        expect(e.walk - walked[k]!).toBeGreaterThan(2);
+        walked[k] = e.walk;
+      }
+    });
+  });
+
+  it('dropping the path at a closed locked door clears the jam state', () => {
+    const LOCKED = ['############', '#....B.....#', '############', '#.##########', '############'];
+    const w = mk(
+      LOCKED,
+      [
+        { type: 'enemy', kind: 'guard', x: 4.5, y: 1.5, facing: 'E', patrol: [{ x: 9.5, y: 1.5 }] },
+        { type: 'enemy', kind: 'guard', x: 1.5, y: 1.5, facing: 'W' },
+      ],
+      { x: 1, y: 3 },
+    );
+    const e = w.enemies[0]!;
+    const d = w.doors[0]!;
+    d.state = 'open';
+    d.open = 1;
+    d.timer = 3;
+    run(w, 1);
+    expect(e.path[0]).toEqual({ x: 5.5, y: 1.5 }); // planned through the open door
+    // The door slams shut while the enemy is marked as held up by enemy 1.
+    d.state = 'closed';
+    d.open = 0;
+    d.timer = 0;
+    e.blocked = 0.5;
+    e.blockedBy = 1;
+    run(w, 1);
+    expect(e.path).toEqual([]);
+    expect(e.blocked).toBe(0);
+    expect(e.blockedBy).toBeUndefined();
+  });
+
+  it('an alerted enemy turns to the player only while it has line of sight', () => {
+    // A pillar at (5,3)-(6,3) to hide the player behind.
+    const grid = ['############', '#..........#', '#..........#', '#....##....#', '#..........#', '############'];
+    const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 1.5, facing: 'W' }], { x: 1, y: 1 });
+    const e = w.enemies[0]!;
+    run(w, 1);
+    expect(e.state).toBe('alerted');
+    const angle0 = e.angle;
+    const seen0 = { ...e.lastSeen! };
+
+    const hidden = { x: 4.5, y: 4.5 };
+    expect(lineOfSight(w, e.pos, hidden)).toBe(false);
+    w.player.pos = { ...hidden };
+    for (let i = 0; i < 3; i++) {
+      run(w, 1);
+      expect(e.state).toBe('alerted');
+      expect(e.angle).toBe(angle0);
+      expect(e.lastSeen).toEqual(seen0);
+    }
+
+    const visible = { x: 3.5, y: 2.5 };
+    expect(lineOfSight(w, e.pos, visible)).toBe(true);
+    w.player.pos = { ...visible };
+    run(w, 1);
+    expect(e.state).toBe('alerted');
+    expect(e.angle).toBeCloseTo(Math.atan2(visible.y - e.pos.y, visible.x - e.pos.x), 12);
+    expect(e.lastSeen).toEqual(visible);
   });
 });

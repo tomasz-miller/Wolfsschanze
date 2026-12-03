@@ -93,6 +93,8 @@ export interface Enemy {
   /** Patrol waypoints as tile centres, walked in a loop. Empty for standing enemies. */
   patrol: Vec2[];
   patrolIdx: number;
+  /** Direction the patrol loop is walked in: 1 in list order, -1 reversed (after turning round in a corridor). */
+  patrolDir: 1 | -1;
   /** Remaining path nodes (tile centres); replaced by a new array on every path search. */
   path: Vec2[];
   /** Where the player was last seen (or reported by a partner). */

@@ -85,9 +85,9 @@ function startChase(e: Enemy): void {
 
 /**
  * Called when `e` has been held up by another enemy for longer than BLOCKED_REPATH_TIME. Looks for a path to `goal`
- * that treats the blocker's tile as a wall. Without one, in a mutual jam (both hold each other up) the enemy with the
- * higher id gives way and the other waits for it; a blocker counts as jammed only while it is itself pushing (see
- * isPushing), never on a leftover `blockedBy`. Returns true when `e` is stuck: no way around and no jam to wait out.
+ * that treats the blocker's tile as a wall. Without one, in a mutual jam (both hold each other up) between two patrols
+ * one of them turns round (see canTurnRound); otherwise the enemy with the higher id gives way and the other waits for
+ * it. A blocker counts as jammed only while it is itself pushing (see isPushing), never on a leftover `blockedBy`. Returns true when `e` is stuck: no way around and no jam to wait out.
  * Waits (returns false) while the repath timer has not run out.
  */
 function unblock(world: World, e: Enemy, goal: Vec2): boolean {
@@ -105,6 +105,20 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
     }
   }
   if (b.blockedBy === e.id && isPushing(b)) {
+    if (e.state === 'patrol' && b.state === 'patrol') {
+      // Head-on patrols with no way round (R11l): one of them turns round instead of backing off, the higher id
+      // if it can, otherwise the lower id. The other waits, marked as held up, until the way is clear.
+      const [hi, lo] = e.id > b.id ? [e, b] : [b, e];
+      const turner = canTurnRound(hi) ? hi : canTurnRound(lo) ? lo : undefined;
+      if (turner === e) {
+        turnRound(e);
+        return false;
+      }
+      if (turner === b) {
+        e.blocked = DT;
+        return false;
+      }
+    }
     // Mutual jam: the higher id backs off; the lower id waits for it and stays marked as held up, so the other
     // side still sees an active jam on its own turn.
     if (e.id > b.id) e.giveWay = GIVE_WAY_TIME;
@@ -112,6 +126,33 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
     return false;
   }
   return true;
+}
+
+/** Index of the waypoint after `i` in the direction the patrol loop is walked. */
+function nextWaypoint(e: Enemy, i: number): number {
+  const n = e.patrol.length;
+  return (((i + e.patrolDir) % n) + n) % n;
+}
+
+/** Index of the waypoint `e` came from: the one it heads for once it turns round. */
+function waypointBehind(e: Enemy): number {
+  const n = e.patrol.length;
+  return (((e.patrolIdx - e.patrolDir) % n) + n) % n;
+}
+
+/**
+ * A patrol can turn round if it has more than one waypoint and the waypoint behind it is not in the tile it stands
+ * in (at the end of its route there is nowhere to turn back to).
+ */
+function canTurnRound(e: Enemy): boolean {
+  return e.patrol.length > 1 && !sameTile(e.pos, e.patrol[waypointBehind(e)]!);
+}
+
+/** Reverses the patrol direction, heads for the waypoint behind and plans again on the next tick. */
+function turnRound(e: Enemy): void {
+  e.patrolIdx = waypointBehind(e);
+  e.patrolDir = e.patrolDir === 1 ? -1 : 1;
+  dropPath(e);
 }
 
 /** True if the enemy is actively trying to move (chasing or patrolling) and is held up or giving way right now. */
@@ -205,11 +246,16 @@ function advance(world: World, e: Enemy, goal: Vec2): boolean {
   return false;
 }
 
-/** Forgets the current path and allows an immediate search for a new one (chase and patrol plan again). */
+/**
+ * Forgets the current path and allows an immediate search for a new one (chase and patrol plan again). Any jam
+ * bookkeeping goes with it (R11m), so an enemy without a path never counts as pushing (see isPushing).
+ */
 function dropPath(e: Enemy): void {
   e.path = [];
   e.repath = 0;
   e.stall = 0;
+  e.blocked = 0;
+  e.blockedBy = undefined;
 }
 
 function patrol(world: World, e: Enemy): void {
@@ -219,7 +265,7 @@ function patrol(world: World, e: Enemy): void {
     let wp = e.patrol[e.patrolIdx]!;
     if (dist(e.pos, wp) <= ARRIVE_EPS) {
       if (n === 1) return;
-      e.patrolIdx = (e.patrolIdx + 1) % n;
+      e.patrolIdx = nextWaypoint(e, e.patrolIdx);
       wp = e.patrol[e.patrolIdx]!;
     }
     if (e.repath > 0) return;
@@ -227,13 +273,13 @@ function patrol(world: World, e: Enemy): void {
     const path = findPath(world, e.pos, wp);
     if (path === null) {
       // Unreachable for now (a locked door, a pushwall in the way): try the next waypoint on a later tick.
-      e.patrolIdx = (e.patrolIdx + 1) % n;
+      e.patrolIdx = nextWaypoint(e, e.patrolIdx);
       return;
     }
     e.path = path.length > 0 ? path : [{ x: wp.x, y: wp.y }];
   }
   if (advance(world, e, e.patrol[e.patrolIdx]!)) {
-    e.patrolIdx = (e.patrolIdx + 1) % n;
+    e.patrolIdx = nextWaypoint(e, e.patrolIdx);
     e.path = [];
   }
 }
@@ -244,7 +290,12 @@ function alerted(world: World, e: Enemy): void {
     startChase(e);
     return;
   }
-  e.angle = angleTo(e.pos, world.player.pos);
+  // Turn to the player only while it is in sight (R11n); otherwise keep facing where it was last seen.
+  const p = world.player.pos;
+  if (lineOfSight(world, e.pos, p)) {
+    e.angle = angleTo(e.pos, p);
+    e.lastSeen = { x: p.x, y: p.y };
+  }
 }
 
 function chase(world: World, e: Enemy): void {

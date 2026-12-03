@@ -42,6 +42,7 @@ function newEnemy(
     stateTime: 0,
     patrol,
     patrolIdx: 0,
+    patrolDir: 1,
     path: [],
     reaction: 0,
     cooldown: 0,
