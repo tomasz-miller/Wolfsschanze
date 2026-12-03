@@ -26,19 +26,30 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-const world = createWorld(parseLevel(TEST_LEVEL), 1, DEFAULT_LOADOUT);
+// Parsed once: the renderer caches the light bake per level object, so a restart reuses it.
+const level = parseLevel(TEST_LEVEL);
+let world = createWorld(level, 1, DEFAULT_LOADOUT);
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
-const flashes = new FlashTracker();
+let flashes = new FlashTracker();
 
+// Temporary until the level summary screen (Task 18): the elevator ends the level here.
+let levelComplete = false;
 let paused = true;
 function setPaused(p: boolean): void {
   paused = p;
-  overlay!.textContent = p ? 'Click to play' : '';
+  overlay!.textContent = !p ? '' : levelComplete ? 'Level complete. Click to restart' : 'Click to play';
 }
 setPaused(true);
 
+function restartLevel(): void {
+  world = createWorld(level, 1, DEFAULT_LOADOUT);
+  flashes = new FlashTracker();
+  levelComplete = false;
+}
+
 canvas.addEventListener('click', () => {
+  if (levelComplete) restartLevel();
   try {
     const r = canvas.requestPointerLock() as unknown;
     if (r instanceof Promise) r.catch(() => undefined);
@@ -62,9 +73,16 @@ window.addEventListener('blur', () => {
 const loop = createGameLoop({
   readCommand: () => input.consumeCommand(SENSITIVITY),
   step: (cmd) => {
-    if (world.status !== 'playing') return;
-    step(world, cmd);
-    flashes.trackFlashes(takeEvents(world), world.tick);
+    if (world.status === 'playing') {
+      step(world, cmd);
+      flashes.trackFlashes(takeEvents(world), world.tick);
+    }
+    if (world.status === 'complete' && !levelComplete) {
+      levelComplete = true;
+      input.onBlur();
+      setPaused(true);
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+    }
   },
   render: (_alpha, t) => renderer.render(world, t, flashes.activeDynLights(world.tick)),
   isPaused: () => paused,
