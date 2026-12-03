@@ -12,7 +12,7 @@ import type { Sprite } from './paperdoll';
  * right hand wraps the raked grip under the rear; long guns get a supporting left hand.
  */
 export const FP_W = 64;
-export const FP_H = 40;
+export const FP_H = 48;
 
 export interface FpWeaponFrames {
   idle: Sprite;
@@ -27,6 +27,7 @@ export const FP_FULLBRIGHT: readonly number[] = [C.flashCore, C.flashMid, C.flas
 
 const SLEEVE = C.belt;
 const SLEEVE_LIGHT = C.beltLight;
+const CUFF = C.beltLight;
 
 type V2 = readonly [number, number];
 /** Gun space: right, up, forward. Right and up are in sprite pixels at the rear plane (forward = 0). */
@@ -97,16 +98,21 @@ class Rig {
   }
 }
 
-/** Jacket sleeve from the wrist to a point past the sprite edge, with a lit upper edge and a turned-back cuff. */
+/**
+ * Jacket sleeve from the wrist at (wx, wy) to a point past the sprite edge: lit upper edge, and a lighter turned-back
+ * cuff at the wrist end with a dark seam on either side so it reads apart from both skin and sleeve.
+ */
 function sleeve(cv: Canvas, wx: number, wy: number, ex: number, ey: number, w: number): void {
-  cv.limb(wx, wy, ex, ey, w, SLEEVE);
-  const o = Math.floor(w / 2);
-  const sx = ex > wx ? 1 : -1;
-  // Lit edge on the side facing up and inwards.
-  cv.line(wx - sx * o + (sx > 0 ? 0 : -1), wy - o, ex - sx * o + (sx > 0 ? 0 : -1), ey - o, SLEEVE_LIGHT);
-  // Cuff: a darker turned-back band with a light seam on the hand side.
-  cv.limb(wx, wy, wx + sx * 3, wy + 3, w, C.woodDark);
-  cv.line(wx - sx * o, wy + o, wx + sx * o, wy - o, SLEEVE_LIGHT);
+  const len = Math.hypot(ex - wx, ey - wy);
+  const ax = (ex - wx) / len;
+  const ay = (ey - wy) / len;
+  const h = w / 2;
+  const at = (along: number, across: number): V2 => [wx + 0.5 + ax * along - ay * across, wy + 0.5 + ay * along + ax * across];
+  poly(cv, [at(3, -h), at(len, -h), at(len, h), at(3, h)], SLEEVE);
+  seg(cv, at(5, h - 2.5), at(len, h - 2.5), SLEEVE_LIGHT); // fold catching the light
+  poly(cv, [at(-0.5, -h - 1), at(3.5, -h - 1), at(3.5, h + 1), at(-0.5, h + 1)], CUFF);
+  seg(cv, at(3.5, -h - 1), at(3.5, h + 1), C.outline);
+  seg(cv, at(-0.9, -h - 1), at(-0.9, h + 1), C.outline);
 }
 
 /** Muzzle flash, painted after the outline so it keeps its own colours. */
@@ -120,38 +126,66 @@ function flash(cv: Canvas, cx: number, cy: number, r: number): void {
   cv.ellipse(cx, cy, r * 0.3, r * 0.3, C.flashCore);
 }
 
-const HAND_KEY = { s: C.skin, l: C.skinLight, d: C.skinShadow, D: C.skinDeep, w: C.wood, W: C.woodDark, k: C.metalDark };
-/** Right hand on a pistol grip, seen from behind and to the left; the thumb (top rows) points forward. */
+const HAND_KEY = {
+  s: C.skin,
+  l: C.skinLight,
+  d: C.skinShadow,
+  D: C.skinDeep,
+  w: C.wood,
+  W: C.woodDark,
+  k: C.metalDark,
+  o: C.outline,
+  c: CUFF,
+  j: SLEEVE,
+  J: SLEEVE_LIGHT,
+};
+
+/**
+ * Right hand and forearm on a pistol grip, seen from behind and to the left, as one piece: thumb forward along the
+ * frame (top rows), index finger into the guard, three fingers round the front strap, the back of the hand over the
+ * backstrap with the grip's heel showing under the little finger, then the wrist, the cuff and the jacket sleeve
+ * running off the bottom edge.
+ */
 const GRIP_HAND = [
-  '..llllllllss....',
-  '.llllllllssss...',
-  '..ddddddddssss..',
-  'lssssssDsssssss.',
-  'ssssssDssssssss.',
-  '.DDDDDDDsssssss.',
-  '.lllsssDsssssss.',
-  '.ssssssDssssssd.',
-  '.DDDDDDDsssssd..',
-  '..llsssDsssssd..',
-  '..sssssDssssd...',
-  '..DDDDDDssssd...',
-  '...lsssDsssd....',
-  '...ssssdssd.....',
-  '...kwwwWdd......',
-  '....kwwW........',
+  '...lllllllls............',
+  '..llllllllllss..........',
+  '..sddddddddllss.........',
+  'lllssssDslllsssd........',
+  'sssssssDssllsssd........',
+  '.DDDDDDDsssssssdd.......',
+  '.lllsssDsssssssdd.......',
+  '.ssssssDssssssddd.......',
+  '.DDDDDDDssssssddd.......',
+  '..llsssDsssssdddD.......',
+  '..sssssDdssssdddD.......',
+  '..DDDDDDddsssddD........',
+  '...lsssDkdlsssdD........',
+  '...ssssdkwdlssdD........',
+  '....ddd.kwWoooooooo.....',
+  '.........wWoccccccco....',
+  '..........ooccccccco....',
+  '...........ooooooooooo..',
+  '...........jjJjjjjjjjj..',
+  '...........jjjJjjjjjjjj.',
+  '............jjjJjjjjjjjj',
+  '............jjjjJjjjjjjjj',
+  '.............jjjjJjjjjjjj',
+  '.............jjjjjJjjjjjjj',
+  '..............jjjjJjjjjjjj',
+  '..............jjjjjJjjjjjjj',
+  '...............jjjjJjjjjjjj',
+  '...............jjjjjJjjjjjj',
 ] as const;
 
 /**
- * Raked grip under the rear of the gun with the right hand around it: index finger inside the trigger guard, three
- * fingers wrapped round the front strap, thumb lying forward along the frame, and the sleeve leaving towards the lower
- * right. `u0` is the underside of the frame, `tf` the front strap.
+ * Draws the grip hand so that its thumb web sits on the backstrap under the rear of the gun, plus the trigger guard
+ * in front of the index finger. `u0` is the underside of the frame, `tf` the front strap.
  */
 function gripHand(g: Rig, u0: number, tf: number): void {
   const cv = g.cv;
   const r = g.p(0, u0, tf - 0.25);
   const ax = Math.round(r[0]) - 9;
   const ay = Math.round(r[1]) - 3;
-  sleeve(cv, ax + 17, ay + 15, ax + 32, ay + 32, 9);
   // Trigger guard: down from the frame in front of the index finger and back to the grip.
   const ga = g.p(0, u0, tf + 0.13);
   seg(cv, ga, [ga[0], ay + 5], C.metalDark);
@@ -166,8 +200,8 @@ function gripHand(g: Rig, u0: number, tf: number): void {
 function knife(stab: boolean): Sprite {
   const cv = new Canvas(FP_W, FP_H);
   // Guard position, blade direction and blade length.
-  const [gx, gy] = stab ? [33, 17] : [38, 24];
-  const [tx, ty] = stab ? [26, 2] : [22, 8];
+  const [gx, gy] = stab ? [33, 23] : [38, 30];
+  const [tx, ty] = stab ? [26, 8] : [22, 14];
   const len = Math.hypot(tx - gx, ty - gy);
   const ax = (tx - gx) / len;
   const ay = (ty - gy) / len;
@@ -176,8 +210,10 @@ function knife(stab: boolean): Sprite {
   const at = (along: number, across: number): V2 => [gx + 0.5 + ax * along + nx * across, gy + 0.5 + ay * along + ny * across];
 
   // Handle and hand: four finger bands across the handle, wrist and sleeve to the lower right.
-  const wrist = at(-11, 3);
-  sleeve(cv, Math.round(wrist[0] + 2), Math.round(wrist[1] + 2), 60, stab ? 40 : 46, 9);
+  const wrist = at(-15.5, 2.2);
+  sleeve(cv, Math.round(wrist[0]), Math.round(wrist[1]), Math.round(wrist[0] - ax * 30), Math.round(wrist[1] - ay * 30), 9);
+  poly(cv, [at(-9, 5.2), at(-9, -1.5), at(-16, -1), at(-16, 5.4)], C.skin); // wrist
+  seg(cv, at(-10.5, 5.2), at(-16, 5.2), C.skinShadow);
   poly(cv, [at(0, 1.8), at(0, -1.8), at(-12, -1.8), at(-12, 1.8)], C.woodDark);
   poly(cv, [at(-11, 2), at(-11, -2), at(-13, -2), at(-13, 2)], C.metal); // pommel
   poly(cv, [at(-1.5, 3.5), at(-1.5, -1), at(-10.5, -1), at(-10.5, 5.5), at(-6, 6.5)], C.skin); // back of the hand
@@ -210,7 +246,7 @@ function knife(stab: boolean): Sprite {
 function pistol(fire: boolean): Sprite {
   const cv = new Canvas(FP_W, FP_H);
   const k = fire ? 1 : 0; // recoil: the gun kicks back and up
-  const g = new Rig(cv, 46 + k, 21 - k, 8, -5);
+  const g = new Rig(cv, 46 + k, 24 - k, 8, 0);
   const W = 6;
   const H = 7;
   const back = fire ? -0.12 : 0; // the slide travels back
@@ -242,21 +278,37 @@ function pistol(fire: boolean): Sprite {
   return done(cv);
 }
 
-/** Left fist seen from behind, closed round a bar or handle that passes through it. */
-const LEFT_FIST = [
-  '..lllll...',
-  '.lsssssl..',
-  'lsDsDsDss.',
-  'ssDsDsDsss',
-  'sssssssssd',
-  '.sssssssd.',
-  '..sssssd..',
+/**
+ * Left hand and forearm as one piece: a fist seen from behind, closed round a bar or handle that passes through it,
+ * then the wrist, the cuff and the sleeve leaving towards the lower left.
+ */
+const SUPPORT_HAND = [
+  '.......lllll....',
+  '.....llsssssl...',
+  '....lsDsDsDsss..',
+  '....ssDsDsDsssd.',
+  '....sssssssssdd.',
+  '....dssssssssd..',
+  '....ddssssssd...',
+  '.....ddsssdd....',
+  '....ooooooooo...',
+  '...cccccccccc...',
+  '..ccccccccccc...',
+  '..jjjjjjjjjjo...',
+  '.jjjJjjjjjjj....',
+  'jjjJjjjjjjj.....',
 ] as const;
 
-/** Supporting left fist centred on (x, y), with its sleeve leaving towards the lower left. */
+/** Supporting left hand with its fist centred on (x, y); the sleeve carries on to the lower left edge. */
 function supportHand(cv: Canvas, x: number, y: number): void {
-  sleeve(cv, x - 4, y + 7, x - 22, y + 26, 9);
-  cv.map(x - 5, y - 3, LEFT_FIST, HAND_KEY);
+  const ax = x - 9;
+  const ay = y - 3;
+  for (let i = 0; i < 30; i++) {
+    const sx = ax - Math.floor((i + 1) / 2);
+    cv.rect(sx, ay + 14 + i, 11, 1, SLEEVE);
+    cv.set(sx + 3, ay + 14 + i, SLEEVE_LIGHT);
+  }
+  cv.map(ax, ay, SUPPORT_HAND, HAND_KEY);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -266,7 +318,7 @@ function supportHand(cv: Canvas, x: number, y: number): void {
 function lmg(fire: boolean): Sprite {
   const cv = new Canvas(FP_W, FP_H);
   const k = fire ? 1 : 0;
-  const g = new Rig(cv, 46 + k, 22 + k, 3, -8);
+  const g = new Rig(cv, 46 + k, 26 + k, 3, 0);
   const W = 6;
   const H = 6.5;
 
@@ -298,7 +350,7 @@ function lmg(fire: boolean): Sprite {
   cv.outline(C.outline);
   if (fire) {
     const m = g.p(3, 3.2, 1.62);
-    flash(cv, m[0], m[1], 6);
+    flash(cv, m[0], m[1], 5);
   }
   return done(cv);
 }
@@ -310,7 +362,7 @@ function lmg(fire: boolean): Sprite {
 function hmg(fire: boolean): Sprite {
   const cv = new Canvas(FP_W, FP_H);
   const k = fire ? 2 : 0;
-  const g = new Rig(cv, 44 + k, 23 + k, 3, -8);
+  const g = new Rig(cv, 44 + k, 27 + k, 3, 0);
   const W = 9;
   const H = 9;
 
@@ -354,7 +406,7 @@ function hmg(fire: boolean): Sprite {
   cv.outline(C.outline);
   if (fire) {
     const m = g.p(4.5, 4.5, 1.65);
-    flash(cv, m[0], m[1], 7);
+    flash(cv, m[0], m[1], 6);
   }
   return done(cv);
 }
