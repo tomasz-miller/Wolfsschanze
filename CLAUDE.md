@@ -84,7 +84,7 @@ Things that are easy to break:
 - **Crosshair and weapon aim** (`render/crosshair.ts`, `render/weaponView.ts`, `art/fpWeapons.ts`).
   - Shots are hitscans along the centre column, so the crosshair sits at (`SCREEN_W / 2`, `VIEW_H / 2`). Its gap is the weapon's projected half-spread (`crosshairGap`: pistol 3 px, lmg 6, hmg 10); the knife gets a dot.
   - `HitConfirm` is fed the tick's drained events like `FlashTracker` and shows four diagonal ticks for 0.15 s of render time after a hit on an enemy, 0.25 s and longer ticks for a kill.
-  - Each firearm exports a sight anchor (`FpWeaponFrames.sight`, the front-sight bead of the idle frame). `drawWeaponView` puts that column on the screen centre for both frames; the art (`aimedRig`) keeps it a few pixels below the crosshair's lower arm. Changing a rig, `FP_H` or `FP_SCALE` moves it: there are tests.
+  - Firearms are held from the hip, right of and below the crosshair, and drawn by `aimedRig` with the vanishing point on the crosshair (`AIM_X`, `AIM_Y` in sprite space), so the barrel points at where the shot lands. Each exports its barrel axis (`FpWeaponFrames.axis`, breech and muzzle); tests check that the extended axis passes through (160, 80) and that the gun never covers the crosshair or its gap. `drawWeaponView` centres the sprite on the bottom edge, so changing `FP_W`, `FP_H` or `FP_SCALE` moves the aim point.
 - **Texture colours.** Textures and palette colours are stored 0..1, straight from 0..255, with no sRGB decode.
 
 **Art (`src/art`).**

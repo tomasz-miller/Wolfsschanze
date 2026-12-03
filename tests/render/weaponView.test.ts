@@ -199,103 +199,134 @@ describe('weapon aim (Task 12b)', () => {
     return w;
   }
 
-  /** Screen bounding box of what drawWeaponView wrote (found through pixDist). */
-  function drawnBox(w: ReturnType<typeof world>, art: typeof ART) {
+  /** Screen pixels drawWeaponView wrote (found through pixDist), with whether each is a muzzle-flash pixel. */
+  function drawn(w: ReturnType<typeof world>, art: typeof ART, bob = NO_BOB) {
     const fb = createFramebuffer(SCREEN_W, SCREEN_H);
     fb.pixDist.fill(99);
-    drawWeaponView(fb, w, art, [1, 1, 1], NO_BOB);
-    const box = { minX: SCREEN_W, maxX: -1, minY: SCREEN_H, maxY: -1 };
+    drawWeaponView(fb, w, art, [1, 1, 1], bob);
+    const px: { x: number; y: number }[] = [];
     for (let y = 0; y < SCREEN_H; y++) {
-      for (let x = 0; x < SCREEN_W; x++) {
-        if (fb.pixDist[y * SCREEN_W + x] === 99) continue;
-        box.minX = Math.min(box.minX, x);
-        box.maxX = Math.max(box.maxX, x);
-        box.minY = Math.min(box.minY, y);
-        box.maxY = Math.max(box.maxY, y);
+      for (let x = 0; x < SCREEN_W; x++) if (fb.pixDist[y * SCREEN_W + x] !== 99) px.push({ x, y });
+    }
+    return px;
+  }
+
+  /**
+   * Where sprite pixel (0, 0) of a firearm frame lands on screen with zero bob, measured by drawing a sprite that has
+   * only that pixel.
+   */
+  function origin(id: (typeof FIREARMS)[number], firing: boolean) {
+    const px = new Uint8Array(FP_W * FP_H);
+    px[0] = 1;
+    const marker: Sprite = { w: FP_W, h: FP_H, px };
+    const first = drawn(armed(id, firing), { ...ART, [id]: { idle: marker, fire: marker } })[0];
+    if (!first) throw new Error('marker not drawn');
+    return first;
+  }
+
+  /** A sprite point (fractional pixels) in continuous screen coordinates. */
+  function toScreen(o: { x: number; y: number }, p: { x: number; y: number }) {
+    return { x: o.x + p.x * FP_SCALE, y: o.y + p.y * FP_SCALE };
+  }
+
+  function axisOf(id: (typeof FIREARMS)[number]) {
+    const { axis } = ART[id];
+    if (!axis) throw new Error(`${id} has no barrel axis`);
+    return axis;
+  }
+
+  it('every firearm exports its barrel axis, breech and muzzle both on the gun; the knife has none', () => {
+    for (const id of FIREARMS) {
+      const { breech, muzzle } = axisOf(id);
+      for (const p of [breech, muzzle]) {
+        expect(ART[id].idle.px[Math.floor(p.y) * FP_W + Math.floor(p.x)]).not.toBe(0);
+      }
+      // A real direction: the two points are well apart.
+      expect(Math.hypot(muzzle.x - breech.x, muzzle.y - breech.y)).toBeGreaterThan(8);
+    }
+    expect(ART.knife.axis).toBeUndefined();
+  });
+
+  it('with zero bob the extended barrel axis passes through the crosshair centre within 2 px', () => {
+    // The crosshair pixel (CX, CY) has its centre at (CX + 0.5, CY + 0.5).
+    const cx = CX + 0.5;
+    const cy = CY + 0.5;
+    for (const id of FIREARMS) {
+      const o = origin(id, false);
+      const b = toScreen(o, axisOf(id).breech);
+      const m = toScreen(o, axisOf(id).muzzle);
+      const len = Math.hypot(m.x - b.x, m.y - b.y);
+      const dist = Math.abs((m.x - b.x) * (cy - b.y) - (m.y - b.y) * (cx - b.x)) / len;
+      expect(dist).toBeLessThanOrEqual(2);
+      // The crosshair lies ahead of the muzzle, not behind the breech.
+      expect((cx - m.x) * (m.x - b.x) + (cy - m.y) * (m.y - b.y)).toBeGreaterThan(0);
+    }
+  });
+
+  it('the muzzle sits right of and below the crosshair, and the breech farther out still', () => {
+    for (const id of FIREARMS) {
+      const o = origin(id, false);
+      const b = toScreen(o, axisOf(id).breech);
+      const m = toScreen(o, axisOf(id).muzzle);
+      expect(m.x).toBeGreaterThan(CX + 1);
+      expect(m.y).toBeGreaterThan(CY + 1);
+      expect(b.x).toBeGreaterThan(m.x);
+      expect(b.y).toBeGreaterThan(m.y);
+      expect(m.y).toBeLessThan(VIEW_H);
+    }
+  });
+
+  it('the gun never covers the crosshair or its gap (idle and fire frames, flash aside)', () => {
+    for (const id of FIREARMS) {
+      const gap = crosshairGap(id);
+      const reach = gap + CROSSHAIR_ARM;
+      for (const firing of [false, true]) {
+        // The flash is light, not gun: look at the frame without its fullbright pixels.
+        const src = firing ? ART[id].fire : ART[id].idle;
+        const solid: Sprite = { w: src.w, h: src.h, px: src.px.map((v) => (FP_FULLBRIGHT.includes(v) ? 0 : v)) };
+        const px = drawn(armed(id, firing), { ...ART, [id]: { idle: solid, fire: solid } });
+        expect(px.length).toBeGreaterThan(100);
+        for (const { x, y } of px) {
+          const dx = Math.abs(x - CX);
+          const dy = Math.abs(y - CY);
+          const onArms = (dx <= 1 && dy <= reach) || (dy <= 1 && dx <= reach);
+          expect(onArms || dx * dx + dy * dy <= gap * gap).toBe(false);
+        }
       }
     }
-    return box;
-  }
-
-  /** The same art with every firearm frame reduced to one opaque pixel at its sight anchor. */
-  function sightOnly(): typeof ART {
-    const out = { ...ART };
-    for (const id of FIREARMS) {
-      const { sight, idle } = ART[id];
-      if (!sight) throw new Error(`${id} has no sight anchor`);
-      const px = new Uint8Array(idle.px.length);
-      px[sight.y * idle.w + sight.x] = 1;
-      const marker: Sprite = { w: idle.w, h: idle.h, px };
-      out[id] = { idle: marker, fire: marker, sight };
-    }
-    return out;
-  }
-
-  it('every firearm has a sight anchor on an opaque idle pixel with nothing above it; the knife has none', () => {
-    for (const id of FIREARMS) {
-      const { sight, idle } = ART[id];
-      expect(sight).toBeDefined();
-      if (!sight) continue;
-      expect(Number.isInteger(sight.x) && Number.isInteger(sight.y)).toBe(true);
-      expect(sight.x).toBeGreaterThanOrEqual(0);
-      expect(sight.x).toBeLessThan(FP_W);
-      expect(sight.y).toBeGreaterThanOrEqual(0);
-      expect(sight.y).toBeLessThan(FP_H);
-      expect(idle.px[sight.y * FP_W + sight.x]).not.toBe(0);
-      // The sight is the top of the gun: its column is empty above it (bar the 1 px outline).
-      for (let y = 0; y < sight.y - 1; y++) expect(idle.px[y * FP_W + sight.x]).toBe(0);
-    }
-    expect(ART.knife.sight).toBeUndefined();
   });
 
-  it('with zero bob the sight lands on the centre column, just below the crosshair', () => {
-    const marks = sightOnly();
-    for (const id of FIREARMS) {
-      const box = drawnBox(armed(id, false), marks);
-      expect(box.maxX).toBeGreaterThanOrEqual(box.minX);
-      // x = 160 +- 1
-      expect(box.minX).toBeGreaterThanOrEqual(CX - 1);
-      expect(box.maxX).toBeLessThanOrEqual(CX + 1);
-      // Below the crosshair's lower arm and its outline, but only by a few pixels, and inside the view.
-      const armEnd = CY + crosshairGap(id) + CROSSHAIR_ARM;
-      expect(box.minY).toBeGreaterThan(armEnd);
-      expect(box.minY).toBeLessThanOrEqual(armEnd + 8);
-      expect(box.maxY).toBeLessThan(VIEW_H);
-    }
+  it('idle and fire frames share one placement, and the bob moves it', () => {
+    for (const id of FIREARMS) expect(origin(id, true)).toEqual(origin(id, false));
+    const px = new Uint8Array(FP_W * FP_H);
+    px[0] = 1;
+    const marker: Sprite = { w: FP_W, h: FP_H, px };
+    const art = { ...ART, pistol: { idle: marker, fire: marker } };
+    const still = drawn(armed('pistol', false), art)[0]!;
+    const moved = drawn(armed('pistol', false), art, { dx: 4, dy: 3 })[0]!;
+    expect(moved).toEqual({ x: still.x + 4, y: still.y + 3 });
   });
 
-  it('idle and fire frames share one placement', () => {
-    const marks = sightOnly();
-    for (const id of FIREARMS) {
-      expect(drawnBox(armed(id, true), marks)).toEqual(drawnBox(armed(id, false), marks));
-    }
-  });
-
-  it('the bob still moves a sight-anchored firearm', () => {
-    const marks = sightOnly();
-    const still = createFramebuffer(SCREEN_W, SCREEN_H);
-    const moved = createFramebuffer(SCREEN_W, SCREEN_H);
-    drawWeaponView(still, armed('pistol', false), marks, [1, 1, 1], NO_BOB);
-    drawWeaponView(moved, armed('pistol', false), marks, [1, 1, 1], { dx: 4, dy: 3 });
-    const first = (fb: typeof still) => fb.pixDist.findIndex((d) => d !== 0);
-    expect(first(moved) % SCREEN_W).toBe((first(still) % SCREEN_W) + 4);
-    expect(Math.floor(first(moved) / SCREEN_W)).toBe(Math.floor(first(still) / SCREEN_W) + 3);
-  });
-
-  it('every firearm frame reaches the bottom row of the view (no gap under the arm)', () => {
+  it('every firearm frame reaches the bottom row of the view and stays inside the sprite box', () => {
     for (const id of FIREARMS) {
       for (const firing of [false, true]) {
-        const box = drawnBox(armed(id, firing), ART);
-        expect(box.maxY).toBe(VIEW_H - 1);
-        expect(box.minY).toBeGreaterThanOrEqual(0);
+        const px = drawn(armed(id, firing), ART);
+        expect(Math.max(...px.map((p) => p.y))).toBe(VIEW_H - 1);
+        // Nothing is cut off by the left, right or top edge of the sprite: those edge lines stay empty.
+        const f = firing ? ART[id].fire : ART[id].idle;
+        for (let y = 0; y < FP_H; y++) {
+          expect(f.px[y * FP_W]).toBe(0);
+          expect(f.px[y * FP_W + FP_W - 1]).toBe(0);
+        }
+        for (let x = 0; x < FP_W; x++) expect(f.px[x]).toBe(0);
       }
     }
   });
 
-  it('the muzzle flash of the fire frame sits at the muzzle: around the sight column, at or above the sight', () => {
+  it('the muzzle flash of the fire frame sits at the muzzle', () => {
     for (const id of FIREARMS) {
-      const { sight, fire } = ART[id];
-      if (!sight) throw new Error(`${id} has no sight anchor`);
+      const { muzzle } = axisOf(id);
+      const { fire } = ART[id];
       let sx = 0;
       let sy = 0;
       let n = 0;
@@ -308,8 +339,7 @@ describe('weapon aim (Task 12b)', () => {
         }
       }
       expect(n).toBeGreaterThan(0);
-      expect(Math.abs(sx / n - sight.x)).toBeLessThanOrEqual(3);
-      expect(Math.abs(sy / n - sight.y)).toBeLessThanOrEqual(6);
+      expect(Math.hypot(sx / n - muzzle.x, sy / n - muzzle.y)).toBeLessThanOrEqual(4);
     }
   });
 });
