@@ -33,7 +33,12 @@ export interface Player {
   weapons: WeaponId[];
   current: WeaponId;
   keys: { brass: boolean; iron: boolean };
+  /** Seconds until the current weapon may attack again; never stored below 0. */
   cooldown: number;
+  /** `cmd.fire` of the previous tick, for press-edge detection of single-shot weapons. */
+  fireHeld: boolean;
+  /** Tick of the last attack (knife included); drives the weapon view's fire frame. */
+  lastShotTick: number;
   god: boolean;
 }
 

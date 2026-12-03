@@ -6,12 +6,16 @@ import { updateDoors } from './doors';
 import { movePlayer } from './movement';
 import { updatePushwalls } from './pushwalls';
 import { tryUse } from './use';
+import { updatePlayerWeapon } from './weapons';
 import { ENEMY_HEALTH } from './tuning';
 import type { Command, Door, Enemy, LightState, Loadout, Pickup, Pushwall, SimEvent, World } from './types';
 
 export const IDLE: Command = { forward: 0, strafe: 0, turn: 0, fire: false, use: false };
 
 export const DEFAULT_LOADOUT: Loadout = { health: 100, ammo: 16, weapons: ['knife', 'pistol'], current: 'pistol' };
+
+/** `lastShotTick` before the first attack: far enough back that no animation is running. */
+const NEVER_SHOT = -1e9;
 
 const FACING_ANGLE: Record<Facing, number> = { N: -Math.PI / 2, E: 0, S: Math.PI / 2, W: Math.PI };
 
@@ -76,6 +80,8 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
       current: loadout.current,
       keys: { brass: false, iron: false },
       cooldown: 0,
+      fireHeld: false,
+      lastShotTick: NEVER_SHOT,
       god: false,
     },
     enemies,
@@ -94,6 +100,7 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
 export function step(world: World, cmd: Command): void {
   if (world.status !== 'playing') return;
   movePlayer(world, cmd);
+  updatePlayerWeapon(world, cmd);
   if (cmd.use) tryUse(world);
   updateDoors(world);
   updatePushwalls(world);

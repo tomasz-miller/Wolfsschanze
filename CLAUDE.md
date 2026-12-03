@@ -35,7 +35,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 **Simulation (`src/sim`, `src/level`) is deterministic and pure.**
 - No DOM, `Math.random`, `Date.now` or `performance.now`. All randomness comes from the world's seeded `Rng` (mulberry32).
-- `step(world, cmd)` runs one command per tick: move → use → doors → pushwalls.
+- `step(world, cmd)` runs one command per tick: move → weapon (`updatePlayerWeapon`) → use → doors → pushwalls.
 - Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`).
 - `hashWorld` (FNV-1a) supports the determinism tests.
 - All gameplay numbers live in `sim/tuning.ts`. Distances are in tiles: player radius 0.25, enemy radius 0.3, use range 1.0.
