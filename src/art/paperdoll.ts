@@ -231,11 +231,12 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
     u.rect(cx + 1, 14, 6, 2, t.sL);
     u.rect(cx + 1, 16, 5, 1, t.sL);
     u.rect(cx + 2, 17, 4, 1, t.s); // chin
+    u.rect(cx + 2, 18, 4, 1, t.sD); // shadow under the chin
     u.rect(cx + 1, 11, 6, 1, t.sD); // shadow under the visor
     u.rect(cx + 1, 14, 1, 3, t.s); // cheek away from the light
-    u.set(cx + 7, 14, t.sD); // shadow under the nose
-    u.set(cx + 6, 14, t.sD);
-    u.rect(cx + 4, 12, 2, 1, t.eye); // eye slit
+    u.set(cx + 6, 14, t.sD); // nostril shadow
+    u.set(cx + 5, 12, t.eye); // eye, set back from the nose tip
+    u.set(cx + 4, 11, t.eye); // brow furrow
     if (pain) {
       u.rect(cx + 4, 15, 2, 2, t.mouth);
       u.set(cx + 4, 12, t.eye);
@@ -277,20 +278,30 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
   if (view === 'front') {
     u.rect(cx - 4, 10, 8, 7, t.sL); // face
     u.rect(cx - 3, 17, 6, 1, t.sL); // angular jaw, narrowing to the chin
-    u.rect(cx - 2, 17, 4, 1, t.s);
+    u.rect(cx - 2, 18, 4, 1, t.s);
+    u.rect(cx - 2, 19, 4, 1, t.sD); // shadow under the chin
     u.rect(cx + 2, 12, 2, 5, t.s); // cheek away from the light
+    u.rect(cx + 3, 15, 1, 2, t.sD); // darker jaw edge
     u.rect(cx - 4, 11, 8, 1, t.sD); // shadow band under the rim
-    u.rect(cx - 4, 12, 2, 1, t.eye); // eye slits
-    u.rect(cx + 2, 12, 2, 1, t.eye);
-    u.set(cx - 4, 11, pain ? t.eye : t.sD);
-    u.set(cx + 3, 11, pain ? t.eye : t.sD);
-    u.set(cx - 1, 13, t.s); // nose
-    u.set(cx, 13, t.s);
-    u.set(cx, 14, t.sD); // shadow under the nose
+    u.set(cx - 2, 11, t.eye); // furrow at the inner brow corners
+    u.set(cx + 1, 11, t.eye);
+    u.rect(cx - 3, 12, 2, 1, t.eye); // eyes: 1 px of temple skin beside each, 2 px of nose bridge between
+    u.rect(cx + 1, 12, 2, 1, t.eye);
     if (pain) {
-      u.rect(cx - 1, 15, 2, 2, t.mouth);
+      u.set(cx - 4, 11, t.eye);
+      u.set(cx + 3, 11, t.eye);
+    }
+    u.set(cx - 1, 13, t.sL); // nose bridge
+    u.set(cx - 1, 14, t.sL);
+    u.set(cx, 13, t.s); // shadow side of the nose
+    u.set(cx, 14, t.s);
+    u.set(cx, 15, t.sD); // nostril shadow
+    if (pain) {
+      u.rect(cx - 1, 16, 2, 2, t.mouth);
     } else {
-      u.rect(cx - 1, 16, 3, 1, t.sD); // flat mouth
+      u.rect(cx - 1, 17, 3, 1, t.sD); // flat mouth, a long philtrum above it
+      u.set(cx - 1, 17, t.eye);
+      u.set(cx + 1, 17, t.eye);
     }
     // skirt: down along the temples to mouth level with a slight outward kick
     u.rect(cx - 6, 10, 2, 6, t.h);
@@ -302,8 +313,10 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
     u.rect(cx - 6, 10, 12, 1, t.hD); // dark underside of the visor
     u.set(cx - 4, 16, t.hD); // chin strap along the jaw
     u.set(cx - 3, 17, t.hD);
+    u.set(cx - 3, 18, t.hD);
     u.set(cx + 3, 16, t.hD);
     u.set(cx + 2, 17, t.hD);
+    u.set(cx + 2, 18, t.hD);
   } else {
     u.rect(cx - 6, 10, 12, 6, t.h); // skirt over the back of the head
     u.rect(cx + 4, 10, 2, 6, t.hD);
