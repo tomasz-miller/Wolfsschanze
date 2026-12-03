@@ -34,20 +34,23 @@ function moveAxis(world: World, axis: 'x' | 'y', d: number): void {
   const o1 = Math.ceil(other + r) - 1;
   const a0 = Math.floor(next - r);
   const a1 = Math.ceil(next + r) - 1;
+  const old = p[axis];
   let result = next;
+  // Tiles already overlapped before the move: behind the centre they are being left (free to move away);
+  // ahead of the centre, moving further in is refused. Only tiles newly entered clamp to their face.
   if (d > 0) {
+    const entered = Math.ceil(old + r);
     for (let t = a0; t <= a1; t++) {
-      if (rowBlocked(world, axis, t, o0, o1)) {
-        result = t - r;
-        break;
-      }
+      if (t + 0.5 <= old || !rowBlocked(world, axis, t, o0, o1)) continue;
+      result = t >= entered ? t - r : old;
+      break;
     }
   } else {
+    const entered = Math.floor(old - r) - 1;
     for (let t = a1; t >= a0; t--) {
-      if (rowBlocked(world, axis, t, o0, o1)) {
-        result = t + 1 + r;
-        break;
-      }
+      if (t + 0.5 >= old || !rowBlocked(world, axis, t, o0, o1)) continue;
+      result = t <= entered ? t + 1 + r : old;
+      break;
     }
   }
   p[axis] = result;

@@ -174,6 +174,33 @@ describe('movement', () => {
     }
   });
 
+  it('overlapping a closed door, moving away does not tunnel', () => {
+    const east = createWorld(room(['#####', '#.D.#', '#####'], 1, 1), 1, DEFAULT_LOADOUT);
+    east.player.pos = { x: 3.1, y: 1.5 }; // box [2.85, 3.35] overlaps the door tile by 0.15
+    movePlayerBy(east, 0.05, 0);
+    expect(east.player.pos.x).toBeCloseTo(3.15, 9);
+    expect(east.player.pos.x).toBeGreaterThan(3);
+
+    const west = createWorld(room(['#####', '#.D.#', '#####'], 1, 1), 1, DEFAULT_LOADOUT);
+    west.player.pos = { x: 1.9, y: 1.5 };
+    movePlayerBy(west, -0.05, 0);
+    expect(west.player.pos.x).toBeCloseTo(1.85, 9);
+    expect(west.player.pos.x).toBeLessThan(2);
+  });
+
+  it('overlapping wall, moving into it does not advance', () => {
+    const grid = ['#####', '#.#.#', '#####'];
+    const west = createWorld(room(grid, 1, 1), 1, DEFAULT_LOADOUT);
+    west.player.pos = { x: 1.9, y: 1.5 }; // overlaps wall tile 2 from the west
+    movePlayerBy(west, 0.05, 0);
+    expect(west.player.pos.x).toBeCloseTo(1.9, 9);
+
+    const east = createWorld(room(grid, 3, 1), 1, DEFAULT_LOADOUT);
+    east.player.pos = { x: 3.1, y: 1.5 }; // overlaps wall tile 2 from the east
+    movePlayerBy(east, -0.05, 0);
+    expect(east.player.pos.x).toBeCloseTo(3.1, 9);
+  });
+
   it('door tile blocks until open >= 0.9', () => {
     const level = room(['#####', '#.D.#', '#####'], 1, 1);
     const w = createWorld(level, 1, DEFAULT_LOADOUT);
