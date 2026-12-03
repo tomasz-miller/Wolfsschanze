@@ -264,8 +264,16 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
   }
   const cx = 16 + dx;
   u.rect(cx - 2, 18, 4, 2, t.sD); // neck
-  u.ellipse(cx, 7.8, 6, 6, t.h); // dome
-  u.rect(cx - 6, 8, 12, 2, t.h);
+  // Bell-shaped dome (rows 4..9), narrowest at the top and widening towards the brow.
+  const widths: readonly (readonly [number, number])[] = [
+    [4, 6],
+    [5, 8],
+    [6, 10],
+    [7, 10],
+    [8, 12],
+    [9, 12],
+  ];
+  for (const [y, w] of widths) u.rect(cx - w / 2, y, w, 1, t.h);
   if (view === 'front') {
     u.rect(cx - 4, 10, 8, 7, t.sL); // face
     u.rect(cx - 3, 17, 6, 1, t.sL); // angular jaw, narrowing to the chin
@@ -298,16 +306,20 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
     u.set(cx + 2, 17, t.hD);
   } else {
     u.rect(cx - 6, 10, 12, 6, t.h); // skirt over the back of the head
+    u.rect(cx + 4, 10, 2, 6, t.hD);
     u.rect(cx - 6, 14, 12, 2, t.hD);
     u.rect(cx - 7, 15, 14, 1, t.hD); // flared lower edge
     u.rect(cx - 6, 10, 12, 1, t.hD);
-    u.rect(cx - 3, 16, 6, 2, t.sD); // nape
-    u.rect(cx - 3, 17, 6, 1, t.hD);
+    u.rect(cx - 5, 16, 10, 1, t.hD); // skirt continues lower at the nape
+    u.rect(cx - 3, 17, 6, 1, t.sD);
   }
-  u.set(cx - 3, 3, t.hL); // dull highlight on the upper front of the dome
-  u.set(cx - 2, 3, t.hL);
-  u.set(cx - 4, 4, t.hL);
-  u.rect(cx + 4, 4, 2, 4, t.hD);
+  u.set(cx - 2, 5, t.hL); // dull highlight, upper left of the dome
+  u.set(cx - 1, 5, t.hL);
+  u.set(cx - 3, 6, t.hL);
+  u.rect(cx + 3, 6, 2, 3, t.hD); // darker right side
+  u.set(cx + 2, 5, t.hD);
+  u.set(cx + 3, 8, t.hD);
+  u.set(cx + 2, 4, t.hD);
 }
 
 // ---------------------------------------------------------------------------------------------
