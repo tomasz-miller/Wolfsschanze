@@ -17,12 +17,19 @@ export const FP_W = 112;
 export const FP_H = 48;
 
 /**
- * The crosshair in sprite space. The weapon view centres the sprite and stands it on the view's bottom edge, so the
- * crosshair pixel (SCREEN_W / 2, VIEW_H / 2) covers a quarter of a sprite pixel starting at
- * (FP_W / 2, (VIEW_H / 2 - (VIEW_H - FP_H * FP_SCALE)) / FP_SCALE) = (40, 8); this is its centre.
+ * The centre of the crosshair pixel in sprite space. It depends on how the weapon view places the sprite
+ * (render/weaponView.ts: centred, standing on the bottom edge of the view, FP_SCALE = 2 screen pixels per sprite pixel)
+ * and on the screen size (render/framebuffer.ts: SCREEN_W = 320, VIEW_H = 160); those modules import this one, so the
+ * numbers are repeated here instead of imported:
+ *   x = FP_W / 2 + 0.5 / FP_SCALE
+ *   y = (VIEW_H / 2 - (VIEW_H - FP_H * FP_SCALE) + 0.5) / FP_SCALE
+ * The convergence tests in tests/render/weaponView.test.ts measure the drawn barrels against the real crosshair, so
+ * they fail if any of those numbers changes without this pair following.
  */
-const AIM_X = FP_W / 2 + 0.25;
-const AIM_Y = 8.25;
+const VIEW_SCALE = 2;
+const VIEW_ROWS = 160;
+const AIM_X = FP_W / 2 + 0.5 / VIEW_SCALE;
+const AIM_Y = (VIEW_ROWS / 2 - (VIEW_ROWS - FP_H * VIEW_SCALE) + 0.5) / VIEW_SCALE;
 
 export interface FpPoint {
   x: number;
@@ -34,10 +41,18 @@ export interface FpWeaponFrames {
   /** Muzzle flash for firearms, a forward thrust for the knife. */
   fire: Sprite;
   /**
-   * Barrel axis of a firearm in the idle frame, in sprite pixels (fractional): the bore at the breech and at the
-   * muzzle. The line through the two, extended, passes through the crosshair. The knife has none.
+   * A line along the barrel of a firearm in the idle frame, in sprite pixels (fractional): two points on the lit top
+   * of the slide, shroud or jacket, near the breech and near the muzzle. Extended, it passes through the crosshair.
+   * The knife has none.
    */
   axis?: { breech: FpPoint; muzzle: FpPoint };
+  /**
+   * Sprite columns (inclusive) in which the topmost metal pixel of the idle frame is the barrel's far top edge, with
+   * no sight, magazine or hand above it. Tests fit a line to those pixels to check where the drawn barrel points.
+   */
+  topEdge?: { x0: number; x1: number };
+  /** Centre of the muzzle in the idle frame, in sprite pixels: where the flash is born. */
+  muzzle?: FpPoint;
 }
 
 export type FpWeaponArt = Record<WeaponId, FpWeaponFrames>;
@@ -134,13 +149,24 @@ function aimedRig(cv: Canvas, off: number, oy: number, kick: Kick): Rig {
 interface Drawn {
   sprite: Sprite;
   axis: { breech: FpPoint; muzzle: FpPoint };
+  topEdge: { x0: number; x1: number };
+  muzzle: FpPoint;
 }
 
-/** The bore line of a gun: gun-space (r, u) at the breech (t = 0) and at the muzzle (t = `len`). */
-function boreAxis(g: Rig, r: number, u: number, len: number): Drawn['axis'] {
-  const b = g.p(r, u, 0);
-  const m = g.p(r, u, len);
-  return { breech: { x: b[0], y: b[1] }, muzzle: { x: m[0], y: m[1] } };
+/**
+ * Aim data for a barrel whose lit top (height `u`) ends at `r1` on the far side and runs clear of sights, magazines
+ * and hands from depth `t0` to `t1`: the axis along the middle of that top, the columns the edge covers, and the
+ * muzzle centre at gun-space `muzzle`.
+ */
+function barrelTop(g: Rig, r1: number, u: number, t0: number, t1: number, muzzle: V3): Omit<Drawn, 'sprite'> {
+  const b = g.p(r1 / 2, u, t0);
+  // The far end of a long barrel is under a pixel wide, so the second axis point stops short of it.
+  const m = g.p(r1 / 2, u, t0 + (t1 - t0) * 0.6);
+  return {
+    axis: { breech: { x: b[0], y: b[1] }, muzzle: { x: m[0], y: m[1] } },
+    topEdge: { x0: Math.ceil(g.p(r1, u, t1)[0]) + 1, x1: Math.floor(g.p(r1, u, t0)[0]) - 2 },
+    muzzle: { x: g.p(...muzzle)[0], y: g.p(...muzzle)[1] },
+  };
 }
 
 /**
@@ -324,77 +350,74 @@ function pistol(fire: boolean): Drawn {
     const m = g.p(W / 2, 4.5, L + 0.25);
     flash(cv, m[0], m[1], 4);
   }
-  return { sprite: done(cv), axis: boreAxis(g, W / 2, 4.5, L) };
+  // The slide top is clear between the rear sight's ears and the front blade.
+  return { sprite: done(cv), ...barrelTop(g, W, H, 0.05, L - 0.02, [W / 2, 4.5, L]) };
 }
 
 /**
- * Left hand and forearm as one piece: a fist seen from behind, closed round a bar or handle that passes through it,
- * then the wrist, the cuff and the sleeve leaving towards the lower left.
+ * Left hand on a long gun: it grips the forend from the near side between depths `t0` and `t1`, the back of the hand
+ * against the side of the barrel (side plane `r`, from just under its top edge `uTop` down past `uBot`), the fingers running down and round
+ * underneath. The wrist leaves below the barrel into the cuff, and the sleeve runs down and left off the bottom edge.
  */
-const SUPPORT_HAND = [
-  '.......lllll....',
-  '.....llsssssl...',
-  '....lsDsDsDsss..',
-  '....ssDsDsDsssd.',
-  '....sssssssssdd.',
-  '....dssssssssd..',
-  '....ddssssssd...',
-  '.....ddsssdd....',
-  '....ooooooooo...',
-  '...cccccccccc...',
-  '..ccccccccccc...',
-  '..jjjjjjjjjjo...',
-  '.jjjJjjjjjjj....',
-  'jjjJjjjjjjj.....',
-] as const;
-
-/** Supporting left hand with its fist centred on (x, y); the sleeve carries on to the lower left edge. */
-function supportHand(cv: Canvas, x: number, y: number): void {
-  const ax = x - 9;
-  const ay = y - 3;
-  for (let i = 0; i < 30; i++) {
-    const sx = ax - Math.floor((i + 1) / 2);
-    cv.rect(sx, ay + 14 + i, 11, 1, SLEEVE);
-    cv.set(sx + 3, ay + 14 + i, SLEEVE_LIGHT);
+function wrapHand(g: Rig, r: number, uTop: number, uBot: number, t0: number, t1: number): void {
+  const cv = g.cv;
+  const low = uBot - 3;
+  const a = g.p(r, low, t0);
+  const b = g.p(r, low, t1);
+  // Wrist and forearm first, the hand goes on top of them.
+  const wx = (a[0] + b[0]) / 2 - 1;
+  const wy = (a[1] + b[1]) / 2 + 2.5;
+  const ex = wx - 13;
+  const ey = FP_H + 6;
+  poly(cv, [a, b, [b[0] - 2.5, b[1] + 4], [a[0] - 2, a[1] + 4.5]], C.skinShadow);
+  sleeve(cv, Math.round(wx), Math.round(wy), Math.round(ex), Math.round(ey), 7);
+  // Back of the hand, lit along the knuckles at the top, shaded where it turns under the barrel.
+  g.quad([r, uTop - 0.6, t0], [r, uTop - 0.6, t1], [r, low, t1], [r, low, t0], C.skin);
+  g.quad([r, uBot - 1, t0], [r, uBot - 1, t1], [r, low, t1], [r, low, t0], C.skinShadow);
+  g.line([r, uTop - 0.6, t0], [r, uTop - 0.6, t1], C.skinLight);
+  // Gaps between the four fingers.
+  for (let i = 1; i < 4; i++) {
+    const t = t0 + ((t1 - t0) * i) / 4;
+    g.line([r, uTop - 1.6, t], [r, low + 0.5, t], C.skinDeep);
   }
-  cv.map(ax, ay, SUPPORT_HAND, HAND_KEY);
 }
 
 // ---------------------------------------------------------------------------------------------
-// LMG: box receiver, perforated barrel shroud, side magazine to the left, both hands on the gun.
+// LMG: slim receiver with a box magazine standing on top, long perforated barrel shroud, wooden stock running back
+// past the grip hand; left hand on the shroud.
 // ---------------------------------------------------------------------------------------------
 
 function lmg(fire: boolean): Drawn {
   const cv = new Canvas(FP_W, FP_H);
   const W = 6;
   const H = 6.5;
-  const L = 2.0; // overall length: receiver to 0.6, shroud to 1.8, muzzle beyond
+  const R = 0.3; // receiver length in depth units; the shroud runs on from there
+  const S = 2.5; // end of the shroud
+  const L = 2.75; // muzzle
   const g = aimedRig(cv, 36, 32.5, fire ? [1, 1] : NO_KICK);
 
-  // Left hand cupped under the shroud, well behind the muzzle; the shroud runs over it.
-  const fe = g.p(0.5, 0.5, 0.85);
-  supportHand(cv, Math.round(fe[0]) - 1, Math.round(fe[1]) + 2);
-
   // Muzzle, barrel shroud with cooling holes, front sight.
-  g.box(2, 4, 2, 4.5, 1.8, L, C.metalDark, C.metal, C.metalDark);
-  g.box(0.5, 5.5, 0.5, 5.8, 0.6, 1.8, C.metal, C.metalLight, C.metalDark);
-  for (let t = 0.72; t < 1.75; t += 0.13) {
+  g.box(2, 4, 2, 4.5, S, L, C.metalDark, C.metal, C.metalDark);
+  g.box(0.5, 5.5, 0.5, 5.8, R, S, C.metal, C.metalLight, C.metalDark);
+  for (let t = R + 0.75; t < S - 0.1; t += 0.2) {
     const h = g.p(0.5, 3.2, t);
     cv.set(Math.floor(h[0]), Math.floor(h[1]), C.outline);
   }
-  g.box(2.5, 3.5, 5.8, 7.8, 1.66, 1.74, C.metalDark, C.metalDark, C.metalDark);
+  g.box(2.4, 3.6, 5.8, 8, S - 0.12, S - 0.04, C.metalDark, C.metalDark, C.metalDark);
 
-  // Stub of the side magazine on the left of the receiver.
-  g.box(-6, 0.5, 1.3, 4.3, 0.36, 0.54, C.metalDark, C.metal, C.metalDark);
+  wrapHand(g, 0.5, 5.8, 0.5, R + 0.04, R + 0.4);
 
-  // Receiver: lit top, cocking slot on the side, rear cap and rear sight.
-  g.box(0.4, W - 0.4, -2, 0, 0, 0.56, C.metalDark, C.metalDark, C.metalDark);
-  g.box(0, W, 0, H, 0, 0.6, C.metal, C.metalLight, C.metalDark);
-  g.line([0, 0, 0], [0, 0, 0.6], C.outline);
-  g.line([0, 3.4, 0.06], [0, 3.4, 0.32], C.metalDark);
-  g.box(W / 2 - 1, W / 2 + 1, H, H + 1.6, 0.04, 0.1, C.metalDark, C.metalDark, C.metalDark);
-  const cap = g.p(W / 2, H / 2, 0);
-  cv.rect(Math.round(cap[0]) - 1, Math.round(cap[1]) - 1, 2, 2, C.metal);
+  // Receiver with its lit top and cocking slot.
+  g.box(0.4, W - 0.4, -2, 0, 0, R - 0.03, C.metalDark, C.metalDark, C.metalDark);
+  g.box(0, W, 0, H, 0, R, C.metal, C.metalLight, C.metalDark);
+  g.line([0, 0, 0], [0, 0, R], C.outline);
+  g.line([0, 3.4, 0.05], [0, 3.4, R - 0.06], C.metalDark);
+  // Box magazine standing on top of the receiver.
+  g.box(1.2, W - 1.2, H, H + 8, 0.07, 0.25, C.metal, C.metalLight, C.metalDark);
+  g.line([1.2, H + 2.5, 0.07], [1.2, H + 2.5, 0.25], C.metalDark);
+  // Wooden stock running back towards the shoulder, past the grip hand.
+  g.box(0.8, W - 0.8, -1.5, H - 1, -0.17, 0, C.wood, C.wood, C.woodDark);
+  g.line([0.8, H - 1, -0.17], [0.8, H - 1, 0], C.woodDark);
 
   gripHand(g, -2, 0.2, 2);
   cv.outline(C.outline);
@@ -402,67 +425,74 @@ function lmg(fire: boolean): Drawn {
     const m = g.p(W / 2, 3.25, L + 0.3);
     flash(cv, m[0], m[1], 4);
   }
-  return { sprite: done(cv), axis: boreAxis(g, W / 2, 3.25, L) };
+  // The shroud top is clear from just ahead of the magazine to just behind the front sight.
+  return { sprite: done(cv), ...barrelTop(g, 5.5, 5.8, R + 0.12, S - 0.2, [W / 2, 3.25, L]) };
 }
 
 // ---------------------------------------------------------------------------------------------
-// HMG: wide receiver, ribbed cooling jacket, brass ammo belt feeding from the right, both hands on the gun.
+// HMG: heavy receiver with a feed tray and a brass ammo belt hanging from it, fat ribbed cooling jacket, muzzle
+// booster; left hand on the jacket.
 // ---------------------------------------------------------------------------------------------
 
 function hmg(fire: boolean): Drawn {
   const cv = new Canvas(FP_W, FP_H);
-  const W = 9;
-  const H = 9;
-  const L = 1.75; // overall length: receiver to 0.5, jacket to 1.55, booster beyond
-  const g = aimedRig(cv, 36, 33.5, fire ? [1, 1] : NO_KICK);
+  const W = 11;
+  const H = 10;
+  const R = 0.3; // receiver length in depth units
+  const J = 2.3; // end of the cooling jacket
+  const L = 2.6; // end of the muzzle booster
+  const g = aimedRig(cv, 36, 33.8, fire ? [1, 1] : NO_KICK);
 
-  // Left hand cupped under the jacket ahead of the receiver, well behind the muzzle; the jacket runs over it.
-  const fe = g.p(1, 1, 0.8);
-  supportHand(cv, Math.round(fe[0]) - 1, Math.round(fe[1]) + 2);
-
-  // Muzzle booster and the ribbed cooling jacket.
-  g.box(3, 6, 3, 6, 1.55, L, C.metalDark, C.metal, C.metalDark);
-  g.box(1, 8, 1, 8, 0.5, 1.55, C.metal, C.metalLight, C.metalDark);
-  for (let t = 0.6; t < 1.5; t += 0.13) {
-    g.line([1, 1, t], [1, 8, t], C.metalDark);
-    g.line([1, 8, t], [8, 8, t], C.metal);
+  // Muzzle booster and the ribbed cooling jacket, as wide as the receiver.
+  g.box(3.5, W - 3.5, 3, 7, J, L, C.metalDark, C.metal, C.metalDark);
+  g.box(0.5, W - 0.5, 0.5, 9.5, R, J, C.metal, C.metalLight, C.metalDark);
+  // Cooling ribs every three pixels on screen (evenly spaced in depth they would merge towards the muzzle).
+  const near = g.p(0.5, 0.5, R)[0];
+  const far = g.p(0.5, 0.5, J)[0];
+  for (let x = near - 2; x > far + 1; x -= 3) {
+    const t = (g.ox + 0.5 - g.vx) / (x - g.vx) - 1;
+    g.line([0.5, 0.8, t], [0.5, 9.2, t], C.metalDark);
+    g.line([0.5, 9.5, t], [W - 2.5, 9.5, t], C.metal); // stops short of the far edge, which stays a clean line
   }
-  g.box(4, 5, 8, 9.8, 1.42, 1.48, C.metalDark, C.metalDark, C.metalDark); // front sight
+  g.box(W / 2 - 0.7, W / 2 + 0.7, 9.5, 11.6, J - 0.14, J - 0.06, C.metalDark, C.metalDark, C.metalDark); // front sight
 
-  // Ammo belt fed in from the right, hanging down behind the receiver.
-  const feed = g.p(W, 5.5, 0.22);
-  for (let i = 0; i < 4; i++) {
+  wrapHand(g, 0.5, 9.5, 0.5, R + 0.04, R + 0.4);
+
+  // Feed tray on the right of the receiver and the belt hanging from it, draped down past the grip hand.
+  g.box(W, W + 3.5, 5, 7.5, 0.06, 0.26, C.metalDark, C.metal, C.metalDark);
+  const feed = g.p(W + 2, 5, 0.06);
+  for (let i = 0; i < 8; i++) {
     // One round per link, a gap between them so the outline separates the cartridges.
-    const x = Math.round(feed[0]) - 2 + i * 3;
-    const y = Math.round(feed[1]) - 1 + Math.round((i * i) / 2);
-    cv.rect(x, y, 2, 5, C.buckle);
-    cv.rect(x, y + 4, 2, 1, C.belt);
+    const x = Math.round(feed[0]) - 1 + Math.round(i * 0.9);
+    const y = Math.round(feed[1]) + i * 3;
+    cv.rect(x, y, 3, 2, C.buckle);
+    cv.set(x, y + 1, C.belt);
   }
 
-  // Receiver box with a lit top cover and a feed slot.
-  g.box(0.5, W - 0.5, -2, 0, 0, 0.48, C.metalDark, C.metalDark, C.metalDark);
-  g.box(0, W, 0, H, 0, 0.5, C.metal, C.metalLight, C.metalDark);
-  g.line([0, 0, 0], [0, 0, 0.5], C.outline);
-  g.line([0, H, 0.24], [W, H, 0.24], C.metal); // top cover hinge
-  g.quad([0, 4, 0.14], [0, 7, 0.14], [0, 7, 0.38], [0, 4, 0.38], C.outline); // feed slot
-  g.box(W / 2 - 1.5, W / 2 + 1.5, H, H + 2, 0.03, 0.09, C.metalDark, C.metalDark, C.metalDark); // rear sight
-  // Rear face: buffer cap.
+  // Receiver box with a lit top cover.
+  g.box(0.5, W - 0.5, -2, 0, 0, R - 0.02, C.metalDark, C.metalDark, C.metalDark);
+  g.box(0, W, 0, H, 0, R, C.metal, C.metalLight, C.metalDark);
+  g.line([0, 0, 0], [0, 0, R], C.outline);
+  g.line([0, H, 0.15], [W, H, 0.15], C.metal); // top cover hinge
+  g.quad([0, 4.5, 0.07], [0, 7.5, 0.07], [0, 7.5, 0.23], [0, 4.5, 0.23], C.outline); // ejection slot
+  // Rear face: buffer cap between two spade-grip lugs.
   const cap = g.p(W / 2, H / 2, 0);
-  cv.rect(Math.round(cap[0]) - 2, Math.round(cap[1]) - 1, 4, 3, C.metal);
-  cv.rect(Math.round(cap[0]) - 1, Math.round(cap[1]), 2, 1, C.metalDark);
+  cv.rect(Math.round(cap[0]) - 2, Math.round(cap[1]) - 2, 4, 4, C.metal);
+  cv.rect(Math.round(cap[0]) - 1, Math.round(cap[1]) - 1, 2, 2, C.metalDark);
 
   gripHand(g, -2, 0.2, 3);
   cv.outline(C.outline);
   if (fire) {
-    const m = g.p(W / 2, 4.5, L + 0.3);
+    const m = g.p(W / 2, 5, L + 0.3);
     flash(cv, m[0], m[1], 5);
   }
-  return { sprite: done(cv), axis: boreAxis(g, W / 2, 4.5, L) };
+  // The jacket top is clear from the receiver to just behind the front sight.
+  return { sprite: done(cv), ...barrelTop(g, W - 0.5, 9.5, R + 0.04, J - 0.2, [W / 2, 5, L]) };
 }
 
 function firearm(draw: (fire: boolean) => Drawn): FpWeaponFrames {
   const idle = draw(false);
-  return { idle: idle.sprite, fire: draw(true).sprite, axis: idle.axis };
+  return { idle: idle.sprite, fire: draw(true).sprite, axis: idle.axis, topEdge: idle.topEdge, muzzle: idle.muzzle };
 }
 
 export function buildFpWeapons(): FpWeaponArt {

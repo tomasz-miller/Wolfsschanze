@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FP_FULLBRIGHT, FP_H, FP_W, buildFpWeapons } from '../../src/art/fpWeapons';
 import { buildGuard } from '../../src/art/guard';
-import { PALETTE } from '../../src/art/palette';
+import { C, PALETTE } from '../../src/art/palette';
 import type { Sprite } from '../../src/art/paperdoll';
 import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
@@ -235,20 +235,74 @@ describe('weapon aim (Task 12b)', () => {
     return axis;
   }
 
-  it('every firearm exports its barrel axis, breech and muzzle both on the gun; the knife has none', () => {
+  const METAL: readonly number[] = [C.metal, C.metalLight, C.metalDark];
+  const SKIN: readonly number[] = [C.skin, C.skinLight, C.skinShadow, C.skinDeep];
+
+  function pixelsOf(s: Sprite, set: readonly number[]) {
+    const out: { x: number; y: number }[] = [];
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (set.includes(s.px[y * s.w + x]!)) out.push({ x, y });
+    return out;
+  }
+
+  /**
+   * The barrel's top edge as drawn: for every column of the exported span, the top of the topmost metal pixel of the
+   * idle sprite, in screen coordinates.
+   */
+  function topEdgePoints(id: (typeof FIREARMS)[number]) {
+    const { topEdge, idle } = ART[id];
+    if (!topEdge) throw new Error(`${id} has no top edge span`);
+    const o = origin(id, false);
+    const pts: { x: number; y: number }[] = [];
+    for (let x = topEdge.x0; x <= topEdge.x1; x++) {
+      let y = 0;
+      while (y < FP_H && !METAL.includes(idle.px[y * FP_W + x]!)) y++;
+      if (y === FP_H) throw new Error(`${id}: no metal in column ${x}`);
+      pts.push(toScreen(o, { x: x + 0.5, y }));
+    }
+    return pts;
+  }
+
+  /** Least-squares line y = a + b x through the points. */
+  function fit(pts: { x: number; y: number }[]) {
+    const n = pts.length;
+    const mx = pts.reduce((v, p) => v + p.x, 0) / n;
+    const my = pts.reduce((v, p) => v + p.y, 0) / n;
+    const b = pts.reduce((v, p) => v + (p.x - mx) * (p.y - my), 0) / pts.reduce((v, p) => v + (p.x - mx) ** 2, 0);
+    return { a: my - b * mx, b };
+  }
+
+  it('every firearm exports its barrel axis, breech and muzzle both on gun metal; the knife has none', () => {
     for (const id of FIREARMS) {
       const { breech, muzzle } = axisOf(id);
       for (const p of [breech, muzzle]) {
-        expect(ART[id].idle.px[Math.floor(p.y) * FP_W + Math.floor(p.x)]).not.toBe(0);
+        expect(METAL).toContain(ART[id].idle.px[Math.floor(p.y) * FP_W + Math.floor(p.x)]);
       }
       // A real direction: the two points are well apart.
       expect(Math.hypot(muzzle.x - breech.x, muzzle.y - breech.y)).toBeGreaterThan(8);
     }
     expect(ART.knife.axis).toBeUndefined();
+    expect(ART.knife.topEdge).toBeUndefined();
   });
 
-  it('with zero bob the extended barrel axis passes through the crosshair centre within 2 px', () => {
-    // The crosshair pixel (CX, CY) has its centre at (CX + 0.5, CY + 0.5).
+  it('the drawn barrel converges on the crosshair: a line fitted to its top-edge pixels passes within 2 px', () => {
+    // Measured from the sprite's pixels, not from the rig: the crosshair pixel (CX, CY) has its centre at (+0.5, +0.5).
+    const cx = CX + 0.5;
+    const cy = CY + 0.5;
+    for (const id of FIREARMS) {
+      const pts = topEdgePoints(id);
+      expect(pts.length).toBeGreaterThanOrEqual(8);
+      const { a, b } = fit(pts);
+      // The edge really runs down to the right, away from the crosshair.
+      expect(b).toBeGreaterThan(0.2);
+      for (const p of pts) expect(p.x).toBeGreaterThan(cx);
+      const dist = Math.abs(a + b * cx - cy) / Math.hypot(1, b);
+      expect(dist).toBeLessThanOrEqual(2);
+      // The pixels really form a line: no bump (sight, hand, magazine) inside the span.
+      for (const p of pts) expect(Math.abs(a + b * p.x - p.y)).toBeLessThanOrEqual(2.5);
+    }
+  });
+
+  it('the exported axis agrees with the drawn barrel and points at the crosshair', () => {
     const cx = CX + 0.5;
     const cy = CY + 0.5;
     for (const id of FIREARMS) {
@@ -256,10 +310,11 @@ describe('weapon aim (Task 12b)', () => {
       const b = toScreen(o, axisOf(id).breech);
       const m = toScreen(o, axisOf(id).muzzle);
       const len = Math.hypot(m.x - b.x, m.y - b.y);
-      const dist = Math.abs((m.x - b.x) * (cy - b.y) - (m.y - b.y) * (cx - b.x)) / len;
-      expect(dist).toBeLessThanOrEqual(2);
-      // The crosshair lies ahead of the muzzle, not behind the breech.
+      expect(Math.abs((m.x - b.x) * (cy - b.y) - (m.y - b.y) * (cx - b.x)) / len).toBeLessThanOrEqual(2);
       expect((cx - m.x) * (m.x - b.x) + (cy - m.y) * (m.y - b.y)).toBeGreaterThan(0);
+      // Same direction as the fitted pixel edge, within 6 degrees.
+      const f = fit(topEdgePoints(id));
+      expect(Math.abs(Math.atan2(m.y - b.y, m.x - b.x) - Math.atan2(-f.b, -1))).toBeLessThan((6 * Math.PI) / 180);
     }
   });
 
@@ -325,8 +380,8 @@ describe('weapon aim (Task 12b)', () => {
 
   it('the muzzle flash of the fire frame sits at the muzzle', () => {
     for (const id of FIREARMS) {
-      const { muzzle } = axisOf(id);
-      const { fire } = ART[id];
+      const { muzzle, fire } = ART[id];
+      if (!muzzle) throw new Error(`${id} has no muzzle point`);
       let sx = 0;
       let sy = 0;
       let n = 0;
@@ -341,5 +396,65 @@ describe('weapon aim (Task 12b)', () => {
       expect(n).toBeGreaterThan(0);
       expect(Math.hypot(sx / n - muzzle.x, sy / n - muzzle.y)).toBeLessThanOrEqual(4);
     }
+  });
+
+  it('no hand is near the muzzle flash: no skin pixel within 2 px of any flash pixel in a fire frame', () => {
+    for (const id of FIREARMS) {
+      const { fire } = ART[id];
+      const flashPx = pixelsOf(fire, FP_FULLBRIGHT);
+      const skin = pixelsOf(fire, SKIN);
+      expect(flashPx.length).toBeGreaterThan(0);
+      expect(skin.length).toBeGreaterThan(20);
+      let min = Infinity;
+      for (const s of skin) for (const f of flashPx) min = Math.min(min, Math.hypot(s.x - f.x, s.y - f.y));
+      expect(min).toBeGreaterThan(2);
+    }
+  });
+
+  it('long guns: the support hand grips well behind the muzzle (10 px or more along the barrel)', () => {
+    for (const id of ['lmg', 'hmg'] as const) {
+      const { muzzle } = ART[id];
+      if (!muzzle) throw new Error(`${id} has no muzzle point`);
+      for (const f of [ART[id].idle, ART[id].fire]) {
+        const skin = pixelsOf(f, SKIN);
+        // Two hands: skin both left of the breech (support hand) and under it (grip hand).
+        expect(skin.some((p) => p.x < axisOf(id).breech.x - 2 && p.x > muzzle.x)).toBe(true);
+        for (const p of skin) expect(Math.hypot(p.x - muzzle.x, p.y - muzzle.y)).toBeGreaterThanOrEqual(10);
+      }
+    }
+  });
+
+  it('the three firearms have distinct silhouettes and materials', () => {
+    const count = (s: Sprite, set: readonly number[]) => pixelsOf(s, set).length;
+    const span = (s: Sprite) => {
+      const m = pixelsOf(s, METAL);
+      return Math.max(...m.map((p) => p.x)) - Math.min(...m.map((p) => p.x));
+    };
+    const { pistol, lmg, hmg } = ART;
+    const WOOD = [C.wood, C.woodDark];
+    const BRASS = [C.buckle];
+    // Materials: the LMG shows a wooden stock (the others only the sliver of grip under the hand), and only the HMG
+    // shows brass (its belt).
+    expect(count(lmg.idle, WOOD)).toBeGreaterThanOrEqual(count(pistol.idle, WOOD) + 10);
+    expect(count(hmg.idle, WOOD)).toBeLessThanOrEqual(count(pistol.idle, WOOD));
+    expect(count(hmg.idle, BRASS)).toBeGreaterThanOrEqual(12);
+    expect(count(lmg.idle, BRASS)).toBe(0);
+    expect(count(pistol.idle, BRASS)).toBe(0);
+    // Long guns are clearly longer than the pistol, and the HMG is clearly the heaviest.
+    expect(span(lmg.idle)).toBeGreaterThanOrEqual(span(pistol.idle) + 10);
+    expect(span(hmg.idle)).toBeGreaterThanOrEqual(span(pistol.idle) + 10);
+    expect(count(hmg.idle, METAL)).toBeGreaterThanOrEqual(count(lmg.idle, METAL) * 1.4);
+    expect(count(lmg.idle, METAL)).toBeGreaterThanOrEqual(count(pistol.idle, METAL) * 1.3);
+    // The LMG's magazine stands above its receiver: metal well above the barrel line at the breech end.
+    const top = (s: Sprite, x: number) => pixelsOf(s, METAL).filter((p) => p.x === x).reduce((v, p) => Math.min(v, p.y), FP_H);
+    const bx = Math.floor(axisOf('lmg').breech.x);
+    let magTop = FP_H;
+    for (let x = bx; x < bx + 12; x++) magTop = Math.min(magTop, top(lmg.idle, x));
+    expect(axisOf('lmg').breech.y - magTop).toBeGreaterThanOrEqual(5);
+    // Pairwise, the silhouettes differ in many pixels.
+    const diff = (a: Sprite, b: Sprite) => a.px.reduce((v, p, i) => v + ((p !== 0) !== (b.px[i] !== 0) ? 1 : 0), 0);
+    expect(diff(pistol.idle, lmg.idle)).toBeGreaterThan(200);
+    expect(diff(pistol.idle, hmg.idle)).toBeGreaterThan(200);
+    expect(diff(lmg.idle, hmg.idle)).toBeGreaterThan(120);
   });
 });

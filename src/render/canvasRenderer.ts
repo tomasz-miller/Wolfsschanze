@@ -81,6 +81,8 @@ export class CanvasRenderer implements Renderer {
   gamma = 1;
   /** Draws the crosshair (and its hit confirm) when true; an options toggle sets it later. */
   crosshair = true;
+  /** Reused every frame, so render allocates nothing for the crosshair. */
+  private readonly crosshairInput: CrosshairInput = { hit: null };
 
   constructor(canvas: HTMLCanvasElement) {
     canvas.width = SCREEN_W;
@@ -106,7 +108,8 @@ export class CanvasRenderer implements Renderer {
 
   render(world: World, timeSec: number, dyn: readonly DynLight[] = [], hit: HitMark | null = null): void {
     const { fb } = this;
-    const crosshair = this.crosshair ? { hit } : undefined;
+    this.crosshairInput.hit = hit;
+    const crosshair = this.crosshair ? this.crosshairInput : undefined;
     renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon, crosshair);
     fb.out.fill(HUD_PLACEHOLDER, HUD_START, HUD_START + HUD_H * SCREEN_W);
     this.ctx.putImageData(this.image, 0, 0);

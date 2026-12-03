@@ -205,6 +205,14 @@ describe('crosshair', () => {
     }
     expect(hitTicks).toBe(8);
     expect(killTicks).toBe(12);
+    // A kill is clearly heavier than a hit at 1x: thicker ticks, so at least 1.5x the lit pixels, and brighter ones.
+    const litCount = (fb: typeof plain) => {
+      let n = 0;
+      for (let i = 0; i < fb.out.length; i++) if (rgb(fb.out[i]!)[0] > arm && plain.out[i] === BLACK) n++;
+      return n;
+    };
+    expect(litCount(kill)).toBeGreaterThanOrEqual(litCount(hit) * 1.5);
+    expect(lit(kill, 2, 2)).toBeGreaterThan(lit(hit, 2, 2));
     // Strength 0 draws no ticks at all.
     const none = filled(BLACK);
     drawCrosshair(none, 'pistol', { kill: true, strength: 0 });
@@ -309,5 +317,27 @@ describe('hit confirm', () => {
     g.track([hitOn(1), { t: 'death', enemy: 1 }]);
     g.track([hitOn(2)]);
     expect(g.sample(0)?.kill).toBe(true);
+  });
+
+  it('a hit landing on a fading kill mark re-flashes it: full strength again, still a kill', () => {
+    const h = new HitConfirm();
+    h.track([hitOn(1), { t: 'death', enemy: 1 }]);
+    h.sample(0);
+    const fading = h.sample(KILL_CONFIRM_SEC * 0.9);
+    expect(fading?.strength).toBeLessThan(0.5);
+    h.track([hitOn(2)]);
+    expect(h.sample(KILL_CONFIRM_SEC * 0.9)).toEqual({ kill: true, strength: 1 });
+    // ...and it then runs for a hit's time from the re-flash.
+    expect(h.sample(KILL_CONFIRM_SEC * 0.9 + HIT_CONFIRM_SEC - EPS)).not.toBeNull();
+    expect(h.sample(KILL_CONFIRM_SEC * 0.9 + HIT_CONFIRM_SEC + EPS)).toBeNull();
+  });
+
+  it('sample reuses one mark object instead of allocating per frame', () => {
+    const h = new HitConfirm();
+    h.track([hitOn(1)]);
+    const a = h.sample(0);
+    const b = h.sample(0.01);
+    expect(a).not.toBeNull();
+    expect(b).toBe(a);
   });
 });

@@ -9,7 +9,7 @@ export const CROSSHAIR_ARM = 3;
 const MIN_GAP = 2;
 /** How long a hit, and a kill, stays confirmed on the crosshair (seconds of render time). */
 export const HIT_CONFIRM_SEC = 0.15;
-export const KILL_CONFIRM_SEC = 0.25;
+export const KILL_CONFIRM_SEC = 0.3;
 /** Fraction of the confirm time shown at full strength before it fades out. */
 const HIT_HOLD = 0.5;
 /** Diagonal distance from the centre to the first pixel of a hit tick, and tick lengths for a hit and a kill. */
@@ -20,11 +20,14 @@ const TICK_LEN_KILL = 3;
 type Rgb = readonly [number, number, number];
 /** Pale warm grey arms, a slightly brighter tone for the hit ticks, and a dark shadow that outlines both. */
 const INK: Rgb = [214, 204, 184];
-const INK_ALPHA = 0.7;
+const INK_ALPHA = 0.85;
 const HOT: Rgb = [240, 230, 208];
 const HOT_ALPHA = 0.9;
+/** A kill's ticks are brighter still, and two pixels thick. */
+const KILL: Rgb = [250, 242, 224];
+const KILL_ALPHA = 1;
 const SHADOW: Rgb = [14, 12, 10];
-const SHADOW_ALPHA = 0.5;
+const SHADOW_ALPHA = 0.7;
 
 /**
  * Pixels from the centre to the inner end of each arm: the weapon's half-spread projected on the screen (the screen
@@ -43,13 +46,16 @@ export interface HitMark {
 /**
  * Render-side hit confirm. Feed it the tick's drained sim events; a `hit` on an enemy shows the mark for
  * HIT_CONFIRM_SEC from the next rendered frame, a kill (that enemy's `death` in the same batch) for KILL_CONFIRM_SEC.
- * Hits on the player never show.
+ * Every new hit re-flashes the mark at full strength (automatic fire keeps it up); a plain hit landing while a kill is
+ * still showing keeps the kill shape. Hits on the player never show.
  */
 export class HitConfirm {
   private pending: 'hit' | 'kill' | null = null;
   private kill = false;
   private start = -Infinity;
   private end = -Infinity;
+  /** The one mark object handed out by `sample`, so a frame allocates nothing. */
+  private readonly mark: HitMark = { kill: false, strength: 0 };
 
   track(events: readonly SimEvent[]): void {
     for (const e of events) {
@@ -61,24 +67,25 @@ export class HitConfirm {
     }
   }
 
-  /** The mark to draw at render time `t` (seconds), or null. */
+  /**
+   * The mark to draw at render time `t` (seconds), or null. The returned object is reused by the next call: read it,
+   * do not keep it.
+   */
   sample(t: number): HitMark | null {
     if (this.pending) {
       const kill = this.pending === 'kill';
       const end = t + (kill ? KILL_CONFIRM_SEC : HIT_CONFIRM_SEC);
-      if (!kill && this.kill && t < this.end) {
-        // A plain hit landing while a kill is still showing keeps the kill mark and only extends it.
-        this.end = Math.max(this.end, end);
-      } else {
-        this.kill = kill;
-        this.start = t;
-        this.end = end;
-      }
+      const showingKill = this.kill && t < this.end;
+      this.kill = kill || showingKill;
+      this.start = t;
+      this.end = showingKill ? Math.max(this.end, end) : end;
       this.pending = null;
     }
     if (t < this.start || t >= this.end) return null;
     const u = (t - this.start) / (this.end - this.start);
-    return { kill: this.kill, strength: u < HIT_HOLD ? 1 : (1 - u) / (1 - HIT_HOLD) };
+    this.mark.kill = this.kill;
+    this.mark.strength = u < HIT_HOLD ? 1 : (1 - u) / (1 - HIT_HOLD);
+    return this.mark;
   }
 }
 
@@ -123,15 +130,23 @@ function arms(weapon: WeaponId): Shape {
   return shape(ink);
 }
 
-function ticks(len: number): Shape {
+/** Four diagonal ticks `len` long; `thick` adds a second pixel on the outer side of each, for a kill. */
+function ticks(len: number, thick: boolean): Shape {
   const ink: number[] = [];
-  for (let i = TICK_START; i < TICK_START + len; i++) ink.push(i, i, -i, i, i, -i, -i, -i);
+  for (let i = TICK_START; i < TICK_START + len; i++) {
+    for (const sx of [1, -1]) {
+      for (const sy of [1, -1]) {
+        ink.push(sx * i, sy * i);
+        if (thick) ink.push(sx * (i + 1), sy * i);
+      }
+    }
+  }
   return shape(ink);
 }
 
 const ARMS: Record<WeaponId, Shape> = { knife: arms('knife'), pistol: arms('pistol'), lmg: arms('lmg'), hmg: arms('hmg') };
-const HIT_TICKS = ticks(TICK_LEN);
-const KILL_TICKS = ticks(TICK_LEN_KILL);
+const HIT_TICKS = ticks(TICK_LEN, false);
+const KILL_TICKS = ticks(TICK_LEN_KILL, true);
 
 /** Blends `c` at `alpha` over the packed ABGR pixels at the given offsets from the view centre (view rows only). */
 function blend(fb: Framebuffer, offsets: Offsets, c: Rgb, alpha: number): void {
@@ -163,5 +178,5 @@ export function drawCrosshair(fb: Framebuffer, weapon: WeaponId, hit: HitMark | 
   const t = hit.kill ? KILL_TICKS : HIT_TICKS;
   const s = Math.min(1, hit.strength);
   blend(fb, t.shadow, SHADOW, SHADOW_ALPHA * s);
-  blend(fb, t.ink, HOT, HOT_ALPHA * s);
+  blend(fb, t.ink, hit.kill ? KILL : HOT, (hit.kill ? KILL_ALPHA : HOT_ALPHA) * s);
 }
