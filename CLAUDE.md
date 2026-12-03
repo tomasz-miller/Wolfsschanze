@@ -93,7 +93,9 @@ Things that are easy to break:
 - If the plan must change, stop and say so first.
 
 **Models.**
-- Implementer subagents run on **Fable 5.2 at medium effort**. Use Sonnet only for genuinely simple, mechanical steps.
+- Implementer subagents run on **Opus 5.5 at high effort** (`model: "opus"`, `effort: "high"`).
+- Hard work, such as art and look-gate reworks, tricky algorithms, or anything Opus got wrong, goes to **Fable 5.2 at medium effort** (`model: "fable"`, `effort: "medium"`).
+- Use Sonnet only for genuinely simple, mechanical steps.
 - Reviewers: Sonnet, or Opus for high-risk areas (marked ⚠ in the plan) and for the final whole-branch review.
 
 **Git.**
