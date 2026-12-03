@@ -7,9 +7,11 @@ import {
   FlashTracker,
   NOIR,
   applyFogAndScatter,
+  applyFogPass,
   lightIntensity,
   makeShade,
 } from '../../src/render/lighting';
+import { createFramebuffer, VIEW_H } from '../../src/render/framebuffer';
 import { cameraFromPlayer } from '../../src/render/raycast';
 import { levelOf } from './helpers';
 
@@ -170,5 +172,53 @@ describe('FlashTracker', () => {
     const act = ft.activeDynLights(5);
     expect(act).toHaveLength(4);
     expect(act.map((l) => l.x).sort()).toEqual([2, 3, 4, 5]);
+  });
+});
+
+describe('door jambs', () => {
+  const DOOR = ['#######', '#..#..#', '#..D..#', '#..#..#', '#######'];
+  const jamb = (x: number, shade: ReturnType<typeof makeShade>) => {
+    shade(x, 2.0, 0.5, 0, 1, 0, out); // +y face of wall tile (3,1), looking into the door tile
+    return out[0]!;
+  };
+
+  it('jamb next to closed door is not lit through the door', () => {
+    const w = worldWith(DOOR, [{ x: 1.5, y: 2.5 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], 0.001);
+    expect(jamb(3.8, shade)).toBeCloseTo(NOIR.ambient, 6); // corridor-side half, lamp is behind the door
+  });
+
+  it('jamb lit from its own side', () => {
+    const w = worldWith(DOOR, [{ x: 1.5, y: 2.5 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], 0.001);
+    expect(jamb(3.2, shade)).toBeGreaterThan(NOIR.ambient * 1.1);
+  });
+});
+
+describe('applyFogPass', () => {
+  it('applyFogPass matches applyFogAndScatter', () => {
+    const w = worldWith(TWO_ROOMS, []);
+    const cam = cameraFromPlayer(w.player);
+    const fb = createFramebuffer(8, 200);
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    for (let i = 0; i < fb.rgb.length; i++) fb.rgb[i] = rnd();
+    for (let i = 0; i < fb.pixDist.length; i++) fb.pixDist[i] = rnd() * 20;
+    const lights = [
+      { x: 2.5, y: 1.5, z: 0.9, color: [1, 0.78, 0.5] as [number, number, number], intensity: 2.4, on: 1 },
+      { x: 3.5, y: 0.5, z: 0.6, color: [1, 0.12, 0.08] as [number, number, number], intensity: 1.5, on: 1 },
+    ];
+    const ref = fb.rgb.slice();
+    for (let x = 0; x < 8; x++) {
+      const cx = (2 * (x + 0.5)) / 8 - 1;
+      const rdx = cam.dirX + cam.planeX * cx;
+      const rdy = cam.dirY + cam.planeY * cx;
+      const rl = Math.hypot(rdx, rdy);
+      for (let y = 0; y < VIEW_H; y++) applyFogAndScatter(ref, y * 8 + x, fb.pixDist[y * 8 + x]!, cam, rdx / rl, rdy / rl, lights);
+    }
+    applyFogPass(fb, cam, lights);
+    let maxDiff = 0;
+    for (let i = 0; i < 8 * VIEW_H * 3; i++) maxDiff = Math.max(maxDiff, Math.abs(fb.rgb[i]! - ref[i]!));
+    expect(maxDiff).toBeLessThan(1e-6);
   });
 });

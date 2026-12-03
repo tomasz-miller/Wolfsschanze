@@ -90,6 +90,7 @@ export function scatterLights(cam: Camera, baked: Baked, frame: FrameLight[], wi
 }
 
 const DYN_Z = 0.5;
+const NO_LIGHTS = new Uint16Array(0);
 
 /**
  * Per-frame shader: ambient + baked-visibility lamps (+ unshadowed dynamic lights).
@@ -172,13 +173,15 @@ export function makeShade(world: World, baked: Baked, dyn: readonly DynLight[], 
         cN = 0;
         if (inside) {
           const face = nx > 0 ? 0 : nx < 0 ? 1 : ny > 0 ? 2 : 3;
-          // A moving pushwall is not a solid tile: no baked entry, treat as fully visible.
+          // A moving pushwall is hit on a non-solid tile: no baked entry, treat as fully visible.
+          // A solid face without an entry sees no lamp (ambient only).
           const wv = wallVis.get(ti * 4 + face);
+          const solid = world.level.tiles[ti] !== 'empty';
           const along = nx !== 0 ? wy : wx;
           const s = Math.min(WALL_SAMPLES - 1, Math.floor((along - Math.floor(along)) * WALL_SAMPLES));
           const px = wx + nx * 0.02;
           const py = wy + ny * 0.02;
-          const idx = lightsByTile[ti]!;
+          const idx = solid && wv === undefined ? NO_LIGHTS : lightsByTile[ti]!;
           for (let j = 0; j < idx.length; j++) {
             const k = idx[j]!;
             if (act[k] === 0) continue;

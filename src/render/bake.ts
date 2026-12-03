@@ -26,7 +26,7 @@ export interface Baked {
   /**
    * Key (ty*width+tx)*4+face, face 0 = +x, 1 = -x, 2 = +y, 3 = -y (the face's outward normal).
    * Value: per light a byte whose bit s is set when sample s (of WALL_SAMPLES along the face) sees the lamp.
-   * Present for every face of a non-empty tile whose neighbour is empty.
+   * Present for every face of a non-empty tile whose neighbour is empty or a door tile (jamb faces).
    */
   wallVis: Map<number, Uint8Array>;
   /** Per tile (ty*width+tx): indices of lights within LIGHT_RADIUS that can see some part of the tile. */
@@ -46,14 +46,25 @@ export function bakeLighting(level: ParsedLevel): Baked {
   const isOpen = (tx: number, ty: number): boolean =>
     tx >= 0 && ty >= 0 && tx < width && ty < height && tiles[ty * width + tx] === 'empty';
 
-  // Static line of sight: every non-empty tile (doors included) blocks.
-  const visible = (ax: number, ay: number, bx: number, by: number): boolean => {
+  const isDoor = (tx: number, ty: number): boolean => {
+    const t = tx >= 0 && ty >= 0 && tx < width && ty < height ? tiles[ty * width + tx] : undefined;
+    return t === 'door' || t === 'brassDoor' || t === 'ironDoor';
+  };
+  const solidAt = (tx: number, ty: number): boolean =>
+    tx >= 0 && ty >= 0 && tx < width && ty < height && tiles[ty * width + tx] !== 'empty';
+
+  // Static line of sight: every non-empty tile (doors included) blocks, except `skipTile` (the door tile a
+  // jamb sample starts in).
+  const visible = (ax: number, ay: number, bx: number, by: number, skipTile = -1): boolean => {
     const dx = bx - ax;
     const dy = by - ay;
     const n = Math.ceil(Math.hypot(dx, dy) / RAY_STEP);
     for (let i = 1; i < n; i++) {
       const t = i / n;
-      if (!isOpen(Math.floor(ax + dx * t), Math.floor(ay + dy * t))) return false;
+      const cx = Math.floor(ax + dx * t);
+      const cy = Math.floor(ay + dy * t);
+      if (cy * width + cx === skipTile && cx >= 0 && cx < width) continue;
+      if (!isOpen(cx, cy)) return false;
     }
     return true;
   };
@@ -103,7 +114,14 @@ export function bakeLighting(level: ParsedLevel): Baked {
       for (let face = 0; face < 4; face++) {
         const nx = FACE_NX[face]!;
         const ny = FACE_NY[face]!;
-        if (!isOpen(tx + nx, ty + ny)) continue;
+        const ntx = tx + nx;
+        const nty = ty + ny;
+        const doorSide = isDoor(ntx, nty);
+        if (!isOpen(ntx, nty) && !doorSide) continue;
+        // Jamb facing a door tile: samples sit inside the door tile; only lamps on the same side of the door
+        // plane (through the tile centre, along its passage axis) can light them.
+        const planeX = doorSide && solidAt(ntx, nty - 1) && solidAt(ntx, nty + 1);
+        const planeC = doorSide ? (planeX ? ntx : nty) + 0.5 : 0;
         const bits = new Uint8Array(nL);
         for (let k = 0; k < nL; k++) {
           const l = lights[k]!;
@@ -113,7 +131,11 @@ export function bakeLighting(level: ParsedLevel): Baked {
             const px = nx === 0 ? tx + u : tx + (nx > 0 ? 1 + FACE_OFFSET : -FACE_OFFSET);
             const py = ny === 0 ? ty + u : ty + (ny > 0 ? 1 + FACE_OFFSET : -FACE_OFFSET);
             if ((px - l.x) ** 2 + (py - l.y) ** 2 > r2max) continue;
-            if (visible(px, py, l.x, l.y)) mask |= 1 << s;
+            if (doorSide) {
+              const sameSide = ((planeX ? px : py) - planeC) * ((planeX ? l.x : l.y) - planeC) > 0;
+              if (!sameSide || !visible(px, py, l.x, l.y, nty * width + ntx)) continue;
+              mask |= 1 << s;
+            } else if (visible(px, py, l.x, l.y)) mask |= 1 << s;
           }
           bits[k] = mask;
         }
