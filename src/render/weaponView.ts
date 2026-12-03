@@ -71,8 +71,10 @@ export function isFireFrame(world: World): boolean {
 }
 
 /**
- * Draws the current weapon bottom-centred in the view rows, scaled by FP_SCALE, after fog and glows so it is never
- * fogged. Lit by `light` (the floor light at the player, kept within NOIR.minSprite..WEAPON_LIGHT_MAX, a bit brighter
+ * Draws the current weapon on the bottom edge of the view rows, scaled by FP_SCALE, after fog and glows so it is never
+ * fogged. A firearm is placed so that its sight anchor sits on the centre column, where the shot goes (the art keeps
+ * the sight a few pixels below the crosshair); a weapon without one (the knife) is centred. Idle and fire frames share
+ * the placement, so recoil is drawn in the sprite. Lit by `light` (the floor light at the player, kept within NOIR.minSprite..WEAPON_LIGHT_MAX, a bit brighter
  * on firearm fire frames); muzzle-flash colours are unlit and emitted at FLASH_GAIN.
  */
 export function drawWeaponView(
@@ -98,7 +100,9 @@ export function drawWeaponView(
   const lb = lit[2]!;
 
   const { w, rgb, pixDist } = fb;
-  const left = Math.round((w - sprite.w * FP_SCALE) / 2 + bob.dx);
+  const sight = art[id].sight;
+  const anchorX = sight ? sight.x : sprite.w / 2;
+  const left = Math.round(w / 2 - anchorX * FP_SCALE + bob.dx);
   const top = Math.round(VIEW_H - sprite.h * FP_SCALE + bob.dy);
   for (let sy = 0; sy < sprite.h; sy++) {
     for (let sx = 0; sx < sprite.w; sx++) {

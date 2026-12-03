@@ -38,7 +38,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 **Simulation (`src/sim`, `src/level`) is deterministic and pure.**
 - No DOM, `Math.random`, `Date.now` or `performance.now`. All randomness comes from the world's seeded `Rng` (mulberry32).
 - `step(world, cmd)` runs one command per tick: move → weapon (`updatePlayerWeapon`) → enemies (`updateEnemies`) → use → doors → pushwalls.
-- Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`).
+- Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`, `HitConfirm`).
 - `hashWorld` (FNV-1a) supports the determinism tests.
 - Enemy AI lives in `sim/ai`: `canSee` (cone ±60°, range 20, grid LOS that closed doors and moving pushwalls block), `findPath` (A*, 8 directions, no corner cutting, capped at 2000 expanded nodes) and `updateEnemies` (stand/patrol → alerted → chase → search → stand; alert partners paired at load). Enemies open unlocked doors on their path and repath at most every 0.5 s. `setState`/`startChase` live in `sim/ai/state.ts` so `fsm.ts` and `combat.ts` share them without an import cycle.
 - Enemy combat lives in `sim/ai/combat.ts`.
@@ -63,6 +63,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 3. `applyFogPass`: fog plus light scatter.
 4. `drawLampGlows`.
 5. `postProcess`: tonemap → gamma LUT → Bayer 4×4 → quantise to 20 levels → pack ABGR. There is **no sRGB encode**, by decision R8f.
+6. `drawCrosshair` (only when `renderView` gets a `crosshair` input; `CanvasRenderer.crosshair` toggles it): blended straight into the packed `fb.out`, so it is never fogged, tonemapped or dithered and sits over the weapon.
 
 Things that are easy to break:
 
@@ -80,6 +81,10 @@ Things that are easy to break:
   - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.
   - Drawn far to near, depth-tested per column.
   - `pickView` picks the front, side or back view from the enemy angle versus the camera.
+- **Crosshair and weapon aim** (`render/crosshair.ts`, `render/weaponView.ts`, `art/fpWeapons.ts`).
+  - Shots are hitscans along the centre column, so the crosshair sits at (`SCREEN_W / 2`, `VIEW_H / 2`). Its gap is the weapon's projected half-spread (`crosshairGap`: pistol 3 px, lmg 6, hmg 10); the knife gets a dot.
+  - `HitConfirm` is fed the tick's drained events like `FlashTracker` and shows four diagonal ticks for 0.15 s of render time after a hit on an enemy, 0.25 s and longer ticks for a kill.
+  - Each firearm exports a sight anchor (`FpWeaponFrames.sight`, the front-sight bead of the idle frame). `drawWeaponView` puts that column on the screen centre for both frames; the art (`aimedRig`) keeps it a few pixels below the crosshair's lower arm. Changing a rig, `FP_H` or `FP_SCALE` moves it: there are tests.
 - **Texture colours.** Textures and palette colours are stored 0..1, straight from 0..255, with no sRGB decode.
 
 **Art (`src/art`).**

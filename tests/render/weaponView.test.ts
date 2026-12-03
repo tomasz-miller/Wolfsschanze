@@ -7,6 +7,7 @@ import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
 import { bakeLighting } from '../../src/render/bake';
 import { renderView } from '../../src/render/canvasRenderer';
+import { CROSSHAIR_ARM, crosshairGap } from '../../src/render/crosshair';
 import { SCREEN_H, SCREEN_W, VIEW_H, createFramebuffer } from '../../src/render/framebuffer';
 import { NOIR } from '../../src/render/lighting';
 import { buildTextures } from '../../src/render/textures';
@@ -180,5 +181,135 @@ describe('weapon view', () => {
     expect(diff).toBeGreaterThan(500);
     // HUD rows untouched by the weapon view.
     for (let i = VIEW_H * SCREEN_W; i < SCREEN_H * SCREEN_W; i++) expect(b.out[i]).toBe(a.out[i]);
+  });
+});
+
+describe('weapon aim (Task 12b)', () => {
+  const FIREARMS = ['pistol', 'lmg', 'hmg'] as const;
+  const CX = SCREEN_W / 2;
+  const CY = VIEW_H / 2;
+
+  function armed(id: (typeof FIREARMS)[number], firing: boolean) {
+    const w = world();
+    w.player.current = id;
+    if (firing) {
+      w.player.lastShotWeapon = id;
+      w.player.lastShotTick = w.tick - 1;
+    }
+    return w;
+  }
+
+  /** Screen bounding box of what drawWeaponView wrote (found through pixDist). */
+  function drawnBox(w: ReturnType<typeof world>, art: typeof ART) {
+    const fb = createFramebuffer(SCREEN_W, SCREEN_H);
+    fb.pixDist.fill(99);
+    drawWeaponView(fb, w, art, [1, 1, 1], NO_BOB);
+    const box = { minX: SCREEN_W, maxX: -1, minY: SCREEN_H, maxY: -1 };
+    for (let y = 0; y < SCREEN_H; y++) {
+      for (let x = 0; x < SCREEN_W; x++) {
+        if (fb.pixDist[y * SCREEN_W + x] === 99) continue;
+        box.minX = Math.min(box.minX, x);
+        box.maxX = Math.max(box.maxX, x);
+        box.minY = Math.min(box.minY, y);
+        box.maxY = Math.max(box.maxY, y);
+      }
+    }
+    return box;
+  }
+
+  /** The same art with every firearm frame reduced to one opaque pixel at its sight anchor. */
+  function sightOnly(): typeof ART {
+    const out = { ...ART };
+    for (const id of FIREARMS) {
+      const { sight, idle } = ART[id];
+      if (!sight) throw new Error(`${id} has no sight anchor`);
+      const px = new Uint8Array(idle.px.length);
+      px[sight.y * idle.w + sight.x] = 1;
+      const marker: Sprite = { w: idle.w, h: idle.h, px };
+      out[id] = { idle: marker, fire: marker, sight };
+    }
+    return out;
+  }
+
+  it('every firearm has a sight anchor on an opaque idle pixel with nothing above it; the knife has none', () => {
+    for (const id of FIREARMS) {
+      const { sight, idle } = ART[id];
+      expect(sight).toBeDefined();
+      if (!sight) continue;
+      expect(Number.isInteger(sight.x) && Number.isInteger(sight.y)).toBe(true);
+      expect(sight.x).toBeGreaterThanOrEqual(0);
+      expect(sight.x).toBeLessThan(FP_W);
+      expect(sight.y).toBeGreaterThanOrEqual(0);
+      expect(sight.y).toBeLessThan(FP_H);
+      expect(idle.px[sight.y * FP_W + sight.x]).not.toBe(0);
+      // The sight is the top of the gun: its column is empty above it (bar the 1 px outline).
+      for (let y = 0; y < sight.y - 1; y++) expect(idle.px[y * FP_W + sight.x]).toBe(0);
+    }
+    expect(ART.knife.sight).toBeUndefined();
+  });
+
+  it('with zero bob the sight lands on the centre column, just below the crosshair', () => {
+    const marks = sightOnly();
+    for (const id of FIREARMS) {
+      const box = drawnBox(armed(id, false), marks);
+      expect(box.maxX).toBeGreaterThanOrEqual(box.minX);
+      // x = 160 +- 1
+      expect(box.minX).toBeGreaterThanOrEqual(CX - 1);
+      expect(box.maxX).toBeLessThanOrEqual(CX + 1);
+      // Below the crosshair's lower arm and its outline, but only by a few pixels, and inside the view.
+      const armEnd = CY + crosshairGap(id) + CROSSHAIR_ARM;
+      expect(box.minY).toBeGreaterThan(armEnd);
+      expect(box.minY).toBeLessThanOrEqual(armEnd + 8);
+      expect(box.maxY).toBeLessThan(VIEW_H);
+    }
+  });
+
+  it('idle and fire frames share one placement', () => {
+    const marks = sightOnly();
+    for (const id of FIREARMS) {
+      expect(drawnBox(armed(id, true), marks)).toEqual(drawnBox(armed(id, false), marks));
+    }
+  });
+
+  it('the bob still moves a sight-anchored firearm', () => {
+    const marks = sightOnly();
+    const still = createFramebuffer(SCREEN_W, SCREEN_H);
+    const moved = createFramebuffer(SCREEN_W, SCREEN_H);
+    drawWeaponView(still, armed('pistol', false), marks, [1, 1, 1], NO_BOB);
+    drawWeaponView(moved, armed('pistol', false), marks, [1, 1, 1], { dx: 4, dy: 3 });
+    const first = (fb: typeof still) => fb.pixDist.findIndex((d) => d !== 0);
+    expect(first(moved) % SCREEN_W).toBe((first(still) % SCREEN_W) + 4);
+    expect(Math.floor(first(moved) / SCREEN_W)).toBe(Math.floor(first(still) / SCREEN_W) + 3);
+  });
+
+  it('every firearm frame reaches the bottom row of the view (no gap under the arm)', () => {
+    for (const id of FIREARMS) {
+      for (const firing of [false, true]) {
+        const box = drawnBox(armed(id, firing), ART);
+        expect(box.maxY).toBe(VIEW_H - 1);
+        expect(box.minY).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('the muzzle flash of the fire frame sits at the muzzle: around the sight column, at or above the sight', () => {
+    for (const id of FIREARMS) {
+      const { sight, fire } = ART[id];
+      if (!sight) throw new Error(`${id} has no sight anchor`);
+      let sx = 0;
+      let sy = 0;
+      let n = 0;
+      for (let y = 0; y < FP_H; y++) {
+        for (let x = 0; x < FP_W; x++) {
+          if (!FP_FULLBRIGHT.includes(fire.px[y * FP_W + x]!)) continue;
+          sx += x;
+          sy += y;
+          n++;
+        }
+      }
+      expect(n).toBeGreaterThan(0);
+      expect(Math.abs(sx / n - sight.x)).toBeLessThanOrEqual(3);
+      expect(Math.abs(sy / n - sight.y)).toBeLessThanOrEqual(6);
+    }
   });
 });
