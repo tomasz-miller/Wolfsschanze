@@ -171,3 +171,86 @@ describe('game loop input consumption', () => {
     expect(cmds[0]?.select).toBe('lmg');
   });
 });
+
+describe('firePressed (fix 1a)', () => {
+  it('mousedown sets firePressed until consumed', () => {
+    const { target, win, doc, input } = setup();
+    target.dispatchEvent(ev('mousedown', { button: 0 })); // not locked: ignored
+    expect(input.consumeCommand(1).firePressed).toBeFalsy();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    win.dispatchEvent(ev('mouseup', { button: 0 })); // a click shorter than a frame
+    const c = input.consumeCommand(1);
+    expect(c.firePressed).toBe(true);
+    expect(c.fire).toBe(false);
+    expect(input.consumeCommand(1).firePressed).toBeFalsy();
+    target.dispatchEvent(ev('mousedown', { button: 2 })); // right button does not fire
+    expect(input.consumeCommand(1).firePressed).toBeFalsy();
+    input.dispose();
+  });
+
+  it('a second click while fire is still held is a new press', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    expect(input.consumeCommand(1)).toMatchObject({ fire: true, firePressed: true });
+    win.dispatchEvent(ev('mouseup', { button: 0 }));
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    expect(input.consumeCommand(1)).toMatchObject({ fire: true, firePressed: true });
+    expect(input.consumeCommand(1)).toMatchObject({ fire: true });
+    input.dispose();
+  });
+
+  it('blur clears firePressed', () => {
+    const { target, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    input.onBlur();
+    const c = input.consumeCommand(1);
+    expect(c.firePressed).toBeFalsy();
+    expect(c.fire).toBe(false);
+  });
+
+  it('commandFromInput carries firePressed', () => {
+    expect(commandFromInput(state({ firePressed: true }), 1).firePressed).toBe(true);
+    expect(commandFromInput(state(), 1).firePressed).toBeFalsy();
+  });
+
+  it('later sub-steps of a frame drop firePressed', () => {
+    const cmd: Command = { ...IDLE, fire: true, firePressed: true };
+    expect(splitFrameCommand(cmd, 0).firePressed).toBe(true);
+    expect(splitFrameCommand(cmd, 1).firePressed).toBeFalsy();
+  });
+});
+
+describe('game loop firePressed consumption (fix 1a)', () => {
+  it('a click in a frame with zero sim steps reaches the next stepping frame once', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    let cb: ((t: number) => void) | undefined;
+    const cmds: Command[] = [];
+    const loop = createGameLoop(
+      {
+        readCommand: () => input.consumeCommand(1),
+        step: (c) => cmds.push(c),
+        render: () => undefined,
+        isPaused: () => false,
+      },
+      {
+        raf: (f) => {
+          cb = f;
+          return 1;
+        },
+        caf: () => undefined,
+        now: () => 0,
+      },
+    );
+    loop.start();
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    win.dispatchEvent(ev('mouseup', { button: 0 }));
+    cb!(4); // zero sim steps
+    expect(cmds).toHaveLength(0);
+    cb!(50); // three steps
+    expect(cmds.map((c) => c.firePressed === true)).toEqual([true, false, false]);
+  });
+});

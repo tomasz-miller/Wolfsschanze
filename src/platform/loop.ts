@@ -2,7 +2,7 @@ import { DT, MAX_STEPS_PER_FRAME, createFixedStep } from '../core/fixedStep';
 import type { Command } from '../sim/types';
 
 /**
- * One-shot parts of a frame's command (turn, use, select) apply to the first
+ * One-shot parts of a frame's command (turn, use, firePressed, select) apply to the first
  * sim step only; extra sub-steps in the same frame keep movement and fire.
  */
 export function splitFrameCommand(cmd: Command, stepIndex: number): Command {

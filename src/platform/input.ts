@@ -5,7 +5,10 @@ export interface InputState {
   held: Set<string>;
   /** Accumulated pointer-lock movementX since the last consume. */
   mouseDx: number;
+  /** Left button held (pointer-locked press until mouseup). */
   fire: boolean;
+  /** Edge-triggered: set by every pointer-locked left mousedown, cleared on consume. */
+  firePressed?: boolean;
   /** Edge-triggered: set by a non-repeat Space keydown, cleared on consume. */
   usePressed: boolean;
   select?: WeaponId;
@@ -40,6 +43,7 @@ export function commandFromInput(s: InputState, sensitivity: number): Command {
     fire: s.fire,
     use: s.usePressed,
   };
+  if (s.firePressed) cmd.firePressed = true;
   if (s.select) cmd.select = s.select;
   return cmd;
 }
@@ -49,7 +53,14 @@ export function createInput(
   win: Window = window,
   doc: Document = document,
 ): Input {
-  const state: InputState = { held: new Set(), mouseDx: 0, fire: false, usePressed: false, wheel: 0 };
+  const state: InputState = {
+    held: new Set(),
+    mouseDx: 0,
+    fire: false,
+    firePressed: false,
+    usePressed: false,
+    wheel: 0,
+  };
   const locked = (): boolean => doc.pointerLockElement === target;
 
   const onKeyDown = (e: Event): void => {
@@ -75,7 +86,10 @@ export function createInput(
     if (locked()) state.mouseDx += (e as MouseEvent).movementX;
   };
   const onMouseDown = (e: Event): void => {
-    if ((e as MouseEvent).button === 0 && locked()) state.fire = true;
+    if ((e as MouseEvent).button === 0 && locked()) {
+      state.fire = true;
+      state.firePressed = true;
+    }
   };
   const onMouseUp = (e: Event): void => {
     if ((e as MouseEvent).button === 0) state.fire = false;
@@ -87,6 +101,7 @@ export function createInput(
     state.held.clear();
     state.mouseDx = 0;
     state.fire = false;
+    state.firePressed = false;
     state.usePressed = false;
     state.select = undefined;
     state.wheel = 0;
@@ -105,6 +120,7 @@ export function createInput(
     consumeCommand(sensitivity) {
       const cmd = commandFromInput(state, sensitivity);
       state.mouseDx = 0;
+      state.firePressed = false;
       state.usePressed = false;
       state.select = undefined;
       state.wheel = 0;

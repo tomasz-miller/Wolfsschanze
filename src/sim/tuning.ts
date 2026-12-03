@@ -28,8 +28,8 @@ export const AMMO_MAX = 99;
  * `spreadDeg` full cone width in degrees (stored as radians in sim/weapons.ts WEAPONS), `range` in tiles.
  */
 export const WEAPON_STATS = {
-  knife: { cooldown: 0.4, auto: false, ammo: 0, dmg: [10, 18], spreadDeg: 0, range: 1.0, silent: true },
-  pistol: { cooldown: 0.35, auto: false, ammo: 1, dmg: [12, 20], spreadDeg: 1.5, range: 40, silent: false },
+  knife: { cooldown: 0.3, auto: false, ammo: 0, dmg: [10, 18], spreadDeg: 0, range: 1.0, silent: true },
+  pistol: { cooldown: 0.25, auto: false, ammo: 1, dmg: [12, 20], spreadDeg: 1.5, range: 40, silent: false },
   lmg: { cooldown: 1 / 8, auto: true, ammo: 1, dmg: [10, 16], spreadDeg: 3, range: 40, silent: false },
   hmg: { cooldown: 1 / 14, auto: true, ammo: 1, dmg: [10, 16], spreadDeg: 4.5, range: 40, silent: false },
 } as const;

@@ -38,25 +38,26 @@ const KNIFE: Loadout = { health: 100, ammo: 16, weapons: ['knife', 'pistol'], cu
 
 describe('player weapons', () => {
   it('pistol consumes one ammo and respects cooldown', () => {
+    const n = Math.round(WEAPONS.pistol.cooldown * 60); // cooldown in ticks
     const w = mk();
     const ev = run(w, FIRE); // tick 0
     expect(w.player.ammo).toBe(15);
     expect(shots(ev)).toEqual([{ t: 'shot', by: 'player', weapon: 'pistol', pos: { x: 1.5, y: 1.5 } }]);
     run(w, IDLE); // tick 1
-    expect(shots(run(w, FIRE))).toEqual([]); // tick 2: press during cooldown is ignored
+    expect(shots(run(w, FIRE))).toEqual([]); // tick 2: a press during cooldown does not fire yet (it is buffered)
     expect(w.player.ammo).toBe(15);
-    run(w, IDLE, 17); // ticks 3..19
-    expect(shots(run(w, FIRE))).toEqual([]); // tick 20: 20/60 s < 0.35 s
-    run(w, IDLE); // tick 21 (release)
-    expect(shots(run(w, FIRE))).toHaveLength(1); // tick 22
+    run(w, IDLE, n - 4); // ticks 3..n-2
+    expect(shots(run(w, IDLE))).toEqual([]); // tick n-1: (n-1)/60 s < cooldown
+    expect(shots(run(w, IDLE))).toHaveLength(1); // tick n: the buffered press fires
     expect(w.player.ammo).toBe(14);
   });
 
-  it('pistol fires again exactly 0.35 s (21 ticks) after the previous shot', () => {
+  it('pistol fires again exactly one cooldown (WEAPONS.pistol.cooldown) after the previous shot', () => {
+    const n = Math.round(WEAPONS.pistol.cooldown * 60);
     const w = mk();
     run(w, FIRE); // tick 0
-    run(w, IDLE, 20); // ticks 1..20
-    expect(shots(run(w, FIRE))).toHaveLength(1); // tick 21
+    run(w, IDLE, n - 1); // ticks 1..n-1
+    expect(shots(run(w, FIRE))).toHaveLength(1); // tick n
   });
 
   it('pistol does not auto-fire while held', () => {
@@ -304,5 +305,79 @@ describe('hitscan', () => {
     const w = mk([lampAt(6.5)]);
     w.lights[0]!.broken = true;
     expect(hitscan(w, { x: 1.5, y: 1.5 }, 0, 40).kind).toBe('wall');
+  });
+});
+
+describe('fire click buffering (fix 1a)', () => {
+  const PRESS: Command = { ...IDLE, firePressed: true };
+  const ticksOf = (cd: number): number => Math.round(cd * 60);
+
+  it('click during cooldown is buffered and fires when ready', () => {
+    const n = ticksOf(WEAPONS.pistol.cooldown);
+    const w = mk();
+    expect(shots(run(w, FIRE))).toHaveLength(1); // tick 0
+    run(w, IDLE); // tick 1
+    expect(shots(run(w, PRESS))).toEqual([]); // tick 2: still cooling down
+    expect(shots(run(w, IDLE, n - 3))).toEqual([]); // ticks 3..n-1
+    const ev = run(w, IDLE); // tick n: the buffered click fires
+    expect(shots(ev)).toHaveLength(1);
+    expect(w.player.lastShotTick).toBe(n);
+    expect(w.player.ammo).toBe(14);
+  });
+
+  it('only one click is buffered per cooldown', () => {
+    const n = ticksOf(WEAPONS.pistol.cooldown);
+    const w = mk();
+    const ev = run(w, FIRE); // tick 0
+    ev.push(...run(w, PRESS, n - 1)); // ticks 1..n-1: many clicks, one buffered
+    ev.push(...run(w, IDLE, 3 * n));
+    expect(shots(ev)).toHaveLength(2);
+    expect(w.player.ammo).toBe(14);
+  });
+
+  it('firePressed fires a single-shot weapon even if fire is not held', () => {
+    const w = mk();
+    expect(shots(run(w, PRESS))).toHaveLength(1);
+    expect(w.player.ammo).toBe(15);
+
+    const k = mk([guardAt(3.5, 'W')], KNIFE);
+    k.player.pos = { x: 2.6, y: 1.5 };
+    expect(hits(run(k, PRESS))).toHaveLength(1);
+    expect(k.player.lastShotTick).toBe(0);
+  });
+
+  it('pistol fires at 4 shots per second when clicked fast', () => {
+    const shotTicks = (cmdAt: (i: number) => Command): number[] => {
+      const w = mk();
+      const out: number[] = [];
+      for (let i = 0; i < 60; i++) {
+        if (shots(run(w, cmdAt(i))).length > 0) out.push(i);
+      }
+      return out;
+    };
+    // A click every tick (fire stays held, the press edge comes from firePressed).
+    expect(shotTicks(() => ({ ...IDLE, fire: true, firePressed: true }))).toEqual([0, 15, 30, 45]);
+    // Scripted commands that only toggle `fire` get the same buffering from the held-state edge.
+    expect(shotTicks((i) => ({ ...IDLE, fire: i % 2 === 0 }))).toEqual([0, 15, 30, 45]);
+  });
+
+  it('knife swings every 0.3 s when clicked fast', () => {
+    const w = mk([], KNIFE);
+    const swings: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      run(w, PRESS);
+      if (w.player.lastShotTick === i) swings.push(i);
+    }
+    expect(swings).toEqual([0, 18, 36, 54]);
+  });
+
+  it('weapon switch clears the buffered shot', () => {
+    const w = mk();
+    run(w, FIRE); // tick 0
+    run(w, PRESS); // tick 1: buffered
+    run(w, { ...IDLE, select: 'knife' }); // tick 2
+    run(w, IDLE, 40);
+    expect(w.player.current).toBe('knife');
+    expect(w.player.lastShotTick).toBe(0);
   });
 });

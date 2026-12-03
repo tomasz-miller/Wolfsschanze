@@ -81,6 +81,7 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
       keys: { brass: false, iron: false },
       cooldown: 0,
       fireHeld: false,
+      firePending: false,
       lastShotTick: NEVER_SHOT,
       lastShotWeapon: loadout.current,
       god: false,

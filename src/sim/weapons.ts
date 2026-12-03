@@ -50,7 +50,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   hmg: spec('hmg'),
 };
 
-/** Absorbs float drift in the cooldown countdown (0.35 s minus 21 ticks of 1/60 s is ~5e-17, not 0). */
+/** Absorbs float drift in the cooldown countdown (e.g. 0.35 s minus 21 ticks of 1/60 s is ~5e-17, not 0). */
 const COOLDOWN_EPS = 1e-9;
 
 function isDoorTile(t: string): boolean {
@@ -276,23 +276,32 @@ function select(p: Player, id: WeaponId): void {
 
 /**
  * Weapon step for one tick: selection, cooldown countdown, then at most one attack.
- * Single-shot weapons attack on the press edge of `cmd.fire` only (a press during cooldown is dropped);
- * automatic weapons attack every time the cooldown runs out while the trigger is held.
+ * Single-shot weapons attack on a press: `cmd.firePressed` (a click, even one shorter than a frame) or the rising
+ * edge of `cmd.fire`. A press during cooldown is buffered in `firePending` and fires on the tick the weapon is
+ * ready; only one press is kept, and a weapon switch drops it.
+ * Automatic weapons ignore presses and the buffer: they attack every time the cooldown runs out while the trigger is
+ * held.
  */
 export function updatePlayerWeapon(world: World, cmd: Command): void {
   const p = world.player;
-  if (cmd.select !== undefined) select(p, cmd.select);
+  if (cmd.select !== undefined) {
+    const prev = p.current;
+    select(p, cmd.select);
+    if (p.current !== prev) p.firePending = false;
+  }
   const spec = WEAPONS[p.current];
-  const pressed = cmd.fire && !p.fireHeld;
+  const pressed = cmd.firePressed === true || (cmd.fire && !p.fireHeld);
   p.fireHeld = cmd.fire;
+  if (pressed && !spec.auto) p.firePending = true;
 
   const before = p.cooldown;
   const left = before - DT;
-  const wants = spec.auto ? cmd.fire : pressed;
+  const wants = spec.auto ? cmd.fire : p.firePending;
   if (!wants || left > COOLDOWN_EPS) {
     p.cooldown = Math.max(0, left);
     return;
   }
+  p.firePending = false;
   if (spec.ammo > p.ammo) {
     // Firearm with an empty pool (e.g. a loadout without ammo): fall back to the knife instead of attacking.
     p.current = 'knife';
@@ -304,6 +313,7 @@ export function updatePlayerWeapon(world: World, cmd: Command): void {
   if (spec.id === 'knife') knifeAttack(world, spec);
   else fireArm(world, spec);
   // Keep the part of this tick after the weapon became ready, so held automatic fire holds its nominal rate
-  // (1/14 s is not a whole number of ticks). After an idle tick (before = 0) there is nothing to carry.
+  // (1/14 s is not a whole number of ticks) and a buffered click fires exactly one cooldown after the last attack.
+  // After an idle tick (before = 0) there is nothing to carry.
   p.cooldown = spec.cooldown + (before > 0 ? Math.min(0, left) : 0);
 }

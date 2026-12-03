@@ -12,7 +12,10 @@ export interface Command {
   strafe: -1 | 0 | 1;
   /** Radians added to the player angle this tick. */
   turn: number;
+  /** Trigger held: drives automatic weapons and the held-state press edge of single-shot weapons. */
   fire: boolean;
+  /** Edge-triggered click since the last command (set only when true); single-shot weapons attack or buffer on it. */
+  firePressed?: boolean;
   use: boolean;
   select?: WeaponId;
 }
@@ -37,6 +40,8 @@ export interface Player {
   cooldown: number;
   /** `cmd.fire` of the previous tick, for press-edge detection of single-shot weapons. */
   fireHeld: boolean;
+  /** A single-shot press arrived during cooldown and fires as soon as the weapon is ready (at most one is kept). */
+  firePending: boolean;
   /** Tick of the last attack (knife included); drives the weapon view's fire frame. */
   lastShotTick: number;
   /** Weapon of the last attack; differs from `current` after the last bullet switched to the knife. */
