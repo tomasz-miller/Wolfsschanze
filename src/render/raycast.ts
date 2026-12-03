@@ -268,7 +268,7 @@ for (let y = 0; y < VIEW_H; y++) {
 
 const shadeOut = new Float32Array(3);
 
-/** Draws walls, floor and ceiling into rows 0..VIEW_H-1 of `fb` (HUD rows untouched) and fills fb.depth. */
+/** Draws walls, floor and ceiling into rows 0..VIEW_H-1 of `fb` (HUD rows untouched) and fills fb.depth and fb.pixDist. */
 export function drawWorldGeometry(
   fb: Framebuffer,
   world: World,
@@ -276,7 +276,7 @@ export function drawWorldGeometry(
   shade: ShadeFn,
 ): void {
   const cam = cameraFromPlayer(world.player);
-  const { w, rgb } = fb;
+  const { w, rgb, pixDist } = fb;
   const ox = cam.pos.x;
   const oy = cam.pos.y;
   const half = VIEW_H / 2;
@@ -290,6 +290,8 @@ export function drawWorldGeometry(
     const rdy = cam.dirY + cam.planeY * cameraX;
     const hit = castRay(world, ox, oy, rdx, rdy);
     fb.depth[x] = hit.dist;
+    const rl = Math.hypot(rdx, rdy);
+    const wallDist = hit.dist * rl;
 
     const lineH = VIEW_H / hit.dist;
     const top = half - lineH / 2;
@@ -307,6 +309,7 @@ export function drawWorldGeometry(
       const ti = (texY * TEX + texX) * 3;
       shade(hitX, hitY, 1 - v, hit.nx, hit.ny, 0, out);
       const i = (y * w + x) * 3;
+      pixDist[y * w + x] = wallDist;
       rgb[i] = wt[ti]! * out[0]!;
       rgb[i + 1] = wt[ti + 1]! * out[1]!;
       rgb[i + 2] = wt[ti + 2]! * out[2]!;
@@ -322,6 +325,7 @@ export function drawWorldGeometry(
       const ti = (Math.min(TEX - 1, tv) * TEX + Math.min(TEX - 1, tu)) * 3;
       shade(wx, wy, 1, 0, 0, -1, out);
       const i = (y * w + x) * 3;
+      pixDist[y * w + x] = d * rl;
       rgb[i] = ceilTex[ti]! * out[0]!;
       rgb[i + 1] = ceilTex[ti + 1]! * out[1]!;
       rgb[i + 2] = ceilTex[ti + 2]! * out[2]!;
@@ -337,6 +341,7 @@ export function drawWorldGeometry(
       const ti = (Math.min(TEX - 1, tv) * TEX + Math.min(TEX - 1, tu)) * 3;
       shade(wx, wy, 0, 0, 0, 1, out);
       const i = (y * w + x) * 3;
+      pixDist[y * w + x] = d * rl;
       rgb[i] = floorTex[ti]! * out[0]!;
       rgb[i + 1] = floorTex[ti + 1]! * out[1]!;
       rgb[i + 2] = floorTex[ti + 2]! * out[2]!;

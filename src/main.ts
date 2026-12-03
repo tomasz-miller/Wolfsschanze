@@ -2,6 +2,7 @@ import { createGameLoop } from './platform/loop';
 import { createInput } from './platform/input';
 import { computeViewport } from './platform/viewport';
 import { CanvasRenderer } from './render/canvasRenderer';
+import { FlashTracker } from './render/lighting';
 import { TEST_LEVEL } from './level/levels';
 import { parseLevel } from './level/parse';
 import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from './sim/world';
@@ -28,6 +29,7 @@ resize();
 const world = createWorld(parseLevel(TEST_LEVEL), 1, DEFAULT_LOADOUT);
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
+const flashes = new FlashTracker();
 
 let paused = true;
 function setPaused(p: boolean): void {
@@ -62,9 +64,9 @@ const loop = createGameLoop({
   step: (cmd) => {
     if (world.status !== 'playing') return;
     step(world, cmd);
-    takeEvents(world);
+    flashes.trackFlashes(takeEvents(world), world.tick);
   },
-  render: (_alpha, t) => renderer.render(world, t),
+  render: (_alpha, t) => renderer.render(world, t, flashes.activeDynLights(world.tick)),
   isPaused: () => paused,
 });
 loop.start();

@@ -14,6 +14,8 @@ export interface Framebuffer {
   out: Uint32Array;
   /** Perpendicular wall distance per column. */
   depth: Float32Array;
+  /** Euclidean camera distance of every written pixel (perpendicular distance times ray length). */
+  pixDist: Float32Array;
 }
 
 export function createFramebuffer(w: number, h: number): Framebuffer {
@@ -23,5 +25,6 @@ export function createFramebuffer(w: number, h: number): Framebuffer {
     rgb: new Float32Array(w * h * 3),
     out: new Uint32Array(w * h),
     depth: new Float32Array(w),
+    pixDist: new Float32Array(w * h),
   };
 }

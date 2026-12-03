@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_LOADOUT, createWorld } from '../../src/sim/world';
+import type { World } from '../../src/sim/types';
+import { bakeLighting } from '../../src/render/bake';
+import type { BakedLight } from '../../src/render/bake';
+import {
+  FlashTracker,
+  NOIR,
+  applyFogAndScatter,
+  lightIntensity,
+  makeShade,
+} from '../../src/render/lighting';
+import { cameraFromPlayer } from '../../src/render/raycast';
+import { levelOf } from './helpers';
+
+const warm: BakedLight = { id: 0, x: 1.5, y: 1.5, z: 0.9, color: [1, 0.78, 0.5], alarmOnly: false, mode: 'steady', power: 2.4 };
+const red: BakedLight = { id: 1, x: 3.5, y: 1.5, z: 0.6, color: [1, 0.12, 0.08], alarmOnly: true, mode: 'steady', power: 2.0 };
+
+describe('lightIntensity', () => {
+  it('broken lamp has zero intensity', () => {
+    expect(lightIntensity({ ...warm, mode: 'broken' }, { id: 0, broken: false }, false, 1.3)).toBe(0);
+    expect(lightIntensity(warm, { id: 0, broken: true }, false, 1.3)).toBe(0);
+    expect(lightIntensity(warm, { id: 0, broken: false }, false, 1.3)).toBeGreaterThan(0);
+  });
+
+  it('alarm disables warm and enables red', () => {
+    const st = { id: 0, broken: false };
+    expect(lightIntensity(warm, st, true, 2)).toBe(0);
+    expect(lightIntensity(red, st, true, 2)).toBeGreaterThan(0);
+    expect(lightIntensity(red, st, false, 2)).toBe(0);
+    expect(lightIntensity(warm, st, false, 2)).toBeGreaterThan(0);
+  });
+
+  it('red pulse is 0.5 Hz', () => {
+    const st = { id: 1, broken: false };
+    const a = lightIntensity(red, st, true, 0.3);
+    expect(lightIntensity(red, st, true, 2.3)).toBeCloseTo(a, 6);
+    let lo = Infinity;
+    let hi = 0;
+    for (let t = 0; t < 2; t += 0.05) {
+      const v = lightIntensity(red, st, true, t);
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    expect(hi / lo).toBeGreaterThan(1.5);
+  });
+
+  it('flicker deterministic for same time', () => {
+    const fl: BakedLight = { ...warm, mode: 'flicker' };
+    const st = { id: 0, broken: false };
+    const vals = new Set<number>();
+    for (let t = 0; t < 20; t += 0.07) {
+      expect(lightIntensity(fl, st, false, t)).toBe(lightIntensity(fl, st, false, t));
+      vals.add(lightIntensity(fl, st, false, t));
+    }
+    expect(vals.size).toBeGreaterThan(5);
+  });
+});
+
+function worldWith(grid: string[], lights: { x: number; y: number }[], extra?: object): World {
+  return createWorld(levelOf(grid, lights, extra as never), 1, DEFAULT_LOADOUT);
+}
+
+const TWO_ROOMS = ['#########', '#...#...#', '#########'];
+const out = new Float32Array(3);
+
+describe('makeShade', () => {
+  it('makeShade gives ambient only in darkness', () => {
+    const w = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], 0);
+    shade(6.5, 1.5, 0, 0, 0, 1, out); // floor in the unlit room
+    expect(out[0]).toBeCloseTo(NOIR.ambient, 6);
+    expect(out[1]).toBeCloseTo(NOIR.ambient, 6);
+    expect(out[2]).toBeCloseTo(NOIR.ambient, 6);
+  });
+
+  it('lit floor is brighter and warm tinted', () => {
+    const w = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], 0.001);
+    shade(2.5, 1.5, 0, 0, 0, 1, out);
+    expect(out[0]).toBeGreaterThan(NOIR.ambient * 2);
+    expect(out[0]!).toBeGreaterThan(out[2]!);
+  });
+
+  it('walls: lit face is lit, the face turned away stays ambient', () => {
+    const w = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], 0.001);
+    shade(4, 1.5, 0.5, -1, 0, 0, out); // -x face of divider, looks at the lamp
+    expect(out[0]).toBeGreaterThan(NOIR.ambient * 2);
+    shade(5, 1.5, 0.5, 1, 0, 0, out); // +x face, other room
+    expect(out[0]).toBeCloseTo(NOIR.ambient, 6);
+  });
+
+  it('alarm swaps warm lamps for red ambient and red lamps', () => {
+    const w = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }]);
+    const baked = bakeLighting(w.level);
+    w.alarm.active = true;
+    let shade = makeShade(w, baked, [], 0);
+    shade(2.5, 1.5, 0, 0, 0, 1, out);
+    expect(out[0]).toBeCloseTo(0.03, 6);
+    expect(out[1]).toBeCloseTo(0.006, 6);
+
+    const w2 = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }], { color: 'red', alarmOnly: true });
+    w2.alarm.active = true;
+    shade = makeShade(w2, bakeLighting(w2.level), [], 0.5);
+    shade(2.5, 1.5, 0, 0, 0, 1, out);
+    expect(out[0]).toBeGreaterThan(0.1);
+    expect(out[0]!).toBeGreaterThan(out[1]! * 4);
+  });
+
+  it('dynamic light brightens nearby floor without shadows and not beyond radius', () => {
+    const w = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }]);
+    const dyn = [{ x: 6.5, y: 1.5, color: [1, 1, 1] as [number, number, number], intensity: 3, radius: 4 }];
+    const shade = makeShade(w, bakeLighting(w.level), dyn, 0);
+    shade(6.5, 1.5, 0, 0, 0, 1, out);
+    expect(out[0]).toBeGreaterThan(0.5);
+    shade(1.5, 1.5, 0, 0, 0, 1, out); // 5 tiles away: outside radius 4
+    expect(out[0]).toBeGreaterThan(NOIR.ambient); // still the real lamp
+    const far = makeShade(w, bakeLighting(w.level), [{ ...dyn[0]!, x: 100 }], 0);
+    far(6.5, 1.5, 0, 0, 0, 1, out);
+    expect(out[0]).toBeCloseTo(NOIR.ambient, 6);
+  });
+});
+
+describe('applyFogAndScatter', () => {
+  it('far pixel converges to fog colour, near pixel keeps its colour', () => {
+    const w = worldWith(TWO_ROOMS, []);
+    const cam = cameraFromPlayer(w.player);
+    const rgb = new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+    applyFogAndScatter(rgb, 0, 0.01, cam, 1, 0, []);
+    applyFogAndScatter(rgb, 1, 200, cam, 1, 0, []);
+    expect(rgb[0]).toBeCloseTo(0.5, 2);
+    expect(rgb[3]).toBeCloseTo(NOIR.fog[0], 2);
+    expect(rgb[5]).toBeCloseTo(NOIR.fog[2], 2);
+  });
+
+  it('scatter adds light in fog near a lamp', () => {
+    const w = worldWith(TWO_ROOMS, []);
+    const cam = cameraFromPlayer(w.player);
+    const a = new Float32Array([0, 0, 0]);
+    const b = new Float32Array([0, 0, 0]);
+    applyFogAndScatter(a, 0, 8, cam, 1, 0, []);
+    applyFogAndScatter(b, 0, 8, cam, 1, 0, [{ x: 3.5, y: 1.5, color: [1, 0.78, 0.5], intensity: 2.4 }]);
+    expect(b[0]).toBeGreaterThan(a[0]! + 0.01);
+  });
+});
+
+describe('FlashTracker', () => {
+  const shot = { t: 'shot', by: 'player', weapon: 'pistol', pos: { x: 2, y: 3 } } as never;
+
+  it('muzzle flash lasts 3 ticks', () => {
+    const ft = new FlashTracker();
+    ft.trackFlashes([shot], 10);
+    expect(ft.activeDynLights(10)).toHaveLength(1);
+    expect(ft.activeDynLights(11)).toHaveLength(1);
+    expect(ft.activeDynLights(12)).toHaveLength(1);
+    expect(ft.activeDynLights(13)).toHaveLength(0);
+    const l = ft.activeDynLights(10)[0]!;
+    expect([l.x, l.y]).toEqual([2, 3]);
+    expect(l.intensity).toBeGreaterThan(0);
+  });
+
+  it('ignores non-shot events and keeps max 4 newest', () => {
+    const ft = new FlashTracker();
+    ft.trackFlashes([{ t: 'alarm' } as never], 1);
+    expect(ft.activeDynLights(1)).toHaveLength(0);
+    for (let i = 0; i < 6; i++) {
+      ft.trackFlashes([{ t: 'shot', by: 'player', weapon: 'pistol', pos: { x: i, y: 0 } } as never], 5);
+    }
+    const act = ft.activeDynLights(5);
+    expect(act).toHaveLength(4);
+    expect(act.map((l) => l.x).sort()).toEqual([2, 3, 4, 5]);
+  });
+});
