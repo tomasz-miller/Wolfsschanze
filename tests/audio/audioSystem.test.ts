@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   STEP_DISTANCE,
   createFootsteps,
+  createWebAudioSink,
   routeEvents,
   type AudioSink,
   type SfxId,
 } from '../../src/audio/audioSystem';
+import { noiseOffset } from '../../src/audio/synth';
 import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
 import { DEFAULT_LOADOUT, createWorld, step } from '../../src/sim/world';
@@ -170,5 +172,101 @@ describe('footsteps', () => {
     w.player.pos = { x: w.player.pos.x + 5, y: w.player.pos.y };
     fs.update(w, sink);
     expect(sink.plays).toEqual([]);
+  });
+});
+
+describe('audio fixes', () => {
+  it('source on the right pans right when facing south', () => {
+    const w = newWorld();
+    w.player.angle = Math.PI / 2;
+    const sink = fakeSink();
+    const p = w.player.pos;
+    routeEvents([{ t: 'shot', by: 'player', weapon: 'pistol', pos: { x: p.x - 3, y: p.y } }], w, sink);
+    expect(sink.plays[0]!.pan).toBeCloseTo(1, 6);
+  });
+
+  it('teleport resets the footstep accumulator', () => {
+    const w = newWorld();
+    const sink = fakeSink();
+    const fs = createFootsteps();
+    fs.update(w, sink);
+    const x0 = w.player.pos.x;
+    w.player.pos = { x: x0 + 0.5, y: w.player.pos.y };
+    fs.update(w, sink);
+    w.player.pos = { x: x0 + 5, y: w.player.pos.y };
+    fs.update(w, sink);
+    w.player.pos = { x: x0 + 5.3, y: w.player.pos.y };
+    fs.update(w, sink);
+    expect(sink.plays).toEqual([]);
+  });
+
+  it('noise offset keeps bursts inside the buffer', () => {
+    for (const dur of [0.05, 0.5, 1.0, 1.5, 1.98, 3]) {
+      for (const r of [0, 0.5, 0.999999]) {
+        const off = noiseOffset(2, dur, () => r);
+        expect(off).toBeGreaterThanOrEqual(0);
+        expect(off + dur).toBeLessThanOrEqual(Math.max(2, dur));
+      }
+    }
+  });
+});
+
+describe('web audio sink lifecycle', () => {
+  const g = globalThis as { AudioContext?: unknown };
+  const original = g.AudioContext;
+  afterEach(() => {
+    if (original === undefined) delete g.AudioContext;
+    else g.AudioContext = original;
+  });
+
+  it('web audio sink creates no context before unlock and plays only after unlock', () => {
+    const counts = { ctx: 0, osc: 0, src: 0, resume: 0 };
+    const param = () => ({
+      value: 0,
+      setValueAtTime() {},
+      linearRampToValueAtTime() {},
+      exponentialRampToValueAtTime() {},
+      cancelScheduledValues() {},
+    });
+    const node = (extra: object = {}): Record<string, unknown> => {
+      const n: Record<string, unknown> = {
+        gain: param(), frequency: param(), Q: param(), pan: param(), threshold: param(), ratio: param(),
+        type: '', start() {}, stop() {}, ...extra,
+      };
+      n.connect = (t: unknown) => t;
+      return n;
+    };
+    class FakeCtx {
+      state = 'suspended';
+      currentTime = 0;
+      sampleRate = 8000;
+      destination = node();
+      constructor() { counts.ctx++; }
+      resume() { counts.resume++; this.state = 'running'; return Promise.resolve(); }
+      createGain() { return node(); }
+      createBiquadFilter() { return node(); }
+      createDynamicsCompressor() { return node(); }
+      createStereoPanner() { return node(); }
+      createOscillator() { counts.osc++; return node(); }
+      createBufferSource() { counts.src++; return node({ buffer: null }); }
+      createBuffer(_c: number, len: number, rate: number) {
+        return { duration: len / rate, getChannelData: () => new Float32Array(len) };
+      }
+    }
+    g.AudioContext = FakeCtx;
+    const sink = createWebAudioSink();
+    sink.play('step', 1, 0);
+    sink.loop('siren', true);
+    expect(counts).toEqual({ ctx: 0, osc: 0, src: 0, resume: 0 });
+    sink.unlock();
+    sink.unlock();
+    expect(counts.ctx).toBe(1);
+    expect(counts.resume).toBe(1);
+    expect(counts.osc).toBe(2); // pending siren request started on unlock: osc + lfo
+    sink.loop('siren', true);
+    sink.loop('siren', true);
+    expect(counts.osc).toBe(2);
+    sink.play('step', 1, 0);
+    expect(counts.src).toBeGreaterThan(0);
   });
 });

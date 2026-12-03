@@ -17,6 +17,11 @@ export function noiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   return buf;
 }
 
+/** Random start offset into a noise buffer so that offset + dur never runs past its end. */
+export function noiseOffset(bufferDur: number, dur: number, rand: Rand = Math.random): number {
+  return rand() * Math.max(0, bufferDur - dur - 0.02);
+}
+
 /** Linear attack to `peak`, then exponential decay to silence over `dur`. */
 export function envelope(g: GainNode, t0: number, attack: number, peak: number, dur: number): void {
   const p = g.gain;
@@ -50,7 +55,7 @@ export function noiseBurst(ctx: BaseAudioContext, out: AudioNode, t0: number, o:
   const g = ctx.createGain();
   envelope(g, start, o.attack ?? 0.003, o.peak, o.dur);
   src.connect(f).connect(g).connect(out);
-  src.start(start, Math.random() * 1.5);
+  src.start(start, noiseOffset(src.buffer.duration, o.dur));
   src.stop(start + o.dur + 0.02);
 }
 
