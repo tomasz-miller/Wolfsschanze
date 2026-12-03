@@ -81,7 +81,13 @@ Things that are easy to break:
 - No image files and no generative-model images.
 
 **Audio (`src/audio`).**
-- All SFX are synthesized: `synth.ts` holds the primitives and `sfx.ts` holds one recipe per `SfxId`.
+- SFX are synthesized: `synth.ts` holds the primitives and `sfx.ts` holds one recipe per `SfxId`.
+- The one exception is enemy death. It plays Tomasz's own recordings, `dying-1.wav` and `dying-2.wav`.
+  - `samples.ts` fetches and decodes them only after `unlock()`.
+  - At decode time it trims silence and normalizes the level in memory.
+  - Never modify the original WAV files.
+  - The synthesized cry plays until the samples are decoded. Player death uses a separate synthesized grunt.
+  - Add no other recorded or downloaded audio without asking.
 - `routeEvents` is a pure mapping from sim event to SFX, with `gain = 1/(1+0.15·d)` and pan taken from the camera plane.
 - Footsteps are computed in the audio layer from the distance travelled (`STEP_DISTANCE = 0.55`), not in the sim.
 - `createWebAudioSink` creates no `AudioContext` until `unlock()`, which the "Click to play" click calls.
