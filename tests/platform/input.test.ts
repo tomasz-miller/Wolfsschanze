@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { commandFromInput, createInput } from '../../src/platform/input';
 import type { InputState } from '../../src/platform/input';
-import { splitFrameCommand } from '../../src/platform/loop';
+import { createGameLoop, splitFrameCommand } from '../../src/platform/loop';
+import type { Command } from '../../src/sim/types';
 import { IDLE } from '../../src/sim/world';
 
 function state(over: Partial<InputState> = {}): InputState {
@@ -122,5 +123,51 @@ describe('splitFrameCommand', () => {
     const b = splitFrameCommand(cmd, 1);
     expect(b).toEqual({ forward: 1, strafe: -1, turn: 0, fire: true, use: false });
     expect(splitFrameCommand(IDLE, 3)).toEqual(IDLE);
+  });
+});
+
+describe('game loop input consumption', () => {
+  function harness() {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    let cb: ((t: number) => void) | undefined;
+    const cmds: Command[] = [];
+    const loop = createGameLoop(
+      {
+        readCommand: () => input.consumeCommand(1),
+        step: (c) => cmds.push(c),
+        render: () => undefined,
+        isPaused: () => false,
+      },
+      {
+        raf: (f) => {
+          cb = f;
+          return 1;
+        },
+        caf: () => undefined,
+        now: () => 0,
+      },
+    );
+    const frame = (t: number): void => {
+      const f = cb;
+      if (!f) throw new Error('no frame scheduled');
+      f(t);
+    };
+    return { win, loop, cmds, frame };
+  }
+
+  it('sub-tick frames keep mouse turn, use and select for the next stepping frame', () => {
+    const { win, loop, cmds, frame } = harness();
+    loop.start();
+    win.dispatchEvent(ev('mousemove', { movementX: 100 }));
+    win.dispatchEvent(ev('keydown', { code: 'Space', repeat: false }));
+    win.dispatchEvent(ev('keydown', { code: 'Digit3', repeat: false }));
+    frame(4); // 0.004 s: zero sim steps
+    expect(cmds).toHaveLength(0);
+    frame(20); // one step
+    expect(cmds).toHaveLength(1);
+    expect(cmds[0]?.turn).toBeCloseTo(0.25);
+    expect(cmds[0]?.use).toBe(true);
+    expect(cmds[0]?.select).toBe('lmg');
   });
 });

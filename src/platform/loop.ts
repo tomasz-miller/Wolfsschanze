@@ -23,7 +23,19 @@ export interface GameLoop {
   stop(): void;
 }
 
-export function createGameLoop(opts: GameLoopOptions): GameLoop {
+export interface LoopEnv {
+  raf(cb: (nowMs: number) => void): number;
+  caf(id: number): void;
+  now(): number;
+}
+
+const DEFAULT_ENV: LoopEnv = {
+  raf: (cb) => requestAnimationFrame(cb),
+  caf: (id) => cancelAnimationFrame(id),
+  now: () => performance.now(),
+};
+
+export function createGameLoop(opts: GameLoopOptions, env: LoopEnv = DEFAULT_ENV): GameLoop {
   const fixed = createFixedStep(DT, MAX_STEPS_PER_FRAME);
   let rafId = 0;
   let running = false;
@@ -32,15 +44,19 @@ export function createGameLoop(opts: GameLoopOptions): GameLoop {
 
   const frame = (nowMs: number): void => {
     if (!running) return;
-    rafId = requestAnimationFrame(frame);
+    rafId = env.raf(frame);
     const dt = Math.max(0, (nowMs - last) / 1000);
     last = nowMs;
     const paused = opts.isPaused();
     if (!paused) {
       // The first frame after a pause must not carry the paused wall time.
-      const cmd = opts.readCommand();
+      // Consume input lazily: frames with zero sim steps leave it accumulating.
+      let cmd: Command | undefined;
       let i = 0;
-      fixed.advance(wasPaused ? 0 : dt, () => opts.step(splitFrameCommand(cmd, i++)));
+      fixed.advance(wasPaused ? 0 : dt, () => {
+        cmd ??= opts.readCommand();
+        opts.step(splitFrameCommand(cmd, i++));
+      });
     }
     wasPaused = paused;
     opts.render(fixed.alpha(), nowMs / 1000);
@@ -50,13 +66,13 @@ export function createGameLoop(opts: GameLoopOptions): GameLoop {
     start() {
       if (running) return;
       running = true;
-      last = performance.now();
+      last = env.now();
       wasPaused = false;
-      rafId = requestAnimationFrame(frame);
+      rafId = env.raf(frame);
     },
     stop() {
       running = false;
-      cancelAnimationFrame(rafId);
+      env.caf(rafId);
     },
   };
 }
