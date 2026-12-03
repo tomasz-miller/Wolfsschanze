@@ -112,6 +112,8 @@ export interface Enemy {
   blockedBy?: number;
   /** Seconds left backing away to clear a jam. */
   giveWay: number;
+  /** Seconds the enemy has made no progress along its path without another actor in the way. */
+  stall: number;
   /** Total distance walked in tiles (drives the walk animation). */
   walk: number;
   /** True if the enemy moved this tick. */

@@ -21,6 +21,8 @@ import { canSee, lineOfSight } from './perception';
 
 /** Distance at which a path node counts as reached (the enemy is then snapped onto it). */
 const ARRIVE_EPS = 1e-6;
+/** A tick's movement shorter than this counts as no progress. */
+const STALL_EPS = 1e-6;
 /** An enemy opens a door on its path once the door tile centre is this close (it stands in a neighbouring tile). */
 const DOOR_REACH = 1.5;
 
@@ -30,9 +32,14 @@ const sameTile = (a: Vec2, b: Vec2): boolean => Math.floor(a.x) === Math.floor(b
 const byId = (world: World, id: number | undefined): Enemy | undefined =>
   id === undefined ? undefined : world.enemies.find((x) => x.id === id);
 
+/** Enters a state; any jam or stall bookkeeping from the previous state is dropped. */
 function setState(e: Enemy, s: AiState): void {
   e.state = s;
   e.stateTime = 0;
+  e.blocked = 0;
+  e.blockedBy = undefined;
+  e.giveWay = 0;
+  e.stall = 0;
 }
 
 /**
@@ -67,9 +74,6 @@ function becomeAlerted(world: World, e: Enemy): void {
   e.lastSeen = { x: p.x, y: p.y };
   e.angle = angleTo(e.pos, e.lastSeen);
   e.path = [];
-  e.blocked = 0;
-  e.blockedBy = undefined;
-  e.giveWay = 0;
   world.events.push({ t: 'alert', enemy: e.id });
 }
 
@@ -77,16 +81,14 @@ function startChase(e: Enemy): void {
   setState(e, 'chase');
   e.path = [];
   e.repath = 0;
-  e.blocked = 0;
-  e.blockedBy = undefined;
-  e.giveWay = 0;
 }
 
 /**
  * Called when `e` has been held up by another enemy for longer than BLOCKED_REPATH_TIME. Looks for a path to `goal`
  * that treats the blocker's tile as a wall. Without one, in a mutual jam (both hold each other up) the enemy with the
- * higher id gives way and the other waits for it. Returns true when `e` is stuck: no way around and no jam to wait out
- * (the blocker stands still). Waits (returns false) while the repath timer has not run out.
+ * higher id gives way and the other waits for it; a blocker counts as jammed only while it is itself pushing (see
+ * isPushing), never on a leftover `blockedBy`. Returns true when `e` is stuck: no way around and no jam to wait out.
+ * Waits (returns false) while the repath timer has not run out.
  */
 function unblock(world: World, e: Enemy, goal: Vec2): boolean {
   if (e.repath > 0) return false;
@@ -102,12 +104,19 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
       return false;
     }
   }
-  if (b.blockedBy === e.id) {
-    // Mutual jam: the higher id backs off, the lower id waits for it.
+  if (b.blockedBy === e.id && isPushing(b)) {
+    // Mutual jam: the higher id backs off; the lower id waits for it and stays marked as held up, so the other
+    // side still sees an active jam on its own turn.
     if (e.id > b.id) e.giveWay = GIVE_WAY_TIME;
+    else e.blocked = DT;
     return false;
   }
   return true;
+}
+
+/** True if the enemy is actively trying to move (chasing or patrolling) and is held up or giving way right now. */
+function isPushing(b: Enemy): boolean {
+  return (b.state === 'chase' || b.state === 'patrol') && (b.blocked > 0 || b.giveWay > 0);
 }
 
 /** Records a move of the enemy from `from` for the walk animation. */
@@ -150,8 +159,13 @@ function advance(world: World, e: Enemy, goal: Vec2): boolean {
   const nx = Math.floor(node.x);
   const ny = Math.floor(node.y);
   const door = doorAt(world, nx, ny);
-  if (door && door.lock === 'none' && !isPassable(world, nx, ny) && dist(e.pos, node) <= DOOR_REACH) {
-    if (door.state === 'closed' || door.state === 'closing') openDoor(world, door);
+  if (door && !isPassable(world, nx, ny)) {
+    if (door.lock !== 'none') {
+      // A locked door closed on the planned path (it was open when planned): drop the path and plan again.
+      dropPath(e);
+      return false;
+    }
+    if (dist(e.pos, node) <= DOOR_REACH && (door.state === 'closed' || door.state === 'closing')) openDoor(world, door);
   }
 
   const dx = node.x - e.pos.x;
@@ -170,6 +184,16 @@ function advance(world: World, e: Enemy, goal: Vec2): boolean {
   }
   noteMove(e, from);
 
+  // No progress without an actor in the way: a wall or a pushwall come to rest across the path. Waiting at an
+  // unlocked door that is opening is progress enough (it becomes passable within half a second).
+  const waitingForDoor = door !== undefined && door.lock === 'none' && door.state === 'opening';
+  if (blocker === undefined && !waitingForDoor && dist(e.pos, from) < STALL_EPS) {
+    e.stall += DT;
+    if (e.stall > BLOCKED_REPATH_TIME) dropPath(e);
+  } else {
+    e.stall = 0;
+  }
+
   if (typeof blocker === 'number') {
     e.blocked += DT;
     e.blockedBy = blocker;
@@ -179,6 +203,13 @@ function advance(world: World, e: Enemy, goal: Vec2): boolean {
     e.blockedBy = undefined;
   }
   return false;
+}
+
+/** Forgets the current path and allows an immediate search for a new one (chase and patrol plan again). */
+function dropPath(e: Enemy): void {
+  e.path = [];
+  e.repath = 0;
+  e.stall = 0;
 }
 
 function patrol(world: World, e: Enemy): void {
@@ -207,13 +238,13 @@ function patrol(world: World, e: Enemy): void {
   }
 }
 
-function alerted(e: Enemy): void {
+function alerted(world: World, e: Enemy): void {
   // Strictly greater: the reaction time must have fully passed before this tick.
   if (e.stateTime > e.reaction) {
     startChase(e);
     return;
   }
-  if (e.lastSeen) e.angle = angleTo(e.pos, e.lastSeen);
+  e.angle = angleTo(e.pos, world.player.pos);
 }
 
 function chase(world: World, e: Enemy): void {
@@ -227,6 +258,7 @@ function chase(world: World, e: Enemy): void {
     e.blocked = 0;
     e.blockedBy = undefined;
     e.giveWay = 0;
+    e.stall = 0;
     return;
   }
 
@@ -293,7 +325,7 @@ export function updateEnemies(world: World): void {
         }
         break;
       case 'alerted':
-        alerted(e);
+        alerted(world, e);
         break;
       case 'chase':
         chase(world, e);

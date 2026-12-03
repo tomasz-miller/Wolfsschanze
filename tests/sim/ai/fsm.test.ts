@@ -345,3 +345,116 @@ describe('enemy state machine', () => {
     expect(e.walk).toBeCloseTo(9.5 - e.pos.x, 6);
   });
 });
+
+describe('blocked paths and stale jam state (fix round 1)', () => {
+  // A corridor with a brass door at (5,1); the player is sealed in a pocket at (1,3), out of sight.
+  const LOCKED = ['############', '#....B.....#', '############', '#.##########', '############'];
+
+  /** The player just went through with the key: the door is fully open and about to close. */
+  function closingSoon(w: World): void {
+    const d = w.doors[0]!;
+    d.state = 'open';
+    d.open = 1;
+    d.timer = 0.5;
+  }
+
+  it('chase path through a locked door that closes → search', () => {
+    const w = mk(LOCKED, [{ type: 'enemy', kind: 'guard', x: 1.5, y: 1.5, facing: 'E' }], { x: 1, y: 3 });
+    const e = w.enemies[0]!;
+    closingSoon(w);
+    e.state = 'chase';
+    e.lastSeen = { x: 9.5, y: 1.5 };
+    const states = new Set<string>();
+    for (let i = 0; i < 60 * 20; i++) {
+      run(w, 1);
+      states.add(e.state);
+      expect(e.pos.x + ENEMY_RADIUS).toBeLessThanOrEqual(5); // never inside the closed locked door
+    }
+    expect(w.doors[0]!.state).toBe('closed');
+    expect(states.has('search')).toBe(true);
+    expect(e.state).not.toBe('chase');
+  });
+
+  it('patrol path through a locked door that closes moves on to the next waypoint', () => {
+    const w = mk(
+      LOCKED,
+      [{ type: 'enemy', kind: 'guard', x: 2.5, y: 1.5, facing: 'E', patrol: [{ x: 9.5, y: 1.5 }, { x: 1.5, y: 1.5 }] }],
+      { x: 1, y: 3 },
+    );
+    const e = w.enemies[0]!;
+    closingSoon(w);
+    run(w, 60 * 20);
+    expect(w.doors[0]!.state).toBe('closed');
+    // It gave up on the far waypoint and walked back to the near one.
+    expect(e.pos).toEqual({ x: 1.5, y: 1.5 });
+    expect(e.state).toBe('patrol');
+  });
+
+  it('a pushwall coming to rest on a planned path makes the enemy go round it', () => {
+    // Two routes from (1,1) to (8,1): the top row and the loop through row 3.
+    const grid = ['##########', '#........#', '#.######.#', '#........#', '##########', '#.########', '##########'];
+    const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 1.5, y: 1.5, facing: 'E', patrol: [{ x: 8.5, y: 1.5 }] }], {
+      x: 1,
+      y: 5,
+    });
+    const e = w.enemies[0]!;
+    run(w, 1);
+    expect(e.path).toContainEqual({ x: 5.5, y: 1.5 }); // planned along the top row
+    w.grid.setTile(5, 1, 'pushwall'); // a pushwall stops there (as pushwalls.ts finish() leaves it)
+    run(w, 60 * 15);
+    expect(e.pos).toEqual({ x: 8.5, y: 1.5 });
+  });
+
+  it('a standing enemy with an old jam does not freeze a patrol that walks into it', () => {
+    const grid = ['############', '#..........#', '############', '#.##########', '############'];
+    const w = mk(
+      grid,
+      [
+        { type: 'enemy', kind: 'guard', x: 5.5, y: 1.5, facing: 'E' }, // B, id 0, stands in the corridor
+        { type: 'enemy', kind: 'guard', x: 2.5, y: 1.5, facing: 'E' }, // A, id 1, chases past B
+      ],
+      { x: 1, y: 3 },
+    );
+    const [b, a] = w.enemies;
+    a!.state = 'chase';
+    a!.lastSeen = { x: 9.5, y: 1.5 };
+    run(w, 60 * 9);
+    // A got stuck behind B, searched, and stood down.
+    expect(a!.state).toBe('stand');
+    expect(a!.blockedBy).toBeUndefined();
+    // B now patrols west into A.
+    b!.state = 'patrol';
+    b!.patrol = [
+      { x: 1.5, y: 1.5 },
+      { x: 9.5, y: 1.5 },
+    ];
+    b!.patrolIdx = 0;
+    b!.path = [];
+    let farthest = b!.pos.x;
+    for (let i = 0; i < 60 * 30; i++) {
+      run(w, 1);
+      farthest = Math.max(farthest, b!.pos.x);
+    }
+    // Blocked by a standing enemy, B skips the unreachable waypoint and walks to the other one.
+    expect(farthest).toBe(9.5);
+  });
+
+  it('alerted enemy keeps facing the player during the reaction delay', () => {
+    const w = mk(HALL, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }]);
+    const e = w.enemies[0]!;
+    run(w, 1);
+    expect(e.state).toBe('alerted');
+    const spots = [
+      { x: 2.5, y: 1.5 },
+      { x: 3.5, y: 3.5 },
+      { x: 5.5, y: 1.5 },
+    ];
+    for (let i = 0; e.state === 'alerted' && i < 20; i++) {
+      w.player.pos = { ...spots[i % spots.length]! };
+      run(w, 1);
+      if (e.state === 'alerted') {
+        expect(e.angle).toBeCloseTo(Math.atan2(w.player.pos.y - e.pos.y, w.player.pos.x - e.pos.x), 12);
+      }
+    }
+  });
+});

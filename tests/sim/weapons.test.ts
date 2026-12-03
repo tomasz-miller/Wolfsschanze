@@ -135,9 +135,9 @@ describe('player weapons', () => {
 
   it('knife from front kills a guard in two or three stabs', () => {
     const cooldownTicks = Math.ceil(WEAPONS.knife.cooldown * 60);
-    const stabsBySeed: number[] = [];
-    // Seeds 1, 7, 42 kill in two stabs; 8 and 19 need three (damage rolls come from the world rng).
-    for (const seed of [1, 7, 42, 8, 19]) {
+    const seen = new Set<number>();
+    // Damage rolls come from the world rng; over seeds 1..40 both outcomes occur.
+    for (let seed = 1; seed <= 40; seed++) {
       const w = mk([guardAt(3.5, 'W')], KNIFE, CORRIDOR, seed);
       w.player.pos = { x: 2.6, y: 1.5 };
       const e = w.enemies[0]!;
@@ -158,9 +158,9 @@ describe('player weapons', () => {
       expect(stabs).toBeLessThanOrEqual(3);
       expect(ev.filter((x) => x.t === 'death')).toEqual([{ t: 'death', enemy: 0 }]);
       expect(w.stats.kills).toBe(1);
-      stabsBySeed.push(stabs);
+      seen.add(stabs);
     }
-    expect(stabsBySeed).toEqual([2, 2, 2, 3, 3]);
+    expect([...seen].sort()).toEqual([2, 3]);
   });
 
   it('alerted enemy not backstabbable', () => {

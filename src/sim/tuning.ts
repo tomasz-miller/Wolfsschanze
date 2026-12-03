@@ -59,7 +59,10 @@ export const SEARCH_TIME = 4;
 export const SEARCH_TURN_SPEED = (2 * Math.PI) / SEARCH_TIME;
 /** A chasing enemy stops advancing this close to a player it has line of sight to. */
 export const CHASE_HOLD_DIST = 1.5;
-/** Seconds an enemy may be held up by another enemy before it looks for a way around. */
+/**
+ * Seconds an enemy may be held up by another enemy before it looks for a way around, and seconds it may make no
+ * progress along its path (a wall, a pushwall come to rest) before it plans a new one.
+ */
 export const BLOCKED_REPATH_TIME = 1.0;
 /** Seconds an enemy backs away to clear a jam with an enemy of lower id (see sim/ai/fsm.ts). */
 export const GIVE_WAY_TIME = 0.5;

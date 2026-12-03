@@ -48,6 +48,7 @@ function newEnemy(
     repath: 0,
     blocked: 0,
     giveWay: 0,
+    stall: 0,
     walk: 0,
     moved: false,
   };
