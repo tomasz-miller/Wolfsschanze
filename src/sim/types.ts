@@ -88,6 +88,34 @@ export interface Enemy {
   angle: number;
   health: number;
   state: AiState;
+  /** Seconds spent in `state`; 0 on the tick the state was entered. */
+  stateTime: number;
+  /** Patrol waypoints as tile centres, walked in a loop. Empty for standing enemies. */
+  patrol: Vec2[];
+  patrolIdx: number;
+  /** Remaining path nodes (tile centres); replaced by a new array on every path search. */
+  path: Vec2[];
+  /** Where the player was last seen (or reported by a partner). */
+  lastSeen?: Vec2;
+  /** Reaction delay in seconds drawn on the last alert. */
+  reaction: number;
+  /** Attack cooldown in seconds (Task 12). */
+  cooldown: number;
+  /** Id of the alert partner. */
+  partner?: number;
+  bossId?: 'ratzenhuber';
+  /** Seconds until the next path search is allowed. */
+  repath: number;
+  /** Seconds this enemy has been held up by another enemy. */
+  blocked: number;
+  /** Id of the enemy that held it up on the last tick, if any. */
+  blockedBy?: number;
+  /** Seconds left backing away to clear a jam. */
+  giveWay: number;
+  /** Total distance walked in tiles (drives the walk animation). */
+  walk: number;
+  /** True if the enemy moved this tick. */
+  moved: boolean;
 }
 
 export interface LightState {

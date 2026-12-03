@@ -1,5 +1,5 @@
-import { DOOR_HOLD, USE_RANGE } from './tuning';
-import { doorAt } from './doors';
+import { USE_RANGE } from './tuning';
+import { doorAt, openDoor } from './doors';
 import { isTileFreeForPushwall } from './pushwalls';
 import type { World } from './types';
 
@@ -42,18 +42,11 @@ export function tryUse(world: World): void {
   if (tile === 'door' || tile === 'brassDoor' || tile === 'ironDoor') {
     const d = doorAt(world, x, y);
     if (!d) return;
-    if (d.state === 'closed') {
-      if (d.lock !== 'none' && !world.player.keys[d.lock]) {
-        world.events.push({ t: 'locked', key: d.lock });
-        return;
-      }
-      d.state = 'opening';
-      world.events.push({ t: 'door', x, y, open: true });
-    } else if (d.state === 'closing') {
-      d.state = 'opening';
-    } else if (d.state === 'open') {
-      d.timer = DOOR_HOLD;
+    if (d.state === 'closed' && d.lock !== 'none' && !world.player.keys[d.lock]) {
+      world.events.push({ t: 'locked', key: d.lock });
+      return;
     }
+    openDoor(world, d);
     return;
   }
 

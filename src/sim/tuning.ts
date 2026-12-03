@@ -38,3 +38,28 @@ export const DAMAGE_FALLOFF_DIST = 20;
 export const DAMAGE_FALLOFF_MAX = 0.5;
 /** A shot breaks a lamp when the ray passes within this many tiles of the lamp centre. */
 export const LAMP_HIT_RADIUS = 0.08;
+
+/** Enemy walking speed in tiles per second (R11b). */
+export const ENEMY_SPEED = { guard: 1.6, soldier: 1.6, boss: 1.4, dog: 4.5 } as const;
+/** Half-width of the enemy view cone: 60 degrees, stored in radians. */
+export const VIEW_HALF_ANGLE = (60 * Math.PI) / 180;
+/** Enemies see the player up to this many tiles away. */
+export const VIEW_RANGE = 20;
+/** Seconds between first sight and the chase, drawn uniformly from [min, max) with the world rng. */
+export const REACTION = [0.4, 0.8] as const;
+/** Minimum seconds between two path searches of one enemy. */
+export const REPATH_INTERVAL = 0.5;
+/** Enemies at most this far apart at level start become alert partners. */
+export const PARTNER_DIST = 2;
+/** A* gives up after expanding this many nodes. */
+export const MAX_PATH_NODES = 2000;
+/** Seconds an enemy looks around at the player's last known position before standing down. */
+export const SEARCH_TIME = 4;
+/** Turning speed while searching in radians per second: one full turn per SEARCH_TIME. */
+export const SEARCH_TURN_SPEED = (2 * Math.PI) / SEARCH_TIME;
+/** A chasing enemy stops advancing this close to a player it has line of sight to. */
+export const CHASE_HOLD_DIST = 1.5;
+/** Seconds an enemy may be held up by another enemy before it looks for a way around. */
+export const BLOCKED_REPATH_TIME = 1.0;
+/** Seconds an enemy backs away to clear a jam with an enemy of lower id (see sim/ai/fsm.ts). */
+export const GIVE_WAY_TIME = 0.5;

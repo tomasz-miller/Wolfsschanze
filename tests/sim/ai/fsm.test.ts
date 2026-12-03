@@ -1,0 +1,347 @@
+import { describe, expect, it } from 'vitest';
+import type { Vec2 } from '../../../src/core/math';
+import { createRng } from '../../../src/core/rng';
+import { parseLevel } from '../../../src/level/parse';
+import type { LevelObject, LevelSource } from '../../../src/level/types';
+import { hashWorld } from '../../../src/sim/hash';
+import {
+  CHASE_HOLD_DIST,
+  DOOR_PASSABLE_OPEN,
+  ENEMY_RADIUS,
+  ENEMY_SPEED,
+  PARTNER_DIST,
+  PLAYER_RADIUS,
+  REACTION,
+  REPATH_INTERVAL,
+  SEARCH_TIME,
+} from '../../../src/sim/tuning';
+import type { Command, SimEvent, World } from '../../../src/sim/types';
+import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../../src/sim/world';
+
+const HALL = ['############', '#..........#', '#..........#', '#..........#', '############'];
+
+function mk(grid: string[], objects: LevelObject[], player = { x: 1, y: 2 }, seed = 3): World {
+  return createWorld(
+    parseLevel({ id: 't', name: 'T', grid, objects, player: { ...player, facing: 'E' } }),
+    seed,
+    DEFAULT_LOADOUT,
+  );
+}
+
+function run(w: World, n: number, cmd: Command = IDLE): SimEvent[] {
+  const out: SimEvent[] = [];
+  for (let i = 0; i < n; i++) {
+    step(w, cmd);
+    out.push(...takeEvents(w));
+  }
+  return out;
+}
+
+const alerts = (ev: SimEvent[]) => ev.filter((e) => e.t === 'alert');
+
+/** Steps until enemy 0 is in `state` (at most 20 s), failing otherwise. */
+function untilState(w: World, state: string): void {
+  for (let i = 0; i < 1200 && w.enemies[0]!.state !== state; i++) run(w, 1);
+  expect(w.enemies[0]!.state).toBe(state);
+}
+
+describe('enemy state machine', () => {
+  it('patrol loops waypoints', () => {
+    // The player is sealed into a pocket below the patrol room, out of sight.
+    const grid = ['##########', '#........#', '#........#', '##########', '#.########', '##########'];
+    const w = mk(
+      grid,
+      [
+        {
+          type: 'enemy',
+          kind: 'guard',
+          x: 2.5,
+          y: 1.5,
+          facing: 'E',
+          patrol: [
+            { x: 7.2, y: 1.9 }, // waypoints are tiles: the guard walks to the tile centre (7.5, 1.5)
+            { x: 7.5, y: 2.5 },
+            { x: 2.5, y: 2.5 },
+          ],
+        },
+      ],
+      { x: 1, y: 4 },
+    );
+    const e = w.enemies[0]!;
+    expect(e.state).toBe('patrol');
+    expect(e.patrol).toEqual([
+      { x: 7.5, y: 1.5 },
+      { x: 7.5, y: 2.5 },
+      { x: 2.5, y: 2.5 },
+    ]);
+    const visits: number[] = [];
+    for (let i = 0; i < 60 * 30; i++) {
+      step(w, IDLE);
+      const at = e.patrol.findIndex((p) => Math.hypot(p.x - e.pos.x, p.y - e.pos.y) < 1e-6);
+      if (at >= 0 && visits[visits.length - 1] !== at) visits.push(at);
+    }
+    expect(visits.slice(0, 7)).toEqual([0, 1, 2, 0, 1, 2, 0]);
+    expect(e.state).toBe('patrol');
+  });
+
+  it('alert propagates to partner', () => {
+    const w = mk(HALL, [
+      { type: 'enemy', kind: 'guard', x: 6.5, y: 2.5, facing: 'W' }, // sees the player
+      { type: 'enemy', kind: 'guard', x: 7.5, y: 2.5, facing: 'E' }, // back to the player
+      { type: 'enemy', kind: 'guard', x: 10.5, y: 1.5, facing: 'E' }, // too far to be a partner
+    ]);
+    const [a, b, c] = w.enemies;
+    expect(a!.partner).toBe(1);
+    expect(b!.partner).toBe(0);
+    expect(c!.partner).toBeUndefined();
+    const ev = run(w, 1);
+    expect(a!.state).toBe('alerted');
+    expect(b!.state).toBe('alerted');
+    expect(c!.state).toBe('stand');
+    expect(alerts(ev)).toEqual([
+      { t: 'alert', enemy: 0 },
+      { t: 'alert', enemy: 1 },
+    ]);
+    expect(b!.lastSeen).toEqual(w.player.pos);
+    for (const e of [a!, b!]) {
+      expect(e.reaction).toBeGreaterThanOrEqual(REACTION[0]);
+      expect(e.reaction).toBeLessThan(REACTION[1]);
+    }
+    expect(a!.reaction).not.toBe(b!.reaction);
+  });
+
+  it('reaction delay before chase', () => {
+    expect(REACTION).toEqual([0.4, 0.8]);
+    const w = mk(HALL, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }]);
+    const e = w.enemies[0]!;
+    const ev = run(w, 1);
+    expect(alerts(ev)).toEqual([{ t: 'alert', enemy: 0 }]);
+    expect(e.state).toBe('alerted');
+    const start = { ...e.pos };
+    let ticks = 1;
+    while (e.state === 'alerted' && ticks < 200) {
+      run(w, 1);
+      ticks++;
+      if (e.state === 'alerted') expect(e.pos).toEqual(start);
+    }
+    expect(e.state).toBe('chase');
+    expect(ticks / 60).toBeGreaterThanOrEqual(e.reaction);
+    expect(ticks / 60).toBeLessThanOrEqual(e.reaction + 3 / 60);
+    expect(alerts(run(w, 30))).toEqual([]);
+    expect(e.pos.x).toBeLessThan(start.x - 0.5);
+  });
+
+  it('pairs partners greedily in id order within PARTNER_DIST; the boss is never partnered', () => {
+    expect(PARTNER_DIST).toBe(2);
+    const grid = ['############', '#..........#', '#..........#', '#..........#', '#..........#', '############'];
+    const w = mk(grid, [
+      { type: 'enemy', kind: 'guard', x: 2.5, y: 1.5, facing: 'E' },
+      { type: 'enemy', kind: 'guard', x: 4.5, y: 1.5, facing: 'E' }, // 2.0 from #0
+      { type: 'enemy', kind: 'guard', x: 5.5, y: 1.5, facing: 'E' }, // 1.0 from #1, but #1 is taken
+      { type: 'enemy', kind: 'dog', x: 7.5, y: 1.5, facing: 'E' }, // 2.0 from #2
+      { type: 'boss', id: 'ratzenhuber', x: 9.5, y: 4.5, facing: 'W', arena: { x0: 1, y0: 1, x1: 10, y1: 4 } },
+      { type: 'enemy', kind: 'soldier', x: 9.5, y: 3.5, facing: 'E' }, // next to the boss only
+    ]);
+    expect(w.enemies.map((e) => e.partner)).toEqual([1, 0, 3, 2, undefined, undefined]);
+    expect(w.enemies[4]!.bossId).toBe('ratzenhuber');
+    expect(w.enemies[0]!.bossId).toBeUndefined();
+  });
+
+  it('chase holds position within CHASE_HOLD_DIST of a visible player', () => {
+    const w = mk(HALL, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }]);
+    const e = w.enemies[0]!;
+    run(w, 60 * 6);
+    expect(e.state).toBe('chase');
+    const d = Math.hypot(e.pos.x - w.player.pos.x, e.pos.y - w.player.pos.y);
+    expect(d).toBeLessThanOrEqual(CHASE_HOLD_DIST);
+    expect(d).toBeGreaterThan(CHASE_HOLD_DIST - ENEMY_SPEED.guard / 60 - 1e-9);
+    const held = { ...e.pos };
+    run(w, 30);
+    expect(e.pos).toEqual(held);
+    expect(e.moved).toBe(false);
+  });
+
+  it('repaths at most every REPATH_INTERVAL while the player keeps moving', () => {
+    const grid = ['#'.repeat(30), `#${'.'.repeat(28)}#`, `#${'.'.repeat(28)}#`, `#${'.'.repeat(28)}#`, '#'.repeat(30)];
+    const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 18.5, y: 2.5, facing: 'W' }]);
+    const e = w.enemies[0]!;
+    untilState(w, 'chase');
+    const changes: number[] = [];
+    let path = e.path;
+    for (let i = 0; i < 240; i++) {
+      // Hop between rows every tick: the player's tile changes constantly.
+      w.player.pos = { x: 1.5 + (i % 2) * 0.01, y: 1.5 + (i % 3) };
+      run(w, 1);
+      if (e.path !== path) {
+        changes.push(w.tick);
+        path = e.path;
+      }
+    }
+    expect(changes.length).toBeGreaterThan(3);
+    for (let i = 1; i < changes.length; i++) {
+      expect(changes[i]! - changes[i - 1]!).toBeGreaterThanOrEqual(Math.round(REPATH_INTERVAL * 60));
+    }
+  });
+
+  it('loses the player, searches at lastSeen, then stands after SEARCH_TIME', () => {
+    expect(SEARCH_TIME).toBe(4);
+    // A sealed pocket at (1,5) to hide the player in.
+    const grid = ['############', '#..........#', '#..........#', '#..........#', '############', '#.##########', '############'];
+    const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }], { x: 1, y: 2 });
+    const e = w.enemies[0]!;
+    untilState(w, 'chase');
+    run(w, 10);
+    const seen = { ...w.player.pos };
+    w.player.pos = { x: 1.5, y: 5.5 };
+    let ticks = 0;
+    while (e.state === 'chase' && ticks < 600) {
+      run(w, 1);
+      ticks++;
+    }
+    expect(e.state).toBe('search');
+    expect(Math.floor(e.pos.x)).toBe(Math.floor(seen.x));
+    expect(Math.floor(e.pos.y)).toBe(Math.floor(seen.y));
+    const where = { ...e.pos };
+    const angles = new Set<number>();
+    let searchTicks = 0;
+    while (e.state === 'search' && searchTicks < 600) {
+      run(w, 1);
+      angles.add(Math.round(e.angle * 10));
+      searchTicks++;
+    }
+    expect(e.state).toBe('stand');
+    expect(searchTicks / 60).toBeGreaterThanOrEqual(SEARCH_TIME);
+    expect(searchTicks / 60).toBeLessThanOrEqual(SEARCH_TIME + 3 / 60);
+    expect(angles.size).toBeGreaterThan(20); // it turned around while searching
+    expect(e.pos).toEqual(where);
+  });
+
+  it('a searching enemy that sees the player chases at once, without a new alert', () => {
+    const grid = ['############', '#..........#', '#..........#', '#..........#', '############', '#.##########', '############'];
+    const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }], { x: 1, y: 2 });
+    const e = w.enemies[0]!;
+    untilState(w, 'chase');
+    w.player.pos = { x: 1.5, y: 5.5 };
+    untilState(w, 'search');
+    // Put the player back in the room; the turning enemy finds it.
+    w.player.pos = { x: 6.5, y: 2.5 };
+    const ev: SimEvent[] = [];
+    let n = 0;
+    while (e.state === 'search' && n < 300) {
+      ev.push(...run(w, 1));
+      n++;
+    }
+    expect(e.state).toBe('chase');
+    expect(alerts(ev)).toEqual([]);
+  });
+
+  it('opens an unlocked door on its path and waits for it', () => {
+    const grid = ['##########', '#...#....#', '#...D....#', '#...#....#', '##########', '#.########', '##########'];
+    const w = mk(
+      grid,
+      [{ type: 'enemy', kind: 'guard', x: 2.5, y: 2.5, facing: 'E', patrol: [{ x: 7.5, y: 2.5 }] }],
+      { x: 1, y: 5 },
+    );
+    const e = w.enemies[0]!;
+    const door = w.doors[0]!;
+    const ev: SimEvent[] = [];
+    for (let i = 0; i < 440; i++) {
+      ev.push(...run(w, 1));
+      // Its body never overlaps the door tile while the door is not passable.
+      if (e.pos.x + ENEMY_RADIUS > 4 && e.pos.x - ENEMY_RADIUS < 5) expect(door.open).toBeGreaterThanOrEqual(DOOR_PASSABLE_OPEN);
+    }
+    expect(ev.filter((x) => x.t === 'door' && x.open)).toEqual([{ t: 'door', x: 4, y: 2, open: true }]);
+    expect(e.pos).toEqual({ x: 7.5, y: 2.5 });
+    expect(door.state === 'open' || door.state === 'closing' || door.state === 'closed').toBe(true);
+  });
+
+  it('never walks through a locked door', () => {
+    const grid = ['##########', '#...#....#', '#...B....#', '#...#....#', '##########', '#.########', '##########'];
+    const w = mk(
+      grid,
+      [{ type: 'enemy', kind: 'guard', x: 2.5, y: 2.5, facing: 'E', patrol: [{ x: 7.5, y: 2.5 }] }],
+      { x: 1, y: 5 },
+    );
+    const ev = run(w, 600);
+    expect(ev.some((x) => x.t === 'door')).toBe(false);
+    expect(w.enemies[0]!.pos.x).toBeLessThan(4);
+    expect(w.doors[0]!.state).toBe('closed');
+  });
+
+  it('is deterministic with enemies chasing', () => {
+    const level: LevelSource = {
+      id: 't',
+      name: 'T',
+      grid: ['##############', '#......#.....#', '#......D.....#', '#......#.....#', '##############'],
+      objects: [
+        { type: 'enemy', kind: 'guard', x: 5.5, y: 1.5, facing: 'W' },
+        { type: 'enemy', kind: 'soldier', x: 5.5, y: 3.5, facing: 'W' },
+        { type: 'enemy', kind: 'dog', x: 11.5, y: 2.5, facing: 'W', patrol: [{ x: 9.5, y: 1.5 }, { x: 9.5, y: 3.5 }] },
+      ],
+      player: { x: 1, y: 2, facing: 'E' },
+    };
+    const r = createRng(99);
+    const pick = (): -1 | 0 | 1 => (Math.floor(r.next() * 3) - 1) as -1 | 0 | 1;
+    const cmds: Command[] = [];
+    for (let i = 0; i < 900; i++) {
+      cmds.push({ forward: pick(), strafe: pick(), turn: (r.next() - 0.5) * 0.2, fire: false, use: r.next() < 0.05 });
+    }
+    const sim = () => {
+      const w = createWorld(parseLevel(level), 5, DEFAULT_LOADOUT);
+      const states = new Set<string>();
+      for (const c of cmds) {
+        step(w, c);
+        takeEvents(w);
+        for (const e of w.enemies) states.add(e.state);
+      }
+      return { hash: hashWorld(w), states };
+    };
+    const a = sim();
+    const b = sim();
+    expect(a.hash).toBe(b.hash);
+    expect(a.states.has('chase')).toBe(true);
+  });
+
+  it('two enemies chasing through a one-tile corridor neither overlap nor deadlock', () => {
+    // Left room with the player, a 1-tile corridor, right room with two guards on both sides of the corridor mouth:
+    // both head for the same mouth tile and jam there first.
+    const grid = ['##################', '#...#########....#', '#................#', '#...#########....#', '##################'];
+    const w = mk(
+      grid,
+      [
+        { type: 'enemy', kind: 'guard', x: 13.5, y: 1.5, facing: 'S' },
+        { type: 'enemy', kind: 'guard', x: 13.5, y: 3.5, facing: 'N' },
+      ],
+      { x: 1, y: 2 },
+    );
+    const [a, b] = w.enemies;
+    for (const e of [a!, b!]) {
+      e.state = 'chase';
+      e.lastSeen = { ...w.player.pos };
+    }
+    const dist = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y);
+    let reached = -1;
+    for (let i = 0; i < 60 * 15; i++) {
+      run(w, 1);
+      expect(dist(a!.pos, b!.pos)).toBeGreaterThanOrEqual(2 * ENEMY_RADIUS - 1e-9);
+      for (const e of [a!, b!]) expect(dist(e.pos, w.player.pos)).toBeGreaterThanOrEqual(ENEMY_RADIUS + PLAYER_RADIUS - 1e-9);
+      const front = Math.min(dist(a!.pos, w.player.pos), dist(b!.pos, w.player.pos));
+      if (reached < 0 && front <= CHASE_HOLD_DIST + 0.05) reached = i;
+    }
+    expect(reached).toBeGreaterThan(0);
+    expect(reached).toBeLessThan(60 * 12);
+    // The one behind followed into the corridor instead of staying stuck at its mouth.
+    expect(Math.max(dist(a!.pos, w.player.pos), dist(b!.pos, w.player.pos))).toBeLessThan(CHASE_HOLD_DIST + 1.5);
+  });
+
+  it('walk distance and moved flag follow the movement', () => {
+    const w = mk(HALL, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }]);
+    const e = w.enemies[0]!;
+    expect(e.walk).toBe(0);
+    expect(e.moved).toBe(false);
+    untilState(w, 'chase');
+    run(w, 30);
+    expect(e.moved).toBe(true);
+    expect(e.walk).toBeCloseTo(9.5 - e.pos.x, 6);
+  });
+});

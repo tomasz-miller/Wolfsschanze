@@ -129,8 +129,38 @@ describe('player weapons', () => {
     expect(hit!.dmg).toBeGreaterThanOrEqual(10);
     expect(hit!.dmg).toBeLessThanOrEqual(18);
     expect(e.health).toBe(25 - hit!.dmg);
-    expect(e.state).toBe('stand');
+    expect(e.state).not.toBe('dead');
     expect(ev.some((x) => x.t === 'death')).toBe(false);
+  });
+
+  it('knife from front kills a guard in two or three stabs', () => {
+    const cooldownTicks = Math.ceil(WEAPONS.knife.cooldown * 60);
+    const stabsBySeed: number[] = [];
+    // Seeds 1, 7, 42 kill in two stabs; 8 and 19 need three (damage rolls come from the world rng).
+    for (const seed of [1, 7, 42, 8, 19]) {
+      const w = mk([guardAt(3.5, 'W')], KNIFE, CORRIDOR, seed);
+      w.player.pos = { x: 2.6, y: 1.5 };
+      const e = w.enemies[0]!;
+      const ev: SimEvent[] = [];
+      let stabs = 0;
+      while (e.state !== 'dead' && stabs < 5) {
+        const before = e.health;
+        ev.push(...run(w, FIRE)); // press
+        stabs++;
+        expect(e.health).toBeLessThan(before); // every stab connects
+        if (stabs === 1) expect(e.state).not.toBe('dead');
+        ev.push(...run(w, IDLE, cooldownTicks)); // release and wait out the cooldown
+        // Alerted and then chasing, the guard holds its ground within CHASE_HOLD_DIST: still in knife reach.
+        expect(e.pos).toEqual({ x: 3.5, y: 1.5 });
+      }
+      expect(e.state).toBe('dead');
+      expect(stabs).toBeGreaterThanOrEqual(2);
+      expect(stabs).toBeLessThanOrEqual(3);
+      expect(ev.filter((x) => x.t === 'death')).toEqual([{ t: 'death', enemy: 0 }]);
+      expect(w.stats.kills).toBe(1);
+      stabsBySeed.push(stabs);
+    }
+    expect(stabsBySeed).toEqual([2, 2, 2, 3, 3]);
   });
 
   it('alerted enemy not backstabbable', () => {

@@ -1,7 +1,9 @@
+import type { Vec2 } from '../core/math';
 import { createRng } from '../core/rng';
 import { Grid } from '../level/grid';
 import type { ParsedLevel } from '../level/parse';
 import type { Facing } from '../level/types';
+import { assignPartners, updateEnemies } from './ai/fsm';
 import { updateDoors } from './doors';
 import { movePlayer } from './movement';
 import { updatePushwalls } from './pushwalls';
@@ -18,6 +20,38 @@ export const DEFAULT_LOADOUT: Loadout = { health: 100, ammo: 16, weapons: ['knif
 const NEVER_SHOT = -1e9;
 
 const FACING_ANGLE: Record<Facing, number> = { N: -Math.PI / 2, E: 0, S: Math.PI / 2, W: Math.PI };
+
+const tileCentre = (p: Vec2): Vec2 => ({ x: Math.floor(p.x) + 0.5, y: Math.floor(p.y) + 0.5 });
+
+function newEnemy(
+  id: number,
+  kind: Enemy['kind'],
+  x: number,
+  y: number,
+  angle: number,
+  state: Enemy['state'],
+  patrol: Vec2[],
+): Enemy {
+  return {
+    id,
+    kind,
+    pos: { x, y },
+    angle,
+    health: ENEMY_HEALTH[kind],
+    state,
+    stateTime: 0,
+    patrol,
+    patrolIdx: 0,
+    path: [],
+    reaction: 0,
+    cooldown: 0,
+    repath: 0,
+    blocked: 0,
+    giveWay: 0,
+    walk: 0,
+    moved: false,
+  };
+}
 
 export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout): World {
   const grid = new Grid(level);
@@ -42,29 +76,21 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
   const pickups: Pickup[] = [];
   for (const o of source.objects) {
     if (o.type === 'enemy') {
-      enemies.push({
-        id: enemies.length,
-        kind: o.kind,
-        pos: { x: o.x, y: o.y },
-        angle: FACING_ANGLE[o.facing],
-        health: ENEMY_HEALTH[o.kind],
-        state: o.patrol && o.patrol.length >= 1 ? 'patrol' : 'stand',
-      });
+      // Waypoints name tiles (as in level/validate.ts); enemies walk to the tile centres.
+      const patrol = (o.patrol ?? []).map(tileCentre);
+      enemies.push(newEnemy(enemies.length, o.kind, o.x, o.y, FACING_ANGLE[o.facing], patrol.length >= 1 ? 'patrol' : 'stand', patrol));
     } else if (o.type === 'boss') {
-      enemies.push({
-        id: enemies.length,
-        kind: 'boss',
-        pos: { x: o.x, y: o.y },
-        angle: FACING_ANGLE[o.facing],
-        health: ENEMY_HEALTH.boss,
-        state: 'stand',
-      });
+      const boss = newEnemy(enemies.length, 'boss', o.x, o.y, FACING_ANGLE[o.facing], 'stand', []);
+      boss.bossId = o.id;
+      enemies.push(boss);
     } else if (o.type === 'light') {
       lights.push({ id: lights.length, broken: o.mode === 'broken' });
     } else if (o.type === 'pickup') {
       pickups.push({ kind: o.kind, pos: { x: o.x, y: o.y }, taken: false });
     }
   }
+
+  assignPartners(enemies);
 
   return {
     tick: 0,
@@ -103,6 +129,7 @@ export function step(world: World, cmd: Command): void {
   if (world.status !== 'playing') return;
   movePlayer(world, cmd);
   updatePlayerWeapon(world, cmd);
+  updateEnemies(world);
   if (cmd.use) tryUse(world);
   updateDoors(world);
   updatePushwalls(world);

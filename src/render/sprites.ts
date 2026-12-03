@@ -140,13 +140,22 @@ export function drawSprites(
   }
 }
 
-/** Sprites for all enemies: standing frame while alive, last death frame when dead (R9b). */
+/** Tiles walked per walk-cycle frame. */
+export const WALK_FRAME_DIST = 0.35;
+
+/**
+ * Sprites for all enemies: the last death frame when dead (R9b); while alive, a walk frame chosen by the distance
+ * walked when the enemy moved this tick (frames 1..n-1 of the view), otherwise the standing frame 0.
+ */
 export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
   const set = art.guard;
   const out: SpriteDraw[] = [];
   for (const e of world.enemies) {
     const { view, mirror } = pickView(e.angle, angleTo(e.pos, cam.pos));
-    const sprite = e.state === 'dead' ? set.death[set.death.length - 1] : set.views[view][0];
+    const frames = set.views[view];
+    const walking = e.moved && frames.length > 1;
+    const frame = walking ? 1 + (Math.floor(e.walk / WALK_FRAME_DIST) % (frames.length - 1)) : 0;
+    const sprite = e.state === 'dead' ? set.death[set.death.length - 1] : frames[frame];
     if (!sprite) continue;
     out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror: e.state === 'dead' ? false : mirror, scale: GUARD_SCALE });
   }

@@ -48,6 +48,21 @@ export function isPassable(world: World, x: number, y: number): boolean {
   return false;
 }
 
+/**
+ * Opens a door for whoever uses it (the player's `use`, an enemy on its path): a closed door starts opening and emits
+ * `door`, a closing door reopens, an open door restarts its hold time. Lock checks are the caller's job.
+ */
+export function openDoor(world: World, d: Door): void {
+  if (d.state === 'closed') {
+    d.state = 'opening';
+    world.events.push({ t: 'door', x: d.x, y: d.y, open: true });
+  } else if (d.state === 'closing') {
+    d.state = 'opening';
+  } else if (d.state === 'open') {
+    d.timer = DOOR_HOLD;
+  }
+}
+
 export function updateDoors(world: World): void {
   for (const d of world.doors) {
     switch (d.state) {
