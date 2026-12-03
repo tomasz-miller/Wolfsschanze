@@ -1,11 +1,18 @@
 import type { Vec2 } from '../core/math';
 import type { SimEvent, World } from '../sim/types';
+import { DYING_SAMPLES, loadSamples, type SampleId } from './samples';
 import { RECIPES, type SfxId } from './sfx';
 
+export type { SampleId } from './samples';
 export type { SfxId } from './sfx';
 
 export interface AudioSink {
   play(id: SfxId, gain: number, pan: number): void;
+  /**
+   * Plays a recorded sample at playback rate `rate`. While the sample is not decoded (or failed to load) the sink
+   * plays the synthesized `fallback` instead.
+   */
+  playSample(id: SampleId, gain: number, pan: number, rate: number, fallback: SfxId): void;
   loop(id: 'siren', on: boolean): void;
   setVolume(v: number): void;
   /** Creates/resumes the AudioContext; must be called from a user gesture. */
@@ -40,8 +47,26 @@ function playAt(sink: AudioSink, world: World, id: SfxId, at: Vec2): void {
   sink.play(id, distanceGain(d), panFor(p.pos, p.angle, at));
 }
 
-/** Pure mapping from sim events to sink calls. */
-export function routeEvents(events: SimEvent[], world: World, sink: AudioSink): void {
+/** Playback-rate spread of the recorded death cries, so repeated kills differ. */
+export const DYING_RATE_MIN = 0.94;
+export const DYING_RATE_MAX = 1.06;
+
+/** Position of the i-th light (world.lights[i] is the i-th `type === 'light'` object of the level). */
+function lightPos(world: World, index: number): Vec2 | undefined {
+  let i = 0;
+  for (const o of world.level.source.objects) {
+    if (o.type !== 'light') continue;
+    if (i === index) return { x: o.x, y: o.y };
+    i++;
+  }
+  return undefined;
+}
+
+/**
+ * Mapping from sim events to sink calls. Deterministic except for the choice and playback rate of the recorded
+ * death cry, which come from `rand`.
+ */
+export function routeEvents(events: SimEvent[], world: World, sink: AudioSink, rand: () => number = Math.random): void {
   const player = world.player.pos;
   const enemyPos = (id: number): Vec2 => world.enemies.find((e) => e.id === id)?.pos ?? player;
   for (const e of events) {
@@ -74,9 +99,15 @@ export function routeEvents(events: SimEvent[], world: World, sink: AudioSink): 
       case 'alert':
         playAt(sink, world, 'alert', enemyPos(e.enemy));
         break;
-      case 'death':
-        playAt(sink, world, 'death', enemyPos(e.enemy));
+      case 'death': {
+        const at = enemyPos(e.enemy);
+        const p = world.player;
+        const id = DYING_SAMPLES[Math.min(DYING_SAMPLES.length - 1, Math.floor(rand() * DYING_SAMPLES.length))]!;
+        const rate = DYING_RATE_MIN + rand() * (DYING_RATE_MAX - DYING_RATE_MIN);
+        const d = Math.hypot(at.x - p.pos.x, at.y - p.pos.y);
+        sink.playSample(id, distanceGain(d), panFor(p.pos, p.angle, at), rate, 'death');
         break;
+      }
       case 'bark':
         playAt(sink, world, 'bark', enemyPos(e.enemy));
         break;
@@ -87,10 +118,15 @@ export function routeEvents(events: SimEvent[], world: World, sink: AudioSink): 
         playAt(sink, world, 'elevator', player);
         break;
       case 'playerDied':
-        playAt(sink, world, 'death', player);
+        playAt(sink, world, 'playerDeath', player);
         break;
+      case 'lampBroken': {
+        const at = lightPos(world, e.light);
+        if (at) playAt(sink, world, 'glass', at);
+        break;
+      }
       default:
-        break; // lampBroken, bossDown: silent
+        break; // bossDown: silent
     }
   }
 }
@@ -133,6 +169,7 @@ export function createWebAudioSink(): AudioSink {
   let volume = 0.8;
   let wantSiren = false;
   let siren: { gain: GainNode; stop(): void } | null = null;
+  const samples = new Map<SampleId, AudioBuffer>();
 
   function startSiren(c: AudioContext, bus: AudioNode): void {
     const osc = c.createOscillator();
@@ -175,6 +212,17 @@ export function createWebAudioSink(): AudioSink {
     }
   }
 
+  /** Per-voice gain and pan in front of the SFX bus; null while locked or for a silent voice. */
+  function openVoice(gain: number, pan: number): GainNode | null {
+    if (!ctx || !sfxBus || gain <= 0) return null;
+    const voice = ctx.createGain();
+    voice.gain.value = clamp(gain, 0, 1);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(pan, -1, 1);
+    voice.connect(panner).connect(sfxBus);
+    return voice;
+  }
+
   return {
     unlock() {
       if (typeof AudioContext === 'undefined') return;
@@ -192,17 +240,27 @@ export function createWebAudioSink(): AudioSink {
         sfxBus = ctx.createGain();
         sfxBus.connect(master).connect(comp).connect(ctx.destination);
         syncSiren();
+        loadSamples(ctx, samples);
       }
       if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
     },
     play(id, gain, pan) {
-      if (!ctx || !sfxBus || gain <= 0) return;
-      const voice = ctx.createGain();
-      voice.gain.value = clamp(gain, 0, 1);
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = clamp(pan, -1, 1);
-      voice.connect(panner).connect(sfxBus);
-      RECIPES[id](ctx, voice, ctx.currentTime);
+      const voice = openVoice(gain, pan);
+      if (voice && ctx) RECIPES[id](ctx, voice, ctx.currentTime);
+    },
+    playSample(id, gain, pan, rate, fallback) {
+      const voice = openVoice(gain, pan);
+      if (!voice || !ctx) return;
+      const buf = samples.get(id);
+      if (!buf) {
+        RECIPES[fallback](ctx, voice, ctx.currentTime);
+        return;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+      src.connect(voice);
+      src.start();
     },
     loop(_id, on) {
       wantSiren = on;

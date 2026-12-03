@@ -3,8 +3,11 @@ import {
   STEP_DISTANCE,
   createFootsteps,
   createWebAudioSink,
+  DYING_RATE_MAX,
+  DYING_RATE_MIN,
   routeEvents,
   type AudioSink,
+  type SampleId,
   type SfxId,
 } from '../../src/audio/audioSystem';
 import { RECIPES } from '../../src/audio/sfx';
@@ -20,13 +23,24 @@ interface Played {
   pan: number;
 }
 
-function fakeSink(): AudioSink & { plays: Played[]; loops: { id: 'siren'; on: boolean }[] } {
+interface PlayedSample {
+  id: SampleId;
+  gain: number;
+  pan: number;
+  rate: number;
+  fallback: SfxId;
+}
+
+function fakeSink(): AudioSink & { plays: Played[]; samples: PlayedSample[]; loops: { id: 'siren'; on: boolean }[] } {
   const plays: Played[] = [];
+  const samples: PlayedSample[] = [];
   const loops: { id: 'siren'; on: boolean }[] = [];
   return {
     plays,
+    samples,
     loops,
     play: (id, gain, pan) => void plays.push({ id, gain, pan }),
+    playSample: (id, gain, pan, rate, fallback) => void samples.push({ id, gain, pan, rate, fallback }),
     loop: (id, on) => void loops.push({ id, on }),
     setVolume: () => undefined,
     unlock: () => undefined,
@@ -128,7 +142,79 @@ describe('audio routing', () => {
       w,
       sink,
     );
-    expect(sink.plays.map((p) => p.id)).toEqual(['enemyRifle', 'enemyPistol', 'hurt']);
+    expect(sink.plays.map((p) => p.id)).toEqual(['enemyRifle', 'enemyPistol', 'hurt', 'glass']);
+  });
+});
+
+describe('death and glass routing', () => {
+  function withEnemy(w: World, id: number, x: number, y: number): void {
+    w.enemies.push({ id, kind: 'guard', pos: { x, y }, angle: 0, health: 0, state: 'dead' } as unknown as World['enemies'][number]);
+  }
+
+  it('enemy death routes to a recorded dying sample', () => {
+    const w = newWorld();
+    w.player.angle = 0;
+    const p = w.player.pos;
+    withEnemy(w, 90, p.x + 4, p.y + 3);
+    const picked = new Set<SampleId>();
+    for (const r of [0, 0.25, 0.5, 0.75, 0.999999]) {
+      const sink = fakeSink();
+      routeEvents([{ t: 'death', enemy: 90 }], w, sink, () => r);
+      expect(sink.plays).toEqual([]); // not the synthesized recipe directly
+      expect(sink.samples).toHaveLength(1);
+      const s = sink.samples[0]!;
+      picked.add(s.id);
+      expect(s.fallback).toBe('death');
+      expect(s.gain).toBeCloseTo(1 / (1 + 0.15 * 5), 6);
+      expect(s.pan).toBeCloseTo(3 / 5, 6);
+      expect(s.rate).toBeGreaterThanOrEqual(DYING_RATE_MIN);
+      expect(s.rate).toBeLessThanOrEqual(DYING_RATE_MAX);
+    }
+    expect([...picked].sort()).toEqual(['dying1', 'dying2']);
+    expect(DYING_RATE_MIN).toBeCloseTo(0.94, 6);
+    expect(DYING_RATE_MAX).toBeCloseTo(1.06, 6);
+  });
+
+  it('death playback rate varies with the random source', () => {
+    const w = newWorld();
+    withEnemy(w, 90, w.player.pos.x + 1, w.player.pos.y);
+    const lo = fakeSink();
+    const hi = fakeSink();
+    routeEvents([{ t: 'death', enemy: 90 }], w, lo, () => 0);
+    routeEvents([{ t: 'death', enemy: 90 }], w, hi, () => 0.999999);
+    expect(lo.samples[0]!.rate).toBeCloseTo(DYING_RATE_MIN, 6);
+    expect(hi.samples[0]!.rate).toBeCloseTo(DYING_RATE_MAX, 4);
+  });
+
+  it('playerDied does not use the enemy samples', () => {
+    const w = newWorld();
+    const sink = fakeSink();
+    routeEvents([{ t: 'playerDied' }], w, sink);
+    expect(sink.samples).toEqual([]);
+    expect(sink.plays).toEqual([{ id: 'playerDeath', gain: 1, pan: 0 }]);
+  });
+
+  it('lampBroken routes to glass at the lamp position', () => {
+    const w = newWorld();
+    const lights = w.level.source.objects.filter((o) => o.type === 'light');
+    expect(lights.length).toBe(w.lights.length);
+    const index = lights.length - 2;
+    const lamp = lights[index]!;
+    w.player.pos = { x: lamp.x - 4, y: lamp.y - 3 };
+    w.player.angle = 0; // facing east: +y is screen right
+    const sink = fakeSink();
+    routeEvents([{ t: 'lampBroken', light: index }], w, sink);
+    expect(sink.plays).toHaveLength(1);
+    expect(sink.plays[0]!.id).toBe('glass');
+    expect(sink.plays[0]!.gain).toBeCloseTo(1 / (1 + 0.15 * 5), 6);
+    expect(sink.plays[0]!.pan).toBeCloseTo(3 / 5, 6);
+  });
+
+  it('lampBroken for an unknown light is silent', () => {
+    const w = newWorld();
+    const sink = fakeSink();
+    routeEvents([{ t: 'lampBroken', light: 999 }], w, sink);
+    expect(sink.plays).toEqual([]);
   });
 });
 

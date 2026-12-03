@@ -1,4 +1,4 @@
-import { jitter, noiseBurst, tone } from './synth';
+import { jitter, noiseBurst, tone, voice, type Formants } from './synth';
 
 export type SfxId =
   | 'knife'
@@ -14,6 +14,8 @@ export type SfxId =
   | 'pickup'
   | 'alert'
   | 'death'
+  | 'playerDeath'
+  | 'glass'
   | 'bark'
   | 'hurt'
   | 'siren'
@@ -22,6 +24,16 @@ export type SfxId =
 
 /** Schedules one voice into `out` starting at `t0`. Peaks stay well below 1 per recipe. */
 export type Recipe = (ctx: BaseAudioContext, out: AudioNode, t0: number) => void;
+
+const VOWEL_A: Formants = [730, 1090, 2440];
+const VOWEL_O: Formants = [450, 800, 2600];
+
+/** Death-cry variants ("aaaaoo..."): start pitch, end pitch, length, and the vowels the formants glide between. */
+const DEATH_CRIES: readonly { f0: number; f0End: number; dur: number; from: Formants; to: Formants }[] = [
+  { f0: 265, f0End: 160, dur: 0.9, from: VOWEL_A, to: VOWEL_O },
+  { f0: 228, f0End: 150, dur: 0.75, from: VOWEL_A, to: [400, 760, 2500] },
+  { f0: 298, f0End: 170, dur: 1.0, from: [800, 1220, 2500], to: VOWEL_O },
+];
 
 export const RECIPES: Record<SfxId, Recipe> = {
   // Swish: band-passed noise sweeping down.
@@ -89,10 +101,29 @@ export const RECIPES: Record<SfxId, Recipe> = {
     tone(c, o, t, { dur: 0.22, peak: 0.28, type: 'sawtooth', freq: 280, freqEnd: 420, lowpass: 1500 });
     noiseBurst(c, o, t, { dur: 0.2, peak: 0.12, filter: 'bandpass', freq: 1200, q: 1 });
   },
-  // Falling groan ending in a thud.
+  // Vocal death cry "aaaaoo...": breathy onset, formant voice falling in pitch, gurgling tail. One of three variants.
+  // Enemy deaths normally play a recorded sample; this is the fallback while the samples are not decoded.
   death: (c, o, t) => {
-    tone(c, o, t, { dur: 0.5, peak: 0.3, type: 'sawtooth', freq: 260, freqEnd: 60, lowpass: 900 });
-    tone(c, o, t, { dur: 0.15, peak: 0.45, freq: 80, freqEnd: 35, delay: 0.45 });
+    const v = DEATH_CRIES[Math.floor(Math.random() * DEATH_CRIES.length)]!;
+    const dur = v.dur * jitter(0.08);
+    const p = jitter(0.05);
+    noiseBurst(c, o, t, { dur: 0.09, peak: 0.16, filter: 'bandpass', freq: 1800, q: 0.8 });
+    voice(c, o, t, { dur, peak: 0.42, f0: v.f0 * p, f0End: v.f0End * p, from: v.from, to: v.to, gurgle: 0.6 });
+  },
+  // The hero's own death: a short, lower grunt "ugh", clearly not one of the enemy cries.
+  playerDeath: (c, o, t) => {
+    noiseBurst(c, o, t, { dur: 0.07, peak: 0.14, filter: 'bandpass', freq: 1500, q: 0.8 });
+    voice(c, o, t, { dur: 0.4, peak: 0.42, f0: 200 * jitter(0.04), f0End: 150, from: [600, 1000, 2400], to: [380, 760, 2400], gurgle: 0.3 });
+  },
+  // Glass shatter: a bright crack, a hiss of falling shards, and a handful of random high tinkles (~0.5 s).
+  glass: (c, o, t) => {
+    noiseBurst(c, o, t, { dur: 0.07, peak: 0.5, filter: 'highpass', freq: 4500, q: 0.7 });
+    noiseBurst(c, o, t, { dur: 0.45, peak: 0.16, attack: 0.01, filter: 'highpass', freq: 3000, freqEnd: 7000, q: 0.7 });
+    const n = 6 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < n; i++) {
+      const delay = 0.015 + Math.random() * 0.38;
+      tone(c, o, t, { dur: 0.04 + Math.random() * 0.09, peak: 0.07 + Math.random() * 0.06, freq: 2600 + Math.random() * 4400, delay });
+    }
   },
   // Dog bark: two quick formant-ish bursts.
   bark: (c, o, t) => {
