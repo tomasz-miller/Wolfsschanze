@@ -3,6 +3,8 @@ export interface Rng {
   next(): number;
   /** Uniform float in [min, max). */
   range(min: number, max: number): number;
+  /** Current internal uint32 state; pass to createRng to resume the sequence. */
+  getState(): number;
 }
 
 /** mulberry32: deterministic PRNG, state is a single uint32. */
@@ -18,5 +20,6 @@ export function createRng(seed: number): Rng {
   return {
     next,
     range: (min, max) => min + next() * (max - min),
+    getState: () => state,
   };
 }
