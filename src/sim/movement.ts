@@ -20,27 +20,59 @@ export function isBlockedTile(world: World, tx: number, ty: number): boolean {
   return false;
 }
 
-/** Circle (radius PLAYER_RADIUS) at (px, py) overlaps any blocking tile. */
-function collides(world: World, px: number, py: number): boolean {
+/**
+ * Moves the player centre along one axis by `d`; if the square body (half-size PLAYER_RADIUS) would overlap
+ * a blocking tile, the coordinate is clamped exactly to that tile's face.
+ */
+function moveAxis(world: World, axis: 'x' | 'y', d: number): void {
+  const p = world.player.pos;
   const r = PLAYER_RADIUS;
-  const x0 = Math.floor(px - r);
-  const x1 = Math.floor(px + r);
-  const y0 = Math.floor(py - r);
-  const y1 = Math.floor(py + r);
-  for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) {
-      if (!isBlockedTile(world, tx, ty)) continue;
-      const cx = Math.min(Math.max(px, tx), tx + 1);
-      const cy = Math.min(Math.max(py, ty), ty + 1);
-      const dx = px - cx;
-      const dy = py - cy;
-      if (dx * dx + dy * dy < r * r) return true;
+  const next = p[axis] + d;
+  const other = axis === 'x' ? p.y : p.x;
+  // Tiles overlapped by the box on the other axis (strict overlap: flush contact does not collide).
+  const o0 = Math.floor(other - r);
+  const o1 = Math.ceil(other + r) - 1;
+  const a0 = Math.floor(next - r);
+  const a1 = Math.ceil(next + r) - 1;
+  let result = next;
+  if (d > 0) {
+    for (let t = a0; t <= a1; t++) {
+      if (rowBlocked(world, axis, t, o0, o1)) {
+        result = t - r;
+        break;
+      }
     }
+  } else {
+    for (let t = a1; t >= a0; t--) {
+      if (rowBlocked(world, axis, t, o0, o1)) {
+        result = t + 1 + r;
+        break;
+      }
+    }
+  }
+  p[axis] = result;
+}
+
+/** Any blocking tile at coordinate `t` on `axis`, across the other-axis range o0..o1. */
+function rowBlocked(world: World, axis: 'x' | 'y', t: number, o0: number, o1: number): boolean {
+  for (let o = o0; o <= o1; o++) {
+    if (axis === 'x' ? isBlockedTile(world, t, o) : isBlockedTile(world, o, t)) return true;
   }
   return false;
 }
 
-/** Applies turn and movement for one tick. Axis-separated (x then y) so the player slides along walls. */
+/** Moves the player by (dx, dy) in sub-steps of at most MAX_SUBSTEP, axis-separated (x then y) for wall sliding. */
+export function movePlayerBy(world: World, dx: number, dy: number): void {
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / MAX_SUBSTEP));
+  const sx = dx / n;
+  const sy = dy / n;
+  for (let i = 0; i < n; i++) {
+    if (sx !== 0) moveAxis(world, 'x', sx);
+    if (sy !== 0) moveAxis(world, 'y', sy);
+  }
+}
+
+/** Applies turn and movement for one tick. */
 export function movePlayer(world: World, cmd: Command): void {
   const p = world.player;
   p.angle = normAngle(p.angle + cmd.turn);
@@ -55,14 +87,5 @@ export function movePlayer(world: World, cmd: Command): void {
     vx *= Math.SQRT1_2;
     vy *= Math.SQRT1_2;
   }
-  const dx = vx * PLAYER_SPEED * DT;
-  const dy = vy * PLAYER_SPEED * DT;
-
-  const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / MAX_SUBSTEP));
-  const sx = dx / n;
-  const sy = dy / n;
-  for (let i = 0; i < n; i++) {
-    if (sx !== 0 && !collides(world, p.pos.x + sx, p.pos.y)) p.pos.x += sx;
-    if (sy !== 0 && !collides(world, p.pos.x, p.pos.y + sy)) p.pos.y += sy;
-  }
+  movePlayerBy(world, vx * PLAYER_SPEED * DT, vy * PLAYER_SPEED * DT);
 }

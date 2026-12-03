@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../src/level/parse';
 import type { LevelObject } from '../../src/level/types';
+import { DT } from '../../src/core/fixedStep';
+import { movePlayerBy } from '../../src/sim/movement';
 import { PLAYER_RADIUS, PLAYER_SPEED } from '../../src/sim/tuning';
 import type { Command } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../src/sim/world';
@@ -106,17 +108,25 @@ describe('movement', () => {
   });
 
   it('slides along wall', () => {
-    const w = createWorld(room(BIG, 8, 2), 1, DEFAULT_LOADOUT);
-    w.player.angle = Math.PI / 4; // south-east, into the east wall
-    run(w, { ...IDLE, forward: 1 }, 30);
-    expect(w.player.pos.x).toBeLessThanOrEqual(10 - PLAYER_RADIUS + 1e-9);
-    expect(w.player.pos.y - 2.5).toBeGreaterThan(0.6); // parallel component kept (~1.06 max)
+    const w = createWorld(room(BIG, 9, 2), 1, DEFAULT_LOADOUT);
+    w.player.angle = Math.PI / 4; // south-east, into the east wall (contact at x = 10 - radius)
+    run(w, { ...IDLE, forward: 1 }, 60);
+    expect(w.player.pos.x).toBeCloseTo(10 - PLAYER_RADIUS, 9);
+    const expectedDy = PLAYER_SPEED * DT * Math.sin(Math.PI / 4) * 60;
+    expect(Math.abs(w.player.pos.y - 2.5 - expectedDy)).toBeLessThan(expectedDy * 0.01);
+  });
+
+  it('stops exactly at wall face', () => {
+    const w = createWorld(room(BIG, 1, 3), 1, DEFAULT_LOADOUT);
+    run(w, { ...IDLE, forward: 1 }, 200);
+    expect(w.player.pos.x).toBeCloseTo(10 - PLAYER_RADIUS, 9);
+    expect(w.player.pos.y).toBeCloseTo(3.5, 9);
   });
 
   it('fast movement never enters wall', () => {
     const w = createWorld(room(BIG, 5, 3), 1, DEFAULT_LOADOUT);
-    w.player.angle = Math.PI / 4;
-    const cmd: Command = { ...IDLE, forward: 1, strafe: 1 };
+    w.player.angle = Math.PI / 4; // into the south-east corner
+    const cmd: Command = { ...IDLE, forward: 1 };
     for (let i = 0; i < 600; i++) {
       step(w, cmd);
       const { x, y } = w.player.pos;
@@ -125,6 +135,42 @@ describe('movement', () => {
       expect(x).toBeLessThanOrEqual(10 - PLAYER_RADIUS + 1e-9);
       expect(y).toBeGreaterThanOrEqual(1 + PLAYER_RADIUS - 1e-9);
       expect(y).toBeLessThanOrEqual(7 - PLAYER_RADIUS + 1e-9);
+    }
+    expect(Math.abs(w.player.pos.x - (10 - PLAYER_RADIUS))).toBeLessThan(0.01);
+    expect(Math.abs(w.player.pos.y - (7 - PLAYER_RADIUS))).toBeLessThan(0.01);
+  });
+
+  it('large displacement uses sub-steps: no tunnelling, exact contact', () => {
+    const w = createWorld(room(BIG, 8, 3), 1, DEFAULT_LOADOUT);
+    movePlayerBy(w, 1.5, 0);
+    expect(w.player.pos.x).toBeCloseTo(10 - PLAYER_RADIUS, 9);
+    expect(w.player.pos.y).toBeCloseTo(3.5, 9);
+
+    const thin = createWorld(room(['#######', '#..#..#', '#######'], 1, 1), 1, DEFAULT_LOADOUT);
+    movePlayerBy(thin, 4, 0);
+    expect(thin.player.pos.x).toBeCloseTo(3 - PLAYER_RADIUS, 9);
+  });
+
+  it('slides past convex corner', () => {
+    const grid = [
+      '###########',
+      '#.........#',
+      '#.........#',
+      '#.........#',
+      '#....#....#',
+      '#.........#',
+      '#.........#',
+      '#.........#',
+      '###########',
+    ];
+    for (const a of [0.75, 0.785, 0.82]) {
+      const w = createWorld(room(grid, 1, 1), 1, DEFAULT_LOADOUT);
+      // Aim at the pillar's north-west corner (5, 4) from 3 tiles away.
+      w.player.pos = { x: 5 - 3 * Math.cos(a), y: 4 - 3 * Math.sin(a) };
+      w.player.angle = a;
+      run(w, { ...IDLE, forward: 1 }, 180);
+      const { x, y } = w.player.pos;
+      expect(x >= 6.25 - 1e-9 || y >= 5.25 - 1e-9).toBe(true);
     }
   });
 
