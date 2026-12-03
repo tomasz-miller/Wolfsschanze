@@ -2,7 +2,10 @@ import { createRng } from '../core/rng';
 import { Grid } from '../level/grid';
 import type { ParsedLevel } from '../level/parse';
 import type { Facing } from '../level/types';
+import { updateDoors } from './doors';
 import { movePlayer } from './movement';
+import { updatePushwalls } from './pushwalls';
+import { tryUse } from './use';
 import { ENEMY_HEALTH } from './tuning';
 import type { Command, Door, Enemy, LightState, Loadout, Pickup, Pushwall, SimEvent, World } from './types';
 
@@ -91,6 +94,9 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
 export function step(world: World, cmd: Command): void {
   if (world.status !== 'playing') return;
   movePlayer(world, cmd);
+  if (cmd.use) tryUse(world);
+  updateDoors(world);
+  updatePushwalls(world);
   world.tick++;
 }
 

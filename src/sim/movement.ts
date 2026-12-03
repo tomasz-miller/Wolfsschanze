@@ -1,19 +1,13 @@
 import { normAngle } from '../core/math';
 import { DT } from '../core/fixedStep';
-import { DOOR_PASSABLE_OPEN, MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SPEED } from './tuning';
+import { isPassable } from './doors';
+import { MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SPEED } from './tuning';
 import type { Command, World } from './types';
 
-/** True if the tile stops the player: any non-empty tile (except a sufficiently open door) or a solid decor object. */
+/** True if the tile stops the player: not passable (see isPassable) or a solid decor object. */
 export function isBlockedTile(world: World, tx: number, ty: number): boolean {
-  const tile = world.grid.tile(tx, ty);
-  if (tile !== 'empty') {
-    if (tile === 'door' || tile === 'brassDoor' || tile === 'ironDoor') {
-      for (const d of world.doors) {
-        if (d.x === tx && d.y === ty) return d.open < DOOR_PASSABLE_OPEN;
-      }
-    }
-    return true;
-  }
+  if (!isPassable(world, tx, ty)) return true;
+  if (world.grid.tile(tx, ty) !== 'empty') return false;
   for (const o of world.level.source.objects) {
     if (o.type === 'decor' && o.solid && Math.floor(o.x) === tx && Math.floor(o.y) === ty) return true;
   }
