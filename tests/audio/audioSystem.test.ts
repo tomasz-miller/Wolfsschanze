@@ -7,6 +7,7 @@ import {
   type AudioSink,
   type SfxId,
 } from '../../src/audio/audioSystem';
+import { RECIPES } from '../../src/audio/sfx';
 import { noiseOffset } from '../../src/audio/synth';
 import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
@@ -268,5 +269,41 @@ describe('web audio sink lifecycle', () => {
     expect(counts.osc).toBe(2);
     sink.play('step', 1, 0);
     expect(counts.src).toBeGreaterThan(0);
+  });
+});
+
+describe('elevator recipe', () => {
+  it('elevator recipe has no low oscillators and no pitch glides', () => {
+    const oscs: { start: number[]; ramps: number } [] = [];
+    const param = (rec?: { start: number[]; ramps: number }) => ({
+      value: 0,
+      setValueAtTime(v: number) { rec?.start.push(v); },
+      linearRampToValueAtTime() { if (rec) rec.ramps++; },
+      exponentialRampToValueAtTime() { if (rec) rec.ramps++; },
+    });
+    const node = (extra: object = {}): Record<string, unknown> => {
+      const n: Record<string, unknown> = { gain: param(), frequency: param(), Q: param(), type: '', start() {}, stop() {}, ...extra };
+      n.connect = (t: unknown) => t;
+      return n;
+    };
+    const ctx = {
+      sampleRate: 8000,
+      createGain: () => node(),
+      createBiquadFilter: () => node(),
+      createBufferSource: () => node({ buffer: null }),
+      createBuffer: (_c: number, len: number, rate: number) => ({ duration: len / rate, getChannelData: () => new Float32Array(len) }),
+      createOscillator: () => {
+        const rec = { start: [] as number[], ramps: 0 };
+        oscs.push(rec);
+        return node({ frequency: param(rec) });
+      },
+    };
+    RECIPES.elevator(ctx as unknown as BaseAudioContext, node() as unknown as AudioNode, 0);
+    expect(oscs.length).toBeGreaterThan(0);
+    for (const o of oscs) {
+      expect(o.ramps).toBe(0);
+      expect(o.start.length).toBeGreaterThan(0);
+      for (const f of o.start) expect(f).toBeGreaterThanOrEqual(300);
+    }
   });
 });

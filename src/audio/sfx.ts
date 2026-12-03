@@ -117,11 +117,18 @@ export const RECIPES: Record<SfxId, Recipe> = {
     noiseBurst(c, o, t, { dur: 0.07, peak: 0.12 * g, filter: 'lowpass', freq: 700 * p, q: 0.5 });
     tone(c, o, t, { dur: 0.09, peak: 0.16 * g, freq: 85 * p, freqEnd: 50 * p });
   },
-  // Mechanical clank, then a rising hum for ~1.2 s.
+  // Elevator: latch clank with an inharmonic metallic ring, a gate clank, a steady
+  // motor/cable whirr (no pitch glide), then an arrival ding.
   elevator: (c, o, t) => {
-    noiseBurst(c, o, t, { dur: 0.12, peak: 0.4, filter: 'bandpass', freq: 1300, q: 4 });
-    tone(c, o, t, { dur: 0.15, peak: 0.4, type: 'square', freq: 110, freqEnd: 70, lowpass: 700 });
-    tone(c, o, t, { dur: 1.2, peak: 0.2, type: 'sawtooth', freq: 60, freqEnd: 140, attack: 0.5, delay: 0.1, lowpass: 400 });
-    tone(c, o, t, { dur: 1.2, peak: 0.08, type: 'triangle', freq: 120, freqEnd: 280, attack: 0.5, delay: 0.1 });
+    noiseBurst(c, o, t, { dur: 0.06, peak: 0.35, filter: 'bandpass', freq: 2600, q: 5 });
+    tone(c, o, t, { dur: 0.35, peak: 0.12, freq: 523 });
+    tone(c, o, t, { dur: 0.25, peak: 0.08, freq: 1307 });
+    tone(c, o, t, { dur: 0.18, peak: 0.05, freq: 2210 });
+    noiseBurst(c, o, t, { dur: 0.05, peak: 0.25, filter: 'bandpass', freq: 1900, q: 6, delay: 0.14 });
+    tone(c, o, t, { dur: 0.25, peak: 0.08, freq: 698, delay: 0.14 });
+    noiseBurst(c, o, t, { dur: 0.9, peak: 0.1, attack: 0.25, filter: 'bandpass', freq: 750, q: 3, delay: 0.25 });
+    tone(c, o, t, { dur: 0.9, peak: 0.05, type: 'triangle', freq: 330, attack: 0.25, delay: 0.25, lowpass: 900 });
+    tone(c, o, t, { dur: 0.7, peak: 0.16, freq: 1046, delay: 1.1 });
+    tone(c, o, t, { dur: 0.5, peak: 0.06, freq: 2637, delay: 1.1 });
   },
 };
