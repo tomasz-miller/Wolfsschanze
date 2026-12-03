@@ -240,6 +240,13 @@ describe('player weapons', () => {
     expect(w.player.lastShotTick).toBe(3);
   });
 
+  it('lastShotWeapon keeps the firearm that fired the last bullet', () => {
+    const w = mk([], { health: 100, ammo: 1, weapons: ['knife', 'pistol'], current: 'pistol' });
+    run(w, FIRE);
+    expect(w.player.current).toBe('knife');
+    expect(w.player.lastShotWeapon).toBe('pistol');
+  });
+
   it('spread comes from the world rng and is deterministic', () => {
     const a = mk([], { health: 100, ammo: 99, weapons: ['knife', 'hmg'], current: 'hmg' });
     const b = mk([], { health: 100, ammo: 99, weapons: ['knife', 'hmg'], current: 'hmg' });

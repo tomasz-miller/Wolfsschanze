@@ -82,6 +82,7 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
       cooldown: 0,
       fireHeld: false,
       lastShotTick: NEVER_SHOT,
+      lastShotWeapon: loadout.current,
       god: false,
     },
     enemies,

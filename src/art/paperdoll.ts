@@ -128,7 +128,7 @@ function tones(spec: DollSpec): Tones {
 }
 
 /** Small pixel canvas with the drawing primitives the paper doll needs. */
-class Canvas {
+export class Canvas {
   readonly px: Uint8Array;
   constructor(
     readonly w: number,

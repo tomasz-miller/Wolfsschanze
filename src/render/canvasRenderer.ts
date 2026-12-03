@@ -1,3 +1,5 @@
+import { buildFpWeapons } from '../art/fpWeapons';
+import type { FpWeaponArt } from '../art/fpWeapons';
 import { buildGuard } from '../art/guard';
 import type { ParsedLevel } from '../level/parse';
 import type { World } from '../sim/types';
@@ -12,12 +14,22 @@ import { cameraFromPlayer, drawWorldGeometry } from './raycast';
 import { drawSprites, enemySpriteDraws, floorLightSampler } from './sprites';
 import type { SpriteArt } from './sprites';
 import { buildTextures } from './textures';
+import { WeaponBob, drawWeaponView } from './weaponView';
 
 export interface Renderer {
   render(world: World, timeSec: number, dyn?: readonly DynLight[]): void;
 }
 
-/** The world part of a frame: geometry+shading -> sprites -> fog -> lamp glows -> tonemap/dither/pack (view rows only). */
+/** First-person weapon for renderView: its sprites and the renderer-owned bob state. */
+export interface WeaponViewInput {
+  art: FpWeaponArt;
+  bob: WeaponBob;
+}
+
+/**
+ * The world part of a frame: geometry+shading -> sprites -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
+ * (view rows only). Without `weapon` no weapon is drawn.
+ */
 export function renderView(
   fb: Framebuffer,
   world: World,
@@ -27,14 +39,20 @@ export function renderView(
   dyn: readonly DynLight[],
   gamma: number,
   art: SpriteArt,
+  weapon?: WeaponViewInput,
 ): void {
   const shade = makeShade(world, baked, dyn, timeSec);
   drawWorldGeometry(fb, world, tex, shade);
   const cam = cameraFromPlayer(world.player);
-  drawSprites(fb, enemySpriteDraws(world, cam, art), cam, floorLightSampler(shade));
+  const sampleLight = floorLightSampler(shade);
+  drawSprites(fb, enemySpriteDraws(world, cam, art), cam, sampleLight);
   const frame = frameLights(world, baked, timeSec);
   applyFogPass(fb, cam, scatterLights(cam, baked, frame, world.level.width));
   drawLampGlows(fb, cam, frame);
+  if (weapon) {
+    const { pos } = world.player;
+    drawWeaponView(fb, world, weapon.art, sampleLight(pos.x, pos.y), weapon.bob.update(pos.x, pos.y, timeSec));
+  }
   postProcess(fb, gamma);
 }
 
@@ -46,6 +64,7 @@ export class CanvasRenderer implements Renderer {
   private readonly fb: Framebuffer;
   private readonly tex = buildTextures(1);
   private readonly art: SpriteArt = { guard: buildGuard() };
+  private readonly weapon: WeaponViewInput = { art: buildFpWeapons(), bob: new WeaponBob() };
   private readonly image: ImageData;
   private bakedFor: { level: ParsedLevel; baked: Baked } | null = null;
   /** Brightness exponent for postProcess (1 = neutral); an options slider sets it later. */
@@ -75,7 +94,7 @@ export class CanvasRenderer implements Renderer {
 
   render(world: World, timeSec: number, dyn: readonly DynLight[] = []): void {
     const { fb } = this;
-    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art);
+    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon);
     fb.out.fill(HUD_PLACEHOLDER, HUD_START, HUD_START + HUD_H * SCREEN_W);
     this.ctx.putImageData(this.image, 0, 0);
   }

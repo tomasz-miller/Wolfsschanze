@@ -1,3 +1,4 @@
+import { buildFpWeapons } from '../art/fpWeapons';
 import { buildGuard } from '../art/guard';
 import { PALETTE } from '../art/palette';
 import type { Sprite } from '../art/paperdoll';
@@ -59,7 +60,10 @@ function row(title: string, bg: string, figures: HTMLElement[]): HTMLElement {
   return section;
 }
 
-/** Dev page (`?dev=sprites`): every guard frame at x4 on two backgrounds, plus the standing frame at several light levels. */
+/**
+ * Dev page (`?dev=sprites`): every guard frame at x4 on two backgrounds, the standing frame at several light levels,
+ * and the first-person weapon placeholders.
+ */
 export function showSpriteSheet(): void {
   document.body.replaceChildren();
   document.body.style.cssText = 'margin:0;background:#202020;color:#ddd;font:13px monospace;overflow:auto;';
@@ -105,5 +109,13 @@ export function showSpriteSheet(): void {
       LIGHT_LEVELS.map((l) => figure(fire, l.label, l.light)),
     ),
   );
+
+  const fp = buildFpWeapons();
+  const fpFrames = (): HTMLElement[] =>
+    (['knife', 'pistol', 'lmg', 'hmg'] as const).flatMap((id) => [
+      figure(fp[id].idle, `${id} idle`),
+      figure(fp[id].fire, `${id} ${id === 'knife' ? 'stab' : 'fire'}`),
+    ]);
+  for (const bg of BACKGROUNDS) root.append(row(`First-person weapons, 48x40 (${bg.name})`, bg.css, fpFrames()));
   document.body.append(root);
 }

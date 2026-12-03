@@ -39,6 +39,8 @@ export interface Player {
   fireHeld: boolean;
   /** Tick of the last attack (knife included); drives the weapon view's fire frame. */
   lastShotTick: number;
+  /** Weapon of the last attack; differs from `current` after the last bullet switched to the knife. */
+  lastShotWeapon: WeaponId;
   god: boolean;
 }
 

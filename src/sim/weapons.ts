@@ -300,6 +300,7 @@ export function updatePlayerWeapon(world: World, cmd: Command): void {
     return;
   }
   p.lastShotTick = world.tick;
+  p.lastShotWeapon = spec.id;
   if (spec.id === 'knife') knifeAttack(world, spec);
   else fireArm(world, spec);
   // Keep the part of this tick after the weapon became ready, so held automatic fire holds its nominal rate
