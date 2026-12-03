@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWebAudioSink } from '../../src/audio/audioSystem';
-import { trimAndNormalize } from '../../src/audio/samples';
+import { DYING_SAMPLE_GAIN_DB, DYING_SAMPLE_PEAK, trimAndNormalize } from '../../src/audio/samples';
 import { RECIPES } from '../../src/audio/sfx';
 import { VOICE_HIGHPASS } from '../../src/audio/synth';
 
@@ -221,6 +221,7 @@ describe('web audio sink samples', () => {
   function fakeAudio(decode: boolean) {
     const counts = { osc: 0, src: 0, fetches: [] as string[] };
     const rates: number[] = [];
+    const created: Float32Array[] = [];
     const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {} });
     const node = (extra: object = {}): Record<string, unknown> => {
       const n: Record<string, unknown> = {
@@ -249,7 +250,11 @@ describe('web audio sink samples', () => {
         const rate = { set value(v: number) { rates.push(v); } };
         return node({ buffer: null, playbackRate: rate });
       }
-      createBuffer(_c: number, len: number, rate: number) { return buffer(len, rate); }
+      createBuffer(_c: number, len: number, rate: number) {
+        const b = buffer(len, rate);
+        created.push(b.getChannelData());
+        return b;
+      }
     }
     if (decode) {
       (FakeCtx.prototype as unknown as Record<string, unknown>).decodeAudioData = () => Promise.resolve(buffer(400, 8000, 0.1));
@@ -259,7 +264,7 @@ describe('web audio sink samples', () => {
       counts.fetches.push(String(url));
       return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
     };
-    return { counts, rates };
+    return { counts, rates, created };
   }
 
   it('fetches nothing before unlock and nothing when the context cannot decode', () => {
@@ -289,5 +294,23 @@ describe('web audio sink samples', () => {
     expect(rates).toEqual([1.03]);
     sink.unlock(); // a second unlock does not fetch again
     expect(counts.fetches).toHaveLength(2);
+  });
+
+  it('recorded death cries are normalised 4 dB below the 0.9 reference peak', async () => {
+    expect(DYING_SAMPLE_GAIN_DB).toBe(-4);
+    expect(DYING_SAMPLE_PEAK).toBeCloseTo(0.9 * 10 ** (-4 / 20), 6);
+    expect(DYING_SAMPLE_PEAK).toBeCloseTo(0.568, 3);
+    const { created } = fakeAudio(true);
+    const sink = createWebAudioSink();
+    sink.unlock();
+    await new Promise((r) => setTimeout(r, 0));
+    // The two decoded samples are the short buffers (the 2 s noise buffer is not created by loading).
+    const decoded = created.filter((d) => d.length <= 400);
+    expect(decoded).toHaveLength(2);
+    for (const d of decoded) {
+      let peak = 0;
+      for (const v of d) peak = Math.max(peak, Math.abs(v));
+      expect(peak).toBeCloseTo(DYING_SAMPLE_PEAK, 5);
+    }
   });
 });

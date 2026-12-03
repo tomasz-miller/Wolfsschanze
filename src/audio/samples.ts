@@ -6,6 +6,14 @@ export type SampleId = 'dying1' | 'dying2';
 /** The recorded enemy death cries; routing picks one at random. */
 export const DYING_SAMPLES: readonly SampleId[] = ['dying1', 'dying2'];
 
+/**
+ * Level of the recorded death cries relative to a 0.9 peak, in dB. Tomasz found them a touch too loud next to the
+ * synthesized effects at 0 dB; this is the one knob for it.
+ */
+export const DYING_SAMPLE_GAIN_DB = -4;
+/** Peak the recorded death cries are normalised to at decode time. */
+export const DYING_SAMPLE_PEAK = 0.9 * 10 ** (DYING_SAMPLE_GAIN_DB / 20);
+
 export interface TrimOpts {
   /** Absolute level that counts as sound. */
   threshold?: number;
@@ -61,7 +69,7 @@ async function loadOne(ctx: BaseAudioContext, id: SampleId): Promise<AudioBuffer
   const res = await fetch(sampleUrl(id));
   if (!res.ok) throw new Error(`sample ${id}: HTTP ${res.status}`);
   const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
-  const mono = trimAndNormalize(decoded.getChannelData(0), decoded.sampleRate);
+  const mono = trimAndNormalize(decoded.getChannelData(0), decoded.sampleRate, { peak: DYING_SAMPLE_PEAK });
   const buf = ctx.createBuffer(1, mono.length, decoded.sampleRate);
   buf.getChannelData(0).set(mono);
   return buf;
