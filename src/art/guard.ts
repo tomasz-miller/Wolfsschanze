@@ -25,7 +25,7 @@ export const GUARD_SPEC: DollSpec = {
  */
 export function buildGuard(): SpriteSet {
   const stand = (view: 'front' | 'side' | 'back', legPhase: number): ReturnType<typeof drawDoll> =>
-    drawDoll(GUARD_SPEC, { legPhase, arms: 'down' }, view);
+    drawDoll(GUARD_SPEC, { legPhase, arms: 'ready' }, view);
   const views = {
     front: [stand('front', 0), stand('front', 1), stand('front', -1)],
     side: [stand('side', 0), stand('side', 1), stand('side', -1)],
@@ -37,7 +37,7 @@ export function buildGuard(): SpriteSet {
     shoot: [drawDoll(GUARD_SPEC, pose('aim'), 'front'), drawDoll(GUARD_SPEC, pose('fire'), 'front')],
     pain: drawDoll(GUARD_SPEC, pose('pain'), 'front'),
     death: ([0, 1, 2, 3] as const).map((deathStage) =>
-      drawDoll(GUARD_SPEC, { legPhase: 0, arms: 'down', deathStage }, 'front'),
+      drawDoll(GUARD_SPEC, { legPhase: 0, arms: 'ready', deathStage }, 'front'),
     ),
   };
 }

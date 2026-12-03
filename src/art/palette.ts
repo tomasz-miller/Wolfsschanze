@@ -1,35 +1,38 @@
 /**
  * Shared sprite palette: colours stored 0..255 (the renderer divides by 255 like textures:
- * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the guard uses about 26.
+ * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the guard uses about 29.
  */
 export const PALETTE: readonly [number, number, number][] = [
   [0, 0, 0], // 0 transparent
-  [16, 17, 20], // 1 outline (darkest)
-  [122, 128, 116], // 2 uniform light
-  [92, 98, 88], // 3 uniform mid
-  [62, 68, 64], // 4 uniform dark
-  [38, 46, 42], // 5 helmet dark
-  [58, 68, 62], // 6 helmet mid
-  [94, 108, 98], // 7 helmet highlight (dull)
-  [212, 188, 166], // 8 skin light (pale, neutral)
-  [170, 144, 124], // 9 skin mid
-  [98, 78, 70], // 10 skin shadow
-  [74, 46, 30], // 11 belt / leather
+  [14, 16, 20], // 1 outline (darkest)
+  [112, 122, 116], // 2 uniform light
+  [78, 88, 84], // 3 uniform mid
+  [50, 58, 58], // 4 uniform dark
+  [26, 34, 32], // 5 helmet dark
+  [44, 56, 52], // 6 helmet mid
+  [100, 118, 108], // 7 helmet highlight (dull)
+  [222, 164, 126], // 8 skin light (warm, ruddy)
+  [184, 118, 88], // 9 skin mid
+  [124, 70, 56], // 10 skin shadow
+  [70, 42, 28], // 11 belt / leather
   [102, 68, 42], // 12 leather highlight
   [196, 176, 92], // 13 buckle brass
   [26, 26, 30], // 14 boots
-  [60, 60, 68], // 15 boots highlight
-  [46, 48, 54], // 16 gun metal dark
-  [96, 100, 108], // 17 gun metal mid
-  [156, 160, 168], // 18 gun metal light
+  [64, 64, 74], // 15 boots highlight
+  [40, 42, 50], // 16 gun metal dark
+  [98, 104, 116], // 17 gun metal mid
+  [178, 186, 198], // 18 gun metal light
   [66, 40, 24], // 19 wood dark
-  [108, 68, 40], // 20 wood mid
+  [112, 70, 40], // 20 wood mid
   [255, 244, 170], // 21 muzzle flash core
   [255, 196, 72], // 22 muzzle flash mid
   [255, 128, 32], // 23 muzzle flash edge
-  [28, 22, 24], // 24 eye
-  [96, 44, 44], // 25 mouth / open mouth
+  [20, 14, 16], // 24 eye / brow / mouth line
+  [96, 44, 44], // 25 open mouth
   [92, 18, 18], // 26 dried blood
+  [30, 36, 38], // 27 uniform deep (lines between overlapping body parts)
+  [74, 38, 34], // 28 skin in the helmet's shadow
+  [240, 236, 222], // 29 eye glint
 ];
 
 /** Named palette indices (keep in sync with PALETTE above). */
@@ -61,6 +64,9 @@ export const C = {
   eye: 24,
   mouth: 25,
   blood: 26,
+  uniformDeep: 27,
+  skinDeep: 28,
+  eyeWhite: 29,
 } as const;
 
 /** Muzzle flash colours; the renderer may draw these fullbright later. */
