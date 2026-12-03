@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import { commandFromInput, createInput } from '../../src/platform/input';
+import type { InputState } from '../../src/platform/input';
+import { splitFrameCommand } from '../../src/platform/loop';
+import { IDLE } from '../../src/sim/world';
+
+function state(over: Partial<InputState> = {}): InputState {
+  return { held: new Set<string>(), mouseDx: 0, fire: false, usePressed: false, wheel: 0, ...over };
+}
+
+function ev(type: string, props: Record<string, unknown> = {}): Event {
+  return Object.assign(new Event(type, { cancelable: true }), props);
+}
+
+function setup() {
+  const target = new EventTarget();
+  const win = new EventTarget();
+  const doc = new EventTarget();
+  const input = createInput(target as unknown as HTMLElement, win as unknown as Window, doc as unknown as Document);
+  return { target, win, doc, input };
+}
+
+describe('commandFromInput', () => {
+  it('W maps to forward 1', () => {
+    expect(commandFromInput(state({ held: new Set(['KeyW']) }), 1).forward).toBe(1);
+  });
+  it('S maps to forward -1', () => {
+    expect(commandFromInput(state({ held: new Set(['KeyS']) }), 1).forward).toBe(-1);
+  });
+  it('A and D cancel out', () => {
+    expect(commandFromInput(state({ held: new Set(['KeyA', 'KeyD']) }), 1).strafe).toBe(0);
+    expect(commandFromInput(state({ held: new Set(['KeyD']) }), 1).strafe).toBe(1);
+    expect(commandFromInput(state({ held: new Set(['KeyA']) }), 1).strafe).toBe(-1);
+  });
+  it('mouse delta maps to turn', () => {
+    expect(commandFromInput(state({ mouseDx: 100 }), 1).turn).toBeCloseTo(0.25);
+    expect(commandFromInput(state({ mouseDx: -100 }), 2).turn).toBeCloseTo(-0.5);
+  });
+});
+
+describe('createInput', () => {
+  it('blur clears held keys', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false }));
+    win.dispatchEvent(ev('keydown', { code: 'Space', repeat: false }));
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    win.dispatchEvent(ev('mousemove', { movementX: 50 }));
+    input.onBlur();
+    expect(input.consumeCommand(1)).toEqual({ forward: 0, strafe: 0, turn: 0, fire: false, use: false });
+
+    // same through the real window 'blur' listener
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false }));
+    win.dispatchEvent(ev('keydown', { code: 'Space', repeat: false }));
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    win.dispatchEvent(ev('mousemove', { movementX: 50 }));
+    win.dispatchEvent(ev('blur'));
+    const c = input.consumeCommand(1);
+    expect(c.forward).toBe(0);
+    expect(c.fire).toBe(false);
+    expect(c.turn).toBe(0);
+    expect(c.use).toBe(false);
+    input.dispose();
+  });
+
+  it('mouse movement only counts while pointer-locked', () => {
+    const { target, win, doc, input } = setup();
+    win.dispatchEvent(ev('mousemove', { movementX: 40 }));
+    expect(input.consumeCommand(1).turn).toBe(0);
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    win.dispatchEvent(ev('mousemove', { movementX: 40 }));
+    expect(input.consumeCommand(1).turn).toBeCloseTo(0.1);
+  });
+
+  it('Space is edge-triggered: key repeat does not set use again', () => {
+    const { win, input } = setup();
+    win.dispatchEvent(ev('keydown', { code: 'Space', repeat: false }));
+    expect(input.consumeCommand(1).use).toBe(true);
+    win.dispatchEvent(ev('keydown', { code: 'Space', repeat: true }));
+    expect(input.consumeCommand(1).use).toBe(false);
+  });
+
+  it('Digit1..4 select weapons and consume resets one-shot fields', () => {
+    const { win, input } = setup();
+    const ids = ['knife', 'pistol', 'lmg', 'hmg'] as const;
+    ids.forEach((id, i) => {
+      win.dispatchEvent(ev('keydown', { code: `Digit${i + 1}`, repeat: false }));
+      expect(input.consumeCommand(1).select).toBe(id);
+      expect(input.consumeCommand(1).select).toBeUndefined();
+    });
+  });
+
+  it('held keys and fire persist across consume; keyup releases', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false }));
+    target.dispatchEvent(ev('mousedown', { button: 0 }));
+    input.consumeCommand(1);
+    const c = input.consumeCommand(1);
+    expect(c.forward).toBe(1);
+    expect(c.fire).toBe(true);
+    win.dispatchEvent(ev('keyup', { code: 'KeyW' }));
+    win.dispatchEvent(ev('mouseup', { button: 0 }));
+    const d = input.consumeCommand(1);
+    expect(d.forward).toBe(0);
+    expect(d.fire).toBe(false);
+  });
+
+  it('dispose removes listeners', () => {
+    const { win, input } = setup();
+    input.dispose();
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false }));
+    expect(input.consumeCommand(1).forward).toBe(0);
+  });
+});
+
+describe('splitFrameCommand', () => {
+  it('first step gets the full command, later sub-steps keep movement/fire only', () => {
+    const cmd = { forward: 1, strafe: -1, turn: 0.3, fire: true, use: true, select: 'lmg' } as const;
+    const a = splitFrameCommand(cmd, 0);
+    expect(a).toBe(cmd);
+    const b = splitFrameCommand(cmd, 1);
+    expect(b).toEqual({ forward: 1, strafe: -1, turn: 0, fire: true, use: false });
+    expect(splitFrameCommand(IDLE, 3)).toEqual(IDLE);
+  });
+});
