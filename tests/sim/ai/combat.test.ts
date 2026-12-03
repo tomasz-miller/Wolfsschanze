@@ -181,7 +181,7 @@ describe('enemy combat (brief Task 12)', () => {
       { t: 'death', enemy: 0 },
     ]);
     expect(w.stats.kills).toBe(1);
-    expect(w.pickups).toEqual([{ kind: 'ammo', pos: { x: 6.5, y: 2.5 }, taken: false }]);
+    expect(w.pickups).toEqual([{ kind: 'ammo', pos: { x: 6.5, y: 2.5 }, taken: false, amount: 4 }]);
     expect(w.pickups[0]!.pos).not.toBe(guard!.pos);
 
     // A dead enemy takes no more damage: the kill and the drop count once.
@@ -192,7 +192,7 @@ describe('enemy combat (brief Task 12)', () => {
 
     damageEnemy(w, 1, 100);
     expect(soldier!.state).toBe('dead');
-    expect(w.pickups[1]).toEqual({ kind: 'ammo', pos: { x: 8.5, y: 2.5 }, taken: false });
+    expect(w.pickups[1]).toEqual({ kind: 'ammo', pos: { x: 8.5, y: 2.5 }, taken: false, amount: 4 });
     damageEnemy(w, 2, 100);
     expect(dog!.state).toBe('dead');
     expect(w.pickups).toHaveLength(2); // dogs drop nothing
@@ -395,5 +395,54 @@ describe('enemy combat rulings (R12)', () => {
       }
       expect([...seen].sort()).toEqual(['chase', 'pain']);
     }
+  });
+});
+
+describe('enemy combat fix round 1', () => {
+  it('a dead guard or soldier drops ENEMY_AMMO_DROP rounds; level-placed pickups keep no amount', () => {
+    const w = mk([at('guard', 6.5), at('soldier', 8.5), { type: 'pickup', kind: 'ammo', x: 3.5, y: 1.5 }]);
+    expect(w.pickups[0]!.amount).toBeUndefined();
+    damageEnemy(w, 0, 100);
+    damageEnemy(w, 1, 100);
+    expect(w.pickups.slice(1).map((p) => p.amount)).toEqual([ENEMY_AMMO_DROP, ENEMY_AMMO_DROP]);
+    expect(ENEMY_AMMO_DROP).toBe(4);
+  });
+
+  it('a player killed this tick cannot use the elevator in the same tick', () => {
+    // The player faces the elevator; a dog behind it bites the last health away before the use step runs.
+    const w = createWorld(
+      parseLevel({
+        id: 't',
+        name: 'T',
+        grid: ['######', '#...E#', '######'],
+        objects: [at('dog', 2.7, 1.5)],
+        player: { x: 3, y: 1, facing: 'E' },
+      }),
+      3,
+      DEFAULT_LOADOUT,
+    );
+    chasing(w, w.enemies[0]!);
+    w.player.health = 3;
+    step(w, { ...IDLE, use: true });
+    const ev = takeEvents(w);
+    expect(w.status).toBe('dead');
+    expect(ev.filter((x) => x.t === 'playerDied')).toHaveLength(1);
+    expect(ev.some((x) => x.t === 'levelComplete')).toBe(false);
+  });
+
+  it('no enemy shoots after the player died earlier in the same tick', () => {
+    // Dog 0 bites first and kills; guard 1 has a shot due on the same tick.
+    const w = mk([at('dog', 2.3), at('guard', 6.5)]);
+    const [dog, guard] = w.enemies;
+    chasing(w, dog!);
+    chasing(w, guard!);
+    guard!.state = 'attack';
+    guard!.stateTime = AIM_TIME;
+    guard!.shots = 0;
+    w.player.health = 3;
+    const ev = run(w, 1);
+    const died = ev.findIndex((x) => x.t === 'playerDied');
+    expect(died).toBeGreaterThanOrEqual(0);
+    expect(ev.slice(died).some((x) => x.t === 'shot')).toBe(false);
   });
 });

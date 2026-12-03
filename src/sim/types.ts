@@ -136,6 +136,8 @@ export interface Pickup {
   kind: PickupKind;
   pos: Vec2;
   taken: boolean;
+  /** Rounds in an ammo pickup dropped by an enemy (ENEMY_AMMO_DROP); level-placed pickups leave it unset (Task 14). */
+  amount?: number;
 }
 
 export type SimEvent =

@@ -32,8 +32,10 @@ function findTarget(world: World): { x: number; y: number } | undefined {
   }
 }
 
-/** Handles the `use` command: opens doors, pushes secret walls, calls the elevator. */
+/** Handles the `use` command: opens doors, pushes secret walls, calls the elevator. Only while playing. */
 export function tryUse(world: World): void {
+  // A player killed earlier this tick (by an enemy) can no longer use anything, the elevator included.
+  if (world.status !== 'playing') return;
   const target = findTarget(world);
   if (!target) return;
   const { x, y } = target;

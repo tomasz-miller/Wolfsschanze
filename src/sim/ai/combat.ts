@@ -3,6 +3,7 @@ import { angleTo } from '../../core/math';
 import {
   AIM_TIME,
   DOG_BITE_COOLDOWN,
+  ENEMY_AMMO_DROP,
   ENEMY_ATTACK_RANGE,
   ENEMY_DAMAGE,
   GUARD_COOLDOWN,
@@ -49,7 +50,7 @@ export function damagePlayer(world: World, dmg: number): void {
 
 /**
  * Damages enemy `id` (R12a, R12e). A lethal hit kills it once: `death`, one counted kill and, from a guard or a
- * soldier, an ammo pickup where it fell (worth ENEMY_AMMO_DROP rounds, handed out in Task 14). A non-lethal hit puts
+ * soldier, an ammo pickup of ENEMY_AMMO_DROP rounds where it fell (Task 14 hands them out). A non-lethal hit puts
  * it in pain with PAIN_CHANCE (interrupting an attack); otherwise an enemy that was not yet fighting (stand, patrol, search, alerted) starts chasing the player at once.
  * Either way it learns where the player is. Dead enemies are ignored.
  */
@@ -65,7 +66,7 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
     world.events.push({ t: 'death', enemy: e.id });
     world.stats.kills++;
     if (e.kind === 'guard' || e.kind === 'soldier') {
-      world.pickups.push({ kind: 'ammo', pos: { x: e.pos.x, y: e.pos.y }, taken: false });
+      world.pickups.push({ kind: 'ammo', pos: { x: e.pos.x, y: e.pos.y }, taken: false, amount: ENEMY_AMMO_DROP });
     }
     return;
   }
@@ -87,7 +88,8 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
  * one shot (a `shot` event, then a hit roll with hitChance); a dog bites, which always hits. Damage per ENEMY_DAMAGE.
  */
 export function enemyAttack(world: World, e: Enemy): void {
-  if (e.kind === 'boss') return; // the boss fights in Task 16
+  // The boss fights in Task 16; nobody attacks a player who died earlier this tick.
+  if (e.kind === 'boss' || world.status !== 'playing') return;
   const p = world.player;
   if (e.kind === 'dog') {
     damagePlayer(world, rollDamage(world, ENEMY_DAMAGE.dog));
