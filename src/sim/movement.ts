@@ -1,8 +1,24 @@
 import { normAngle } from '../core/math';
+import type { Vec2 } from '../core/math';
 import { DT } from '../core/fixedStep';
+import { clampAgainstActors } from './actorCollision';
+import type { Blocker } from './actorCollision';
 import { isPassable } from './doors';
-import { MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SPEED } from './tuning';
-import type { Command, World } from './types';
+import { ENEMY_RADIUS, MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SPEED } from './tuning';
+import type { Command, Enemy, World } from './types';
+
+/**
+ * A moving actor. Against walls it is a square of half-size `half`; against other actors a circle of `radius`
+ * (see actorCollision.ts). `self` is the moving enemy, or null for the player.
+ */
+interface Body {
+  pos: Vec2;
+  half: number;
+  radius: number;
+  self: Enemy | null;
+  /** First actor that shortened the move, if any. */
+  blocker?: Blocker;
+}
 
 /** True if the tile stops the player: not passable (see isPassable) or a solid decor object. */
 export function isBlockedTile(world: World, tx: number, ty: number): boolean {
@@ -15,12 +31,13 @@ export function isBlockedTile(world: World, tx: number, ty: number): boolean {
 }
 
 /**
- * Moves the player centre along one axis by `d`; if the square body (half-size PLAYER_RADIUS) would overlap
- * a blocking tile, the coordinate is clamped exactly to that tile's face.
+ * Moves the body centre along one axis by `d`; if the square body (half-size `body.half`) would overlap
+ * a blocking tile, the coordinate is clamped exactly to that tile's face. Living actors then shorten the move
+ * further (clampAgainstActors).
  */
-function moveAxis(world: World, axis: 'x' | 'y', d: number): void {
-  const p = world.player.pos;
-  const r = PLAYER_RADIUS;
+function moveAxis(world: World, body: Body, axis: 'x' | 'y', d: number): void {
+  const p = body.pos;
+  const r = body.half;
   const next = p[axis] + d;
   const other = axis === 'x' ? p.y : p.x;
   // Tiles overlapped by the box on the other axis (strict overlap: flush contact does not collide).
@@ -47,7 +64,9 @@ function moveAxis(world: World, axis: 'x' | 'y', d: number): void {
       break;
     }
   }
-  p[axis] = result;
+  const c = clampAgainstActors(world, body.self, p, body.radius, axis, result);
+  if (c.blocker !== undefined && body.blocker === undefined) body.blocker = c.blocker;
+  p[axis] = c.value;
 }
 
 /** Any blocking tile at coordinate `t` on `axis`, across the other-axis range o0..o1. */
@@ -58,15 +77,31 @@ function rowBlocked(world: World, axis: 'x' | 'y', t: number, o0: number, o1: nu
   return false;
 }
 
-/** Moves the player by (dx, dy) in sub-steps of at most MAX_SUBSTEP, axis-separated (x then y) for wall sliding. */
-export function movePlayerBy(world: World, dx: number, dy: number): void {
+/** Moves a body by (dx, dy) in sub-steps of at most MAX_SUBSTEP, axis-separated (x then y) for sliding. */
+function moveBody(world: World, body: Body, dx: number, dy: number): void {
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / MAX_SUBSTEP));
   const sx = dx / n;
   const sy = dy / n;
   for (let i = 0; i < n; i++) {
-    if (sx !== 0) moveAxis(world, 'x', sx);
-    if (sy !== 0) moveAxis(world, 'y', sy);
+    if (sx !== 0) moveAxis(world, body, 'x', sx);
+    if (sy !== 0) moveAxis(world, body, 'y', sy);
   }
+}
+
+/** Moves the player by (dx, dy): square body against walls, circle of PLAYER_RADIUS against living enemies. */
+export function movePlayerBy(world: World, dx: number, dy: number): void {
+  moveBody(world, { pos: world.player.pos, half: PLAYER_RADIUS, radius: PLAYER_RADIUS, self: null }, dx, dy);
+}
+
+/**
+ * Moves an enemy by (dx, dy): square of half-size ENEMY_RADIUS against walls and closed doors (same rule as the
+ * player), circle of ENEMY_RADIUS against the player and other living enemies. Returns the first actor that
+ * shortened the move, if any.
+ */
+export function moveEnemyBy(world: World, e: Enemy, dx: number, dy: number): Blocker | undefined {
+  const body: Body = { pos: e.pos, half: ENEMY_RADIUS, radius: ENEMY_RADIUS, self: e };
+  moveBody(world, body, dx, dy);
+  return body.blocker;
 }
 
 /** Applies turn and movement for one tick. */
