@@ -1,3 +1,4 @@
+import { buildGuard } from '../art/guard';
 import type { ParsedLevel } from '../level/parse';
 import type { World } from '../sim/types';
 import { bakeLighting } from './bake';
@@ -8,13 +9,15 @@ import { applyFogPass, drawLampGlows, frameLights, makeShade, scatterLights } fr
 import type { DynLight } from './lighting';
 import { postProcess } from './post';
 import { cameraFromPlayer, drawWorldGeometry } from './raycast';
+import { drawSprites, enemySpriteDraws, floorLightSampler } from './sprites';
+import type { SpriteArt } from './sprites';
 import { buildTextures } from './textures';
 
 export interface Renderer {
   render(world: World, timeSec: number, dyn?: readonly DynLight[]): void;
 }
 
-/** The world part of a frame: geometry+shading -> fog -> lamp glows -> tonemap/dither/pack (view rows only). */
+/** The world part of a frame: geometry+shading -> sprites -> fog -> lamp glows -> tonemap/dither/pack (view rows only). */
 export function renderView(
   fb: Framebuffer,
   world: World,
@@ -23,9 +26,12 @@ export function renderView(
   timeSec: number,
   dyn: readonly DynLight[],
   gamma: number,
+  art: SpriteArt,
 ): void {
-  drawWorldGeometry(fb, world, tex, makeShade(world, baked, dyn, timeSec));
+  const shade = makeShade(world, baked, dyn, timeSec);
+  drawWorldGeometry(fb, world, tex, shade);
   const cam = cameraFromPlayer(world.player);
+  drawSprites(fb, enemySpriteDraws(world, cam, art), cam, floorLightSampler(shade));
   const frame = frameLights(world, baked, timeSec);
   applyFogPass(fb, cam, scatterLights(cam, baked, frame, world.level.width));
   drawLampGlows(fb, cam, frame);
@@ -39,6 +45,7 @@ export class CanvasRenderer implements Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fb: Framebuffer;
   private readonly tex = buildTextures(1);
+  private readonly art: SpriteArt = { guard: buildGuard() };
   private readonly image: ImageData;
   private bakedFor: { level: ParsedLevel; baked: Baked } | null = null;
   /** Brightness exponent for postProcess (1 = neutral); an options slider sets it later. */
@@ -68,7 +75,7 @@ export class CanvasRenderer implements Renderer {
 
   render(world: World, timeSec: number, dyn: readonly DynLight[] = []): void {
     const { fb } = this;
-    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma);
+    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art);
     fb.out.fill(HUD_PLACEHOLDER, HUD_START, HUD_START + HUD_H * SCREEN_W);
     this.ctx.putImageData(this.image, 0, 0);
   }

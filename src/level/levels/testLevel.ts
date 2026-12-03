@@ -15,6 +15,10 @@ export const TEST_LEVEL: LevelSource = {
     '####################',
   ],
   objects: [
+    // Guards: lit left room facing S, right room facing W, dark lower area facing N (checks minSprite).
+    { type: 'enemy', kind: 'guard', x: 5.5, y: 1.5, facing: 'S' },
+    { type: 'enemy', kind: 'guard', x: 16.5, y: 1.5, facing: 'W' },
+    { type: 'enemy', kind: 'guard', x: 14.5, y: 6.5, facing: 'N' },
     // Left room.
     { type: 'light', x: 2.5, y: 1.5, color: 'warm', mode: 'steady' },
     { type: 'light', x: 5.5, y: 3.5, color: 'warm', mode: 'steady' },

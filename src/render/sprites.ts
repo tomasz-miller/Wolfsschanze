@@ -1,0 +1,159 @@
+import { PALETTE } from '../art/palette';
+import type { Sprite, SpriteSet } from '../art/paperdoll';
+import { angleTo, normAngle } from '../core/math';
+import type { World } from '../sim/types';
+import { VIEW_H } from './framebuffer';
+import type { Framebuffer } from './framebuffer';
+import { NOIR } from './lighting';
+import type { Camera, ShadeFn } from './raycast';
+
+export interface SpriteDraw {
+  /** World position of the feet centre. */
+  x: number;
+  y: number;
+  sprite: Sprite;
+  /** Draw the sprite flipped horizontally. */
+  mirror: boolean;
+  /** 1 = full wall height. */
+  scale: number;
+  /** Skip lighting (muzzle flashes, lit items). */
+  fullbright?: boolean;
+}
+
+/** Art used by the world renderer; every enemy kind uses the guard set until Task 15. */
+export interface SpriteArt {
+  guard: SpriteSet;
+}
+
+/** World height of a guard in wall heights (R9d). */
+export const GUARD_SCALE = 0.9;
+
+/** Sprites closer than this perpendicular distance are skipped (avoids huge projections). */
+const NEAR_CLIP = 0.1;
+
+export type SpriteView = 'front' | 'side' | 'back';
+
+/**
+ * Chooses the view of an enemy as seen from the camera.
+ * `toCamera` is the angle from the enemy to the camera; the enemy faces `enemyAngle` (0 = east, y grows down).
+ * The side sprite is drawn facing screen-right; `mirror` is true when the enemy faces screen-left.
+ */
+export function pickView(enemyAngle: number, toCamera: number): { view: SpriteView; mirror: boolean } {
+  const d = normAngle(toCamera - enemyAngle);
+  const a = Math.abs(d);
+  if (a <= Math.PI / 4) return { view: 'front', mirror: false };
+  if (a >= (3 * Math.PI) / 4) return { view: 'back', mirror: false };
+  return { view: 'side', mirror: d < 0 };
+}
+
+const PAL_R = new Float32Array(PALETTE.length);
+const PAL_G = new Float32Array(PALETTE.length);
+const PAL_B = new Float32Array(PALETTE.length);
+PALETTE.forEach((c, i) => {
+  PAL_R[i] = c[0] / 255;
+  PAL_G[i] = c[1] / 255;
+  PAL_B[i] = c[2] / 255;
+});
+
+interface Projected {
+  item: SpriteDraw;
+  /** Perpendicular distance (camera space depth). */
+  depth: number;
+  /** Screen x of the sprite centre. */
+  sx: number;
+}
+
+/**
+ * Depth-tested, lit sprite pass. Same projection as walls (column from cameraX in -1..1, height
+ * VIEW_H / perpDist, horizon at VIEW_H/2), so feet sit on the floor. Far to near; palette index 0 is transparent;
+ * a column is skipped where a wall is nearer than the sprite. Writes fb.pixDist so the fog pass covers sprites.
+ */
+export function drawSprites(
+  fb: Framebuffer,
+  items: readonly SpriteDraw[],
+  cam: Camera,
+  sampleLight: (x: number, y: number) => [number, number, number],
+): void {
+  const { w, rgb, pixDist, depth } = fb;
+  const invDet = 1 / (cam.planeX * cam.dirY - cam.dirX * cam.planeY);
+  const half = VIEW_H / 2;
+
+  const list: Projected[] = [];
+  for (const item of items) {
+    const rx = item.x - cam.pos.x;
+    const ry = item.y - cam.pos.y;
+    const ty = invDet * (-cam.planeY * rx + cam.planeX * ry);
+    if (ty < NEAR_CLIP) continue;
+    const tx = invDet * (cam.dirY * rx - cam.dirX * ry);
+    list.push({ item, depth: ty, sx: ((tx / ty + 1) / 2) * w });
+  }
+  list.sort((a, b) => b.depth - a.depth);
+
+  for (const { item, depth: ty, sx } of list) {
+    const { sprite, mirror } = item;
+    const spriteH = (item.scale * VIEW_H) / ty;
+    const spriteW = (spriteH * sprite.w) / sprite.h;
+    const bottom = half + VIEW_H / ty / 2;
+    const top = bottom - spriteH;
+    const left = sx - spriteW / 2;
+
+    const x0 = Math.max(0, Math.ceil(left - 0.5));
+    const x1 = Math.min(w - 1, Math.ceil(left + spriteW - 0.5) - 1);
+    const y0 = Math.max(0, Math.ceil(top - 0.5));
+    const y1 = Math.min(VIEW_H - 1, Math.ceil(bottom - 0.5) - 1);
+    if (x0 > x1 || y0 > y1) continue;
+
+    let lr = 1;
+    let lg = 1;
+    let lb = 1;
+    if (!item.fullbright) {
+      const l = sampleLight(item.x, item.y);
+      lr = Math.max(l[0], NOIR.minSprite);
+      lg = Math.max(l[1], NOIR.minSprite);
+      lb = Math.max(l[2], NOIR.minSprite);
+    }
+
+    for (let x = x0; x <= x1; x++) {
+      if (depth[x]! < ty) continue;
+      const cameraX = (2 * (x + 0.5)) / w - 1;
+      const rl = Math.hypot(cam.dirX + cam.planeX * cameraX, cam.dirY + cam.planeY * cameraX);
+      const dist = ty * rl;
+      let col = Math.floor(((x + 0.5 - left) / spriteW) * sprite.w);
+      col = Math.min(sprite.w - 1, Math.max(0, col));
+      if (mirror) col = sprite.w - 1 - col;
+      for (let y = y0; y <= y1; y++) {
+        const row = Math.min(sprite.h - 1, Math.max(0, Math.floor(((y + 0.5 - top) / spriteH) * sprite.h)));
+        const idx = sprite.px[row * sprite.w + col]!;
+        if (idx === 0) continue;
+        const p = y * w + x;
+        const i = p * 3;
+        pixDist[p] = dist;
+        rgb[i] = PAL_R[idx]! * lr;
+        rgb[i + 1] = PAL_G[idx]! * lg;
+        rgb[i + 2] = PAL_B[idx]! * lb;
+      }
+    }
+  }
+}
+
+/** Sprites for all enemies: standing frame while alive, last death frame when dead (R9b). */
+export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
+  const set = art.guard;
+  const out: SpriteDraw[] = [];
+  for (const e of world.enemies) {
+    const { view, mirror } = pickView(e.angle, angleTo(e.pos, cam.pos));
+    const sprite = e.state === 'dead' ? set.death[set.death.length - 1] : set.views[view][0];
+    if (!sprite) continue;
+    out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror: e.state === 'dead' ? false : mirror, scale: GUARD_SCALE });
+  }
+  return out;
+}
+
+/** Light sampler for world sprites: the floor sample of the shade function at the sprite's feet (R9c). */
+export function floorLightSampler(shade: ShadeFn): (x: number, y: number) => [number, number, number] {
+  const out = new Float32Array(3);
+  return (x, y) => {
+    shade(x, y, 0, 0, 0, 1, out);
+    return [out[0]!, out[1]!, out[2]!];
+  };
+}
