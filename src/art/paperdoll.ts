@@ -227,7 +227,7 @@ function head(u: Canvas, t: Tones, view: DollView, pain: boolean, dx = 0): void 
     u.rect(cx + 6, 12, 1, 4, t.s); // jaw shade
     u.set(cx + 7, 13, t.s); // nose
     u.set(cx + 7, 12, t.sL);
-    u.set(cx + 4, 12, pain ? t.eye : t.eye);
+    u.set(cx + 4, 12, t.eye);
     u.rect(cx + 2, 16, 4, 1, t.s); // chin
     if (pain) u.rect(cx + 4, 15, 2, 2, t.mouth);
     else u.set(cx + 4, 14, t.sD);
@@ -315,7 +315,7 @@ function legsSide(cv: Canvas, t: Tones, p: number): void {
 // Upper bodies: standing
 // ---------------------------------------------------------------------------------------------
 
-function rifleSide(u: Canvas, t: Tones, fire: boolean): void {
+function rifleSide(u: Canvas, t: Tones): void {
   u.rect(11, 22, 5, 4, t.woodD); // stock against the shoulder
   u.rect(12, 22, 4, 1, t.wood);
   u.rect(16, 23, 8, 3, t.m); // receiver
@@ -326,9 +326,6 @@ function rifleSide(u: Canvas, t: Tones, fire: boolean): void {
   u.rect(21, 26, 2, 4, t.mD); // magazine
   u.rect(24, 25, 4, 1, t.woodD); // handguard underside
   u.set(28, 22, t.mD); // front sight
-  if (fire) {
-    // flash is painted after the outline pass
-  }
 }
 
 function sideUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
@@ -348,7 +345,7 @@ function sideUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
   u.rect(13, 18, 6, 2, t.uD); // collar
   head(u, t, 'side', arms === 'pain');
   if (aiming) {
-    rifleSide(u, t, arms === 'fire');
+    rifleSide(u, t);
     // near arm: elbow down, forearm up to the grip
     u.limb(15, 22, 17, 29, 4, t.uL);
     u.limb(17, 29, 20, 26, 3, t.uL);
@@ -615,7 +612,6 @@ function deathFrame(cv: Canvas, t: Tones, stage: 0 | 1 | 2 | 3, view: DollView):
   // rifle lying on the floor in front of the body
   cv.rect(14, 46, 10, 1, t.mD);
   cv.rect(13, 46, 3, 1, t.woodD);
-  void view;
 }
 
 // ---------------------------------------------------------------------------------------------
