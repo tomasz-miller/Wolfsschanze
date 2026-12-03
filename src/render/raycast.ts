@@ -143,9 +143,11 @@ export function castRay(world: World, ox: number, oy: number, dx: number, dy: nu
     // Solid full tile ('wall', 'pushwall', 'elevator', 'alarmSwitch').
     const wallPos = side === 0 ? oy + t * dy : ox + t * dx;
     const u = wallPos - Math.floor(wallPos);
-    const flip = side === 0 ? dx > 0 : dy < 0;
-    // A wall entered straight from a door tile is a side wall of the doorway: steel door frame.
-    const framed = isDoorTile(grid.tile(fromX, fromY));
+    // Screen right is the player's right (y-down grid): u must grow to the right on every face.
+    const flip = side === 0 ? dx < 0 : dy > 0;
+    // Side wall of the doorway (face perpendicular to the door plane, entered from the door tile): steel frame.
+    const framed =
+      isDoorTile(grid.tile(fromX, fromY)) && (isCorridorEW(world, fromX, fromY) ? side === 1 : side === 0);
     return {
       dist: t,
       side,
@@ -160,13 +162,18 @@ export function castRay(world: World, ox: number, oy: number, dx: number, dy: nu
   return { ...FAR };
 }
 
+/** Door plane orientation: x = tx+0.5 (passage along x) when both N and S neighbours are non-empty. */
+function isCorridorEW(world: World, tx: number, ty: number): boolean {
+  return world.grid.tile(tx, ty - 1) !== 'empty' && world.grid.tile(tx, ty + 1) !== 'empty';
+}
+
 /** Door plane through the tile centre; slides along its plane by `open`. Null if the ray passes. */
 function hitDoor(world: World, tx: number, ty: number, ox: number, oy: number, dx: number, dy: number): RayHit | null {
   const { grid, level } = world;
   const idx = doorIndex(world, tx, ty);
   if (idx < 0) return null;
   const open = world.doors[idx]!.open;
-  const corridorEW = grid.tile(tx, ty - 1) !== 'empty' && grid.tile(tx, ty + 1) !== 'empty';
+  const corridorEW = isCorridorEW(world, tx, ty);
   let t: number;
   let u: number;
   let side: 0 | 1;
@@ -188,15 +195,13 @@ function hitDoor(world: World, tx: number, ty: number, ox: number, oy: number, d
     side = 1;
   }
   if (u < open) return null;
-  // The texture belongs to the panel: column p of the front face is column 1 - p of the back face.
-  // Front is the side where u increases to the right of the screen (dx > 0 / dy < 0).
-  const flip = side === 0 ? dx < 0 : dy > 0;
+  // Texture is anchored to the slab: no view-side flip, so the back view is a physical mirror image.
   return {
     dist: t,
     side,
     tx,
     ty,
-    wallU: flipU(u - open, flip),
+    wallU: u - open,
     tex: level.tex[ty * level.width + tx] ?? 'door',
     door: idx,
     nx: side === 0 ? (dx > 0 ? -1 : 1) : 0,
@@ -240,7 +245,8 @@ function hitPushwall(
   const side: 0 | 1 = tMinX >= tMinY ? 0 : 1;
   const wallPos = side === 0 ? oy + tEnter * dy - by : ox + tEnter * dx - bx;
   const u = Math.min(Math.max(wallPos, 0), 1 - 1e-9);
-  const flip = side === 0 ? dx > 0 : dy < 0;
+  // Screen right is the player's right (y-down grid): u must grow to the right on every face.
+  const flip = side === 0 ? dx < 0 : dy > 0;
   const { level } = world;
   return {
     dist: tEnter,

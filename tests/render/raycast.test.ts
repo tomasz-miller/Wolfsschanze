@@ -81,22 +81,53 @@ describe('castRay', () => {
     expect(h.tex).toBe('concrete');
   });
 
-  it('door texture not mirrored from other side', () => {
+  it('door texture anchored to slab from both sides', () => {
     const w = worldOf(['#####', '#.D.#', '#####']);
-    for (const open of [0, 0.3]) {
-      w.doors[0]!.open = open;
-      const fromW = castRay(w, 1.5, 1.75, 1, 0);
-      const fromE = castRay(w, 3.5, 1.75, -1, 0);
-      expect(fromW.door).toBe(0);
-      expect(fromE.door).toBe(0);
-      // Same physical point: columns are mirror images (back face of the panel).
-      expect(fromW.wallU + fromE.wallU).toBeCloseTo(1, 6);
-    }
-    // Same for a door in a N-S passage.
+    w.doors[0]!.open = 0.3;
+    const fromW = castRay(w, 1.5, 1.75, 1, 0);
+    const fromE = castRay(w, 3.5, 1.75, -1, 0);
+    expect(fromW.door).toBe(0);
+    expect(fromW.wallU).toBeCloseTo(0.45, 6);
+    expect(fromE.wallU).toBeCloseTo(fromW.wallU, 6);
     const v = worldOf(['###', '#.#', '#D#', '#.#', '###']);
-    const fromN = castRay(v, 1.75, 1.5, 0, 1);
-    const fromS = castRay(v, 1.75, 3.5, 0, -1);
-    expect(fromN.wallU + fromS.wallU).toBeCloseTo(1, 6);
+    v.doors[0]!.open = 0.5;
+    const fromN = castRay(v, 1.8, 1.5, 0, 1);
+    const fromS = castRay(v, 1.8, 3.5, 0, -1);
+    expect(fromN.door).toBe(0);
+    expect(fromN.wallU).toBeCloseTo(0.3, 6);
+    expect(fromS.wallU).toBeCloseTo(fromN.wallU, 6);
+    // Texture moves with the slab: slab point p at open o == p + d at open o + d; leading edge is column 0.
+    w.doors[0]!.open = 0.2;
+    const a = castRay(w, 1.5, 1.6, 1, 0).wallU;
+    w.doors[0]!.open = 0.4;
+    const b = castRay(w, 1.5, 1.8, 1, 0).wallU;
+    expect(b).toBeCloseTo(a, 6);
+    expect(castRay(w, 1.5, 1.4 + 1e-6, 1, 0).wallU).toBeCloseTo(0, 4);
+  });
+
+  it('wall texture reads left to right on every face', () => {
+    const w = worldOf(['#####', '#...#', '#...#', '#...#', '#####']);
+    const p = { x: 2.5, y: 2.5 };
+    for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const cam = cameraFromPlayer({ ...w.player, pos: p, angle });
+      const ray = (cx: number) =>
+        castRay(w, cam.pos.x, cam.pos.y, cam.dirX + cam.planeX * cx, cam.dirY + cam.planeY * cx);
+      const l = ray(-0.2);
+      const r = ray(0.2);
+      expect(l.tx).toBe(r.tx);
+      expect(l.ty).toBe(r.ty);
+      expect(r.wallU).toBeGreaterThan(l.wallU);
+    }
+  });
+
+  it('doorFrame only on faces perpendicular to the door plane', () => {
+    const w = worldOf(['#####', '#.D.#', '#####']);
+    // Ray leaving the door tile along the passage hits a wall face parallel to the door plane.
+    const h = castRay(w, 2.5, 1.5, 1, 0);
+    expect(h.tx).toBe(4);
+    expect(h.tex).toBe('concrete');
+    const side = castRay(worldOf(['#######', '#..#..#', '#..D..#', '#..#..#', '#######']), 3.5, 2.5, 0, -1);
+    expect(side.tex).toBe('doorFrame');
   });
 
   it('pushwall offset shifts hit', () => {
