@@ -1,0 +1,60 @@
+import type { Vec2 } from '../core/math';
+
+export type Tile =
+  | 'empty'
+  | 'wall'
+  | 'door'
+  | 'brassDoor'
+  | 'ironDoor'
+  | 'pushwall'
+  | 'elevator'
+  | 'alarmSwitch';
+
+export type WallTex =
+  | 'concrete'
+  | 'wood'
+  | 'steel'
+  | 'door'
+  | 'brassDoor'
+  | 'ironDoor'
+  | 'elevator'
+  | 'alarmSwitch';
+
+export type Facing = 'N' | 'E' | 'S' | 'W';
+export type EnemyKind = 'guard' | 'soldier' | 'dog';
+export type PickupKind = 'medkit' | 'ration' | 'ammo' | 'lmg' | 'hmg' | 'brassKey' | 'ironKey';
+
+export type LevelObject =
+  | { type: 'enemy'; kind: EnemyKind; x: number; y: number; facing: Facing; patrol?: Vec2[] }
+  | {
+      type: 'boss';
+      id: 'ratzenhuber';
+      x: number;
+      y: number;
+      facing: Facing;
+      arena: { x0: number; y0: number; x1: number; y1: number };
+    }
+  | {
+      type: 'light';
+      x: number;
+      y: number;
+      color: 'warm' | 'red';
+      mode: 'steady' | 'flicker' | 'broken';
+      alarmOnly?: boolean;
+    }
+  | { type: 'pickup'; kind: PickupKind; x: number; y: number }
+  | {
+      type: 'decor';
+      sprite: 'table' | 'barrel' | 'locker' | 'bunk';
+      x: number;
+      y: number;
+      solid: boolean;
+    };
+
+export interface LevelSource {
+  id: string;
+  name: string;
+  grid: string[];
+  objects: LevelObject[];
+  player: { x: number; y: number; facing: Facing };
+}
