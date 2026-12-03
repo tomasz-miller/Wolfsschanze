@@ -188,4 +188,23 @@ describe('validateLevel', () => {
     ]);
     expect(codes(multi)).toEqual(['NO_EXIT', 'KEY_BEHIND_OWN_DOOR', 'SECRET_UNREACHABLE']);
   });
+
+  it('unframed door reported', () => {
+    const level = make(['######', '#.D.E#', '#....#', '######'], { x: 1.5, y: 1.5 });
+    expect(validateLevel(level)).toEqual([expect.objectContaining({ code: 'DOOR_NOT_FRAMED', x: 2, y: 1 })]);
+  });
+
+  it('framed door passes', () => {
+    const ew = make(['#####', '#.D.E', '#####'], { x: 1.5, y: 1.5 });
+    expect(validateLevel(ew)).toEqual([]);
+    const ns = make(['###', '#.#', '#B#', '#.#', '#E#', '###'], { x: 1.5, y: 1.5 }, [
+      { type: 'pickup', kind: 'brassKey', x: 1.5, y: 1.5 },
+    ]);
+    expect(validateLevel(ns)).toEqual([]);
+  });
+
+  it('pushwall is not a door frame', () => {
+    const level = make(['#####', '#.D.#', '##P##', '#.E.#', '#####'], { x: 1.5, y: 1.5 });
+    expect(codes(level)).toEqual(['DOOR_NOT_FRAMED']);
+  });
 });

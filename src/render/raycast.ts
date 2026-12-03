@@ -14,7 +14,7 @@ export interface RayHit {
   ty: number;
   /** 0..1 along the face, not mirrored depending on view side. */
   wallU: number;
-  tex: WallTex;
+  tex: WallTex | 'doorFrame';
   /** Index into world.doors when a door was hit. */
   door?: number;
   /** Unit face normal pointing back towards the ray origin. */
@@ -93,6 +93,8 @@ export function castRay(world: World, ox: number, oy: number, dx: number, dy: nu
   let sideX = dx === 0 ? Infinity : (dx < 0 ? ox - mapX : mapX + 1 - ox) * deltaX;
   let sideY = dy === 0 ? Infinity : (dy < 0 ? oy - mapY : mapY + 1 - oy) * deltaY;
   const maxSteps = level.width + level.height + 4;
+  let prevX = mapX;
+  let prevY = mapY;
 
   for (let n = 0; n < maxSteps; n++) {
     let side: 0 | 1;
@@ -110,6 +112,10 @@ export function castRay(world: World, ox: number, oy: number, dx: number, dy: nu
     }
     if (!Number.isFinite(t)) break;
     const tile = grid.tile(mapX, mapY);
+    const fromX = prevX;
+    const fromY = prevY;
+    prevX = mapX;
+    prevY = mapY;
 
     if (tile === 'empty') {
       // Active pushwall blocks (moving squares) covering this tile.
@@ -138,13 +144,15 @@ export function castRay(world: World, ox: number, oy: number, dx: number, dy: nu
     const wallPos = side === 0 ? oy + t * dy : ox + t * dx;
     const u = wallPos - Math.floor(wallPos);
     const flip = side === 0 ? dx > 0 : dy < 0;
+    // A wall entered straight from a door tile is a side wall of the doorway: steel door frame.
+    const framed = isDoorTile(grid.tile(fromX, fromY));
     return {
       dist: t,
       side,
       tx: mapX,
       ty: mapY,
       wallU: flipU(u, flip),
-      tex: level.tex[mapY * level.width + mapX] ?? 'concrete',
+      tex: framed ? 'doorFrame' : (level.tex[mapY * level.width + mapX] ?? 'concrete'),
       nx: side === 0 ? -stepX : 0,
       ny: side === 1 ? -stepY : 0,
     };
@@ -180,12 +188,15 @@ function hitDoor(world: World, tx: number, ty: number, ox: number, oy: number, d
     side = 1;
   }
   if (u < open) return null;
+  // The texture belongs to the panel: column p of the front face is column 1 - p of the back face.
+  // Front is the side where u increases to the right of the screen (dx > 0 / dy < 0).
+  const flip = side === 0 ? dx < 0 : dy > 0;
   return {
     dist: t,
     side,
     tx,
     ty,
-    wallU: u - open,
+    wallU: flipU(u - open, flip),
     tex: level.tex[ty * level.width + tx] ?? 'door',
     door: idx,
     nx: side === 0 ? (dx > 0 ? -1 : 1) : 0,

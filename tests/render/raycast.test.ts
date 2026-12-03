@@ -60,6 +60,45 @@ describe('castRay', () => {
     expect(hit.nx).toBe(-1);
   });
 
+  it('side wall of door tile uses doorFrame', () => {
+    const w = worldOf(['#######', '#..#..#', '#..D..#', '#..#..#', '#######']);
+    // Standing in the doorway, looking along the wall line: the previous DDA cell is the door tile.
+    const h = castRay(w, 3.5, 2.5, 0, -1);
+    expect(h.tx).toBe(3);
+    expect(h.ty).toBe(1);
+    expect(h.tex).toBe('doorFrame');
+    // Same through the open part of an opened door, from the room.
+    w.doors[0]!.open = 1;
+    const through = castRay(w, 1.5, 2.5, 1, 0.3);
+    expect(through.tex).not.toBe('door');
+  });
+
+  it('wall seen from room next to door keeps own texture', () => {
+    const w = worldOf(['#######', '#..#..#', '#..D..#', '#..#..#', '#######']);
+    const h = castRay(w, 1.5, 1.5, 1, 0);
+    expect(h.tx).toBe(3);
+    expect(h.ty).toBe(1);
+    expect(h.tex).toBe('concrete');
+  });
+
+  it('door texture not mirrored from other side', () => {
+    const w = worldOf(['#####', '#.D.#', '#####']);
+    for (const open of [0, 0.3]) {
+      w.doors[0]!.open = open;
+      const fromW = castRay(w, 1.5, 1.75, 1, 0);
+      const fromE = castRay(w, 3.5, 1.75, -1, 0);
+      expect(fromW.door).toBe(0);
+      expect(fromE.door).toBe(0);
+      // Same physical point: columns are mirror images (back face of the panel).
+      expect(fromW.wallU + fromE.wallU).toBeCloseTo(1, 6);
+    }
+    // Same for a door in a N-S passage.
+    const v = worldOf(['###', '#.#', '#D#', '#.#', '###']);
+    const fromN = castRay(v, 1.75, 1.5, 0, 1);
+    const fromS = castRay(v, 1.75, 3.5, 0, -1);
+    expect(fromN.wallU + fromS.wallU).toBeCloseTo(1, 6);
+  });
+
   it('pushwall offset shifts hit', () => {
     const w = worldOf(['#######', '#.P..##', '#######']);
     const pw = w.pushwalls[0]!;

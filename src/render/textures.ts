@@ -4,7 +4,7 @@ import type { WallTex } from '../level/types';
 import { TEX } from './framebuffer';
 
 export type Texture = Float32Array;
-export type TextureSet = Record<WallTex | 'floor' | 'ceiling', Texture>;
+export type TextureSet = Record<WallTex | 'doorFrame' | 'floor' | 'ceiling', Texture>;
 
 type Rgb = [number, number, number];
 
@@ -66,6 +66,20 @@ function doorTex(rng: Rng, accent: Rgb | null): Texture {
   });
 }
 
+/** Dark steel door jamb: recessed vertical guide rail in the middle, rivets along both edges. */
+function doorFrameAt(rng: Rng, x: number, y: number): Rgb {
+  const n = rng.next() * 6;
+  const slot = x >= 13 && x <= 18;
+  const slotEdge = x === 12 || x === 19;
+  const rivet = (x === 4 || x === 27) && y % 8 === 4;
+  let b = 46 + n;
+  if (slot) b = 14 + n * 0.5 + (x === 15 || x === 16 ? 10 : 0);
+  else if (slotEdge) b = 92;
+  else if (x < 2 || x >= TEX - 2) b = 60 + n;
+  if (rivet) b = 135;
+  return [b * 0.8, b * 0.88, b];
+}
+
 /** Deterministic procedural textures; consumes only createRng(seed). */
 export function buildTextures(seed: number): TextureSet {
   const rng = createRng(seed);
@@ -80,6 +94,7 @@ export function buildTextures(seed: number): TextureSet {
   const door = doorTex(rng, null);
   const brassDoor = doorTex(rng, [200, 155, 45]);
   const ironDoor = doorTex(rng, [95, 105, 125]);
+  const doorFrame = makeTex((x, y) => doorFrameAt(rng, x, y));
   const elevator = makeTex((x, y) => {
     const base = steelAt(rng, x, y);
     const seam = x === 15 || x === 16;
@@ -109,5 +124,5 @@ export function buildTextures(seed: number): TextureSet {
     const b = y % 32 === 0 ? 28 : 52 + rng.next() * 14;
     return [b, b, b * 1.02];
   });
-  return { concrete, wood, steel, door, brassDoor, ironDoor, elevator, alarmSwitch, floor, ceiling };
+  return { concrete, wood, steel, door, brassDoor, ironDoor, doorFrame, elevator, alarmSwitch, floor, ceiling };
 }

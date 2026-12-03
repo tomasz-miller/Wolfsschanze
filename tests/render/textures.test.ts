@@ -5,6 +5,14 @@ import { buildTextures } from '../../src/render/textures';
 const KEYS = ['concrete', 'wood', 'steel', 'door', 'brassDoor', 'ironDoor', 'elevator', 'alarmSwitch', 'floor', 'ceiling'] as const;
 
 describe('textures', () => {
+  it('doorFrame texture exists', () => {
+    const t = buildTextures(1);
+    expect(t.doorFrame).toBeInstanceOf(Float32Array);
+    expect(t.doorFrame.length).toBe(TEX * TEX * 3);
+    expect(t.doorFrame).not.toEqual(t.steel);
+    expect(buildTextures(1).doorFrame).toEqual(t.doorFrame);
+  });
+
   it('textures deterministic by seed', () => {
     const a = buildTextures(7);
     const b = buildTextures(7);

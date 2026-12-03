@@ -8,7 +8,8 @@ export interface ValidationIssue {
     | 'SECRET_UNREACHABLE'
     | 'NO_EXIT'
     | 'BOSS_ARENA_INVALID'
-    | 'PATROL_UNREACHABLE';
+    | 'PATROL_UNREACHABLE'
+    | 'DOOR_NOT_FRAMED';
   message: string;
   x?: number;
   y?: number;
@@ -176,6 +177,31 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
           });
         }
       }
+    }
+  }
+
+  // Doors must slide into a frame: solid frame tiles on both sides of one axis, a passage on the other.
+  const isFrame = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    const t = tiles[y * width + x];
+    return t === 'wall' || t === 'elevator' || t === 'alarmSwitch';
+  };
+  for (let i = 0; i < tiles.length; i++) {
+    const t = tiles[i];
+    if (t !== 'door' && t !== 'brassDoor' && t !== 'ironDoor') continue;
+    const x = i % width;
+    const y = (i - x) / width;
+    const ns = isFrame(x, y - 1) && isFrame(x, y + 1);
+    const ew = isFrame(x - 1, y) && isFrame(x + 1, y);
+    const nsOpen = !isFrame(x, y - 1) && !isFrame(x, y + 1);
+    const ewOpen = !isFrame(x - 1, y) && !isFrame(x + 1, y);
+    if (!((ns && ewOpen) || (ew && nsOpen))) {
+      issues.push({
+        code: 'DOOR_NOT_FRAMED',
+        message: 'Door needs wall tiles on both sides of one axis and a passage on the other',
+        x,
+        y,
+      });
     }
   }
 
