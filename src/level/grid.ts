@@ -25,6 +25,11 @@ export class Grid {
     this.tiles[y * this.width + x] = t;
   }
 
+  /** Read-only view of the current tiles in row-major order (for hashing and snapshots). */
+  getTiles(): readonly Tile[] {
+    return this.tiles;
+  }
+
   private inBounds(x: number, y: number): boolean {
     return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < this.width && y >= 0 && y < this.height;
   }

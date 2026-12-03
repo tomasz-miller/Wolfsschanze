@@ -48,4 +48,12 @@ describe('Grid', () => {
     expect(lvl.tiles[1 * 5 + 2]).toBe('door');
     expect(new Grid(lvl).tile(2, 1)).toBe('door');
   });
+
+  it('getTiles reflects current tiles in row-major order', () => {
+    const g = new Grid(make());
+    expect(g.getTiles()).toHaveLength(15);
+    expect(g.getTiles()[7]).toBe('door');
+    g.setTile(2, 1, 'empty');
+    expect(g.getTiles()[7]).toBe('empty');
+  });
 });
