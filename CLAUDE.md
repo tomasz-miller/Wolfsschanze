@@ -1,0 +1,122 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+**Wolfsschanze** is an original browser FPS raycaster: TypeScript, Canvas 2D, Web Audio, and zero runtime dependencies. It is a private learning project owned by Tomasz.
+
+- **Spec:** `~/.claude/superpowers-plans/Wolfsschanze/2026-12-03-wolfsschanze-design.md`.
+- **Plan:** `~/.claude/superpowers-plans/Wolfsschanze/Wolfsschanze-M1-plan.md`.
+- Spec and plan live outside the repo; never commit them.
+- **Execution ledger:** `.superpowers/sdd/Wolfsschanze-M1-plan/progress.md`, git-ignored. Trust the ledger and `git log` over memory after a context reset.
+
+## Commands
+
+```bash
+npm run dev                      # Vite dev server on :5173 (see "Dev server" below)
+npm test                         # vitest run, Node environment, no jsdom
+npm run typecheck                # tsc --noEmit — this IS the project's lint; no ESLint
+npm run build                    # tsc --noEmit && vite build
+npx vitest run tests/sim/doors.test.ts             # one file
+npx vitest run tests/sim/doors.test.ts -t "door"   # tests whose name matches
+BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render benchmark, skipped otherwise
+```
+
+A step is done only when `npm test`, `npm run typecheck` and `npm run build` all exit 0. `npm run test:e2e` (Playwright) needs Chromium, about 150 MB, so ask Tomasz before `npx playwright install chromium`.
+
+`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every sprite frame zoomed, on grey and dark backgrounds, and at several light levels.
+
+## Architecture
+
+**Entry and loop.**
+- `src/main.ts` only dispatches: it loads `dev/spriteSheet.ts` for `?dev=sprites` and `game.ts` otherwise.
+- `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the pause overlay and the temporary "Level complete. Click to restart" screen. The real summary screen comes in Task 18.
+- The loop is a fixed 60 Hz step (`core/fixedStep.ts`, `DT = 1/60`, max 5 steps per frame).
+- Input is read lazily on the first sim step of a frame, so frames with zero steps drop nothing. Space (`use`) is edge-triggered.
+
+**Simulation (`src/sim`, `src/level`) is deterministic and pure.**
+- No DOM, `Math.random`, `Date.now` or `performance.now`. All randomness comes from the world's seeded `Rng` (mulberry32).
+- `step(world, cmd)` runs one command per tick: move → use → doors → pushwalls.
+- Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`).
+- `hashWorld` (FNV-1a) supports the determinism tests.
+- All gameplay numbers live in `sim/tuning.ts`. Distances are in tiles: player radius 0.25, enemy radius 0.3, use range 1.0.
+- Collision treats the player as a square body and clamps only against tiles newly entered.
+- Doors open in 0.5 s, stay open 4 s, and never close on an occupied tile. Pushwalls move 2 tiles at 1 tile/s. The elevator sets `status = 'complete'`.
+
+**Levels.**
+- A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups and so on.
+- `Grid` copies the tiles, so the parsed level is never mutated. A restart can reuse the same `ParsedLevel`, and the renderer's bake cache is keyed by that object.
+- `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`.
+
+**Renderer (`src/render`).** A CPU raycaster into a 320×200 float framebuffer: 160 view rows plus 40 HUD rows. `renderView` runs in this fixed order:
+
+1. `drawWorldGeometry`: walls, floor and ceiling, shaded by `makeShade`.
+2. `drawSprites`.
+3. `applyFogPass`: fog plus light scatter.
+4. `drawLampGlows`.
+5. `postProcess`: tonemap → gamma LUT → Bayer 4×4 → quantise to 20 levels → pack ABGR. There is **no sRGB encode**, by decision R8f.
+
+Things that are easy to break:
+
+- **Camera.** `dir = (cos a, sin a)` with **y pointing south**. `plane = (-dirY, dirX) * 0.66` is screen-right.
+- **Fog depth.** Every pass that writes pixels must also write `fb.pixDist` (camera distance), or fog skips those pixels. `fb.depth` holds the per-column perpendicular wall distance and is used for the sprite depth test.
+- **Wall texture flip.** Side 0 flips when `dx < 0`, side 1 flips when `dy > 0`, so textures read left to right.
+- **Door plane.** The plane goes through the tile centre: `x = tx + 0.5` if both the N and S neighbours are solid, otherwise `y = ty + 0.5`. The door texture is anchored to the slab (`u - open`). Side walls of a door cell use the `doorFrame` texture.
+- **Lighting** (`bake.ts`, `lighting.ts`).
+  - Per-lamp visibility is baked at load: floor at SUB = 4, walls at 8 samples per face, indexed by `lightsByTile`.
+  - Door jambs see only lamps on their own side of the door plane. A solid face with no bake entry gets ambient only.
+  - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps go off and the red alarm-only lamps pulse at 0.5 Hz.
+  - `NOIR` holds the look constants.
+- **Sprites** (`render/sprites.ts`).
+  - Projection uses exactly the wall maths, so feet sit on the floor line (there is a test for this).
+  - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.
+  - Drawn far to near, depth-tested per column.
+  - `pickView` picks the front, side or back view from the enemy angle versus the camera.
+- **Texture colours.** Textures and palette colours are stored 0..1, straight from 0..255, with no sRGB decode.
+
+**Art (`src/art`).**
+- Sprites are drawn in code by a "paper doll" (`paperdoll.ts`) from primitives onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent.
+- `buildGuard()` returns a 32×48 `SpriteSet`.
+- No image files and no generative-model images.
+
+**Audio (`src/audio`).**
+- All SFX are synthesized: `synth.ts` holds the primitives and `sfx.ts` holds one recipe per `SfxId`.
+- `routeEvents` is a pure mapping from sim event to SFX, with `gain = 1/(1+0.15·d)` and pan taken from the camera plane.
+- Footsteps are computed in the audio layer from the distance travelled (`STEP_DISTANCE = 0.55`), not in the sim.
+- `createWebAudioSink` creates no `AudioContext` until `unlock()`, which the "Click to play" click calls.
+- `src/audio` may use `Math.random`, but must never touch `AudioContext` or `window` at module top level, because tests import it in Node.
+
+## Rules agreed with Tomasz
+
+**Process.**
+- Work one plan step at a time, and stop after every step for Tomasz's approval. Show: what changed and why, how it works, which acceptance criterion it covers, what to check manually, diff size, and test results.
+- Execution order: 7 → 7b → 8 → 17 → 9 → 10 … 16 → 18 → 19.
+- If the plan must change, stop and say so first.
+
+**Models.**
+- Implementer subagents run on **Fable 5.2 at medium effort**. Use Sonnet only for genuinely simple, mechanical steps.
+- Reviewers: Sonnet, or Opus for high-risk areas (marked ⚠ in the plan) and for the final whole-branch review.
+
+**Git.**
+- Commits stay local and use Conventional Commits, with **no AI attribution** (no Co-Authored-By, no "Generated with").
+- No push, PR or comment without explicit approval.
+
+**Code and tests.**
+- Dev deps are pinned exactly (`typescript 7.0.2`, `vite 8.4.1`, `vitest 5.1.2`, `@playwright/test 1.65.2`). Add no dependency without asking.
+- Never edit or delete an existing test to make it pass, and never disable type checking.
+- Problems found outside the current step get reported (and get a Todoist task), not fixed in passing.
+
+**Content.**
+- UI and in-game text are English only.
+- The hero is Roman Mielnik "Dąb". Bosses are satirical parodies of Third Reich figures.
+- No swastikas, runes or real insignia, even on helmets. No names, assets or maps from Wolfenstein 3D.
+
+**Look and sound gates.** Tomasz judges visuals and audio himself; tests cannot.
+- **Look:** he rejected a guard that was too friendly, childish or corpse-like, so aim for menacing and alive, readable in noir light.
+- **Sound:** he rejected an elevator sound that was a low pitch glide, so avoid low saw or square glides.
+- Before showing Tomasz anything, render previews in Node into the scratchpad (never into the repo) and look at them yourself.
+
+**Dev server.**
+- Tomasz usually has `npm run dev` running on :5173. Reuse it for browser checks; do not start a second server or kill his.
+- A hidden browser pane throttles `requestAnimationFrame` to about 5 fps, so timing numbers from it are meaningless.
+
+Project skills in `.claude/skills/` (`audio-design`, `fps-shooter`, `game-ai`, `game-feel`, `level-design`, `performance-optimization`) hold domain guidance referenced by the spec.
