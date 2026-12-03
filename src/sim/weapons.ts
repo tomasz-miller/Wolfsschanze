@@ -1,5 +1,6 @@
 import { DT } from '../core/fixedStep';
 import type { Vec2 } from '../core/math';
+import { damageEnemy } from './ai/combat';
 import { doorAt } from './doors';
 import { DAMAGE_FALLOFF_DIST, DAMAGE_FALLOFF_MAX, ENEMY_RADIUS, LAMP_HIT_RADIUS, WEAPON_STATS } from './tuning';
 import type { Command, Enemy, Player, WeaponId, World } from './types';
@@ -219,17 +220,6 @@ function rollDamage(world: World, spec: WeaponSpec, dist: number): number {
   return Math.max(1, Math.round(base * (1 - Math.min(DAMAGE_FALLOFF_MAX, dist / DAMAGE_FALLOFF_DIST))));
 }
 
-function damageEnemy(world: World, e: Enemy, dmg: number): void {
-  e.health -= dmg;
-  world.events.push({ t: 'hit', target: e.id, dmg });
-  if (e.health <= 0) {
-    e.health = 0;
-    e.state = 'dead';
-    world.events.push({ t: 'death', enemy: e.id });
-    world.stats.kills++;
-  }
-}
-
 /** Unalerted enemy (standing or patrolling) with the player behind it. */
 function isBackstab(p: Player, e: Enemy): boolean {
   if (e.state !== 'stand' && e.state !== 'patrol') return false;
@@ -242,7 +232,7 @@ function knifeAttack(world: World, spec: WeaponSpec): void {
   if (hit.kind !== 'enemy') return; // lamps are out of reach of a melee swing
   const e = world.enemies.find((x) => x.id === hit.id);
   if (!e) return;
-  damageEnemy(world, e, isBackstab(p, e) ? e.health : rollDamage(world, spec, hit.dist));
+  damageEnemy(world, e.id, isBackstab(p, e) ? e.health : rollDamage(world, spec, hit.dist));
 }
 
 function fireArm(world: World, spec: WeaponSpec): void {
@@ -252,8 +242,7 @@ function fireArm(world: World, spec: WeaponSpec): void {
   const angle = p.angle + (spec.spread > 0 ? world.rng.range(-spec.spread / 2, spec.spread / 2) : 0);
   const hit = hitscan(world, p.pos, angle, spec.range);
   if (hit.kind === 'enemy') {
-    const e = world.enemies.find((x) => x.id === hit.id);
-    if (e) damageEnemy(world, e, rollDamage(world, spec, hit.dist));
+    damageEnemy(world, hit.id, rollDamage(world, spec, hit.dist));
   } else if (hit.kind === 'lamp') {
     const light = world.lights[hit.id];
     if (light) {

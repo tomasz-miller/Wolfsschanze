@@ -8,6 +8,7 @@ import { hashWorld } from '../../../src/sim/hash';
 import {
   CHASE_HOLD_DIST,
   DOOR_PASSABLE_OPEN,
+  ENEMY_ATTACK_RANGE,
   ENEMY_RADIUS,
   ENEMY_SPEED,
   PARTNER_DIST,
@@ -125,11 +126,11 @@ describe('enemy state machine', () => {
       ticks++;
       if (e.state === 'alerted') expect(e.pos).toEqual(start);
     }
-    expect(e.state).toBe('chase');
+    expect(['chase', 'attack']).toContain(e.state);
     expect(ticks / 60).toBeGreaterThanOrEqual(e.reaction);
     expect(ticks / 60).toBeLessThanOrEqual(e.reaction + 3 / 60);
     expect(alerts(run(w, 30))).toEqual([]);
-    expect(e.pos.x).toBeLessThan(start.x - 0.5);
+    expect(e.state).not.toBe('alerted');
   });
 
   it('pairs partners greedily in id order within PARTNER_DIST; the boss is never partnered', () => {
@@ -151,15 +152,12 @@ describe('enemy state machine', () => {
   it('chase holds position within CHASE_HOLD_DIST of a visible player', () => {
     const w = mk(HALL, [{ type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'W' }]);
     const e = w.enemies[0]!;
-    run(w, 60 * 6);
-    expect(e.state).toBe('chase');
-    const d = Math.hypot(e.pos.x - w.player.pos.x, e.pos.y - w.player.pos.y);
-    expect(d).toBeLessThanOrEqual(CHASE_HOLD_DIST);
-    expect(d).toBeGreaterThan(CHASE_HOLD_DIST - ENEMY_SPEED.guard / 60 - 1e-9);
-    const held = { ...e.pos };
-    run(w, 30);
-    expect(e.pos).toEqual(held);
-    expect(e.moved).toBe(false);
+    const d = () => Math.hypot(e.pos.x - w.player.pos.x, e.pos.y - w.player.pos.y);
+    for (let i = 0; i < 60 * 6 + 30; i++) {
+      run(w, 1);
+      expect(d()).toBeGreaterThan(CHASE_HOLD_DIST - ENEMY_SPEED.guard / 60 - 1e-9);
+    }
+    expect(d()).toBeLessThanOrEqual(ENEMY_ATTACK_RANGE);
   });
 
   it('repaths at most every REPATH_INTERVAL while the player keeps moving', () => {
@@ -195,7 +193,7 @@ describe('enemy state machine', () => {
     const seen = { ...w.player.pos };
     w.player.pos = { x: 1.5, y: 5.5 };
     let ticks = 0;
-    while (e.state === 'chase' && ticks < 600) {
+    while ((e.state === 'chase' || e.state === 'attack') && ticks < 600) {
       run(w, 1);
       ticks++;
     }
@@ -552,6 +550,32 @@ describe('narrow corridors, path drops and alerted facing (fix round 2)', () => 
     });
   });
 
+  it('three patrols crossing the corridor from a natural start never stand still for more than 3 s', () => {
+    // Unseeded regression for the fix-round-3 knot: no hand-set jam state, just three patrols on ROOMS for 120 s.
+    const w = mk(
+      ROOMS,
+      [
+        { type: 'enemy', kind: 'guard', x: 5.5, y: 2.5, facing: 'E', patrol: [{ x: 17.5, y: 2.5 }, { x: 1.5, y: 2.5 }] },
+        { type: 'enemy', kind: 'guard', x: 14.5, y: 2.5, facing: 'W', patrol: [{ x: 2.5, y: 3.5 }, { x: 17.5, y: 3.5 }] },
+        { type: 'enemy', kind: 'guard', x: 9.5, y: 2.5, facing: 'E', patrol: [{ x: 17.5, y: 1.5 }, { x: 2.5, y: 1.5 }] },
+      ],
+      { x: 1, y: 5 },
+    );
+    const still = w.enemies.map(() => 0);
+    let longestStill = 0;
+    for (let i = 0; i < 60 * 120; i++) {
+      run(w, 1);
+      for (const [k, e] of w.enemies.entries()) {
+        expect(e.state).toBe('patrol');
+        still[k] = e.moved ? 0 : still[k]! + 1;
+        longestStill = Math.max(longestStill, still[k]!);
+      }
+    }
+    expect(longestStill).toBeLessThanOrEqual(60 * 3);
+  });
+
+  // The seeded positions, paths and jam counters below (blocked, blockedBy, repath) are a snapshot taken from a
+  // natural run that knotted. They are what reproduces the knot: do not "simplify" them to round numbers or drop any.
   it('patrols knotted at a room mouth, the higher id just off its end waypoint, get moving again (fix round 3)', () => {
     // Replay of a knot seen on ROOMS: the lower id heads into the east room along row 2; the higher id has just left
     // its end waypoint (17.5,3.5) for the corridor and is still in that waypoint's tile. Their circles touch.

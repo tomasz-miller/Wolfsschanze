@@ -104,10 +104,11 @@ export function moveEnemyBy(world: World, e: Enemy, dx: number, dy: number): Blo
   return body.blocker;
 }
 
-/** Applies turn and movement for one tick. */
+/** Applies turn and movement for one tick; `player.moved` tells whether the player actually moved (R12d). */
 export function movePlayer(world: World, cmd: Command): void {
   const p = world.player;
   p.angle = normAngle(p.angle + cmd.turn);
+  p.moved = false;
 
   if (cmd.forward === 0 && cmd.strafe === 0) return;
 
@@ -119,5 +120,7 @@ export function movePlayer(world: World, cmd: Command): void {
     vx *= Math.SQRT1_2;
     vy *= Math.SQRT1_2;
   }
+  const { x, y } = p.pos;
   movePlayerBy(world, vx * PLAYER_SPEED * DT, vy * PLAYER_SPEED * DT);
+  p.moved = p.pos.x !== x || p.pos.y !== y;
 }

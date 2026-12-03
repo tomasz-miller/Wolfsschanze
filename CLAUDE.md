@@ -31,7 +31,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 **Entry and loop.**
 - `src/main.ts` only dispatches: it loads `dev/spriteSheet.ts` for `?dev=sprites` and `game.ts` otherwise.
-- `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the pause overlay and the temporary "Level complete. Click to restart" screen. The real summary screen comes in Task 18.
+- `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the pause overlay and the temporary "Level complete. Click to restart" and "You died. Click to restart" screens (both restart through the same path). The real summary screen comes in Task 18, the death screen in Task 14.
 - The loop is a fixed 60 Hz step (`core/fixedStep.ts`, `DT = 1/60`, max 5 steps per frame).
 - Input is read lazily on the first sim step of a frame, so frames with zero steps drop nothing. Space (`use`) is edge-triggered. Left click sets both `fire` (held, for automatic weapons) and the edge-triggered `firePressed`; single-shot weapons buffer one press that arrives during cooldown (`Player.firePending`).
 
@@ -40,7 +40,13 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 - `step(world, cmd)` runs one command per tick: move → weapon (`updatePlayerWeapon`) → enemies (`updateEnemies`) → use → doors → pushwalls.
 - Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`).
 - `hashWorld` (FNV-1a) supports the determinism tests.
-- Enemy AI lives in `sim/ai`: `canSee` (cone ±60°, range 20, grid LOS that closed doors and moving pushwalls block), `findPath` (A*, 8 directions, no corner cutting, capped at 2000 expanded nodes) and `updateEnemies` (stand/patrol → alerted → chase → search → stand; alert partners paired at load). Enemies open unlocked doors on their path and repath at most every 0.5 s.
+- Enemy AI lives in `sim/ai`: `canSee` (cone ±60°, range 20, grid LOS that closed doors and moving pushwalls block), `findPath` (A*, 8 directions, no corner cutting, capped at 2000 expanded nodes) and `updateEnemies` (stand/patrol → alerted → chase → search → stand; alert partners paired at load). Enemies open unlocked doors on their path and repath at most every 0.5 s. `setState`/`startChase` live in `sim/ai/state.ts` so `fsm.ts` and `combat.ts` share them without an import cycle.
+- Enemy combat lives in `sim/ai/combat.ts`.
+  - A guard or soldier in chase that `canSee` the player within 10 tiles, with its cooldown ready, enters `attack`: it stops, faces the player, and fires after 0.3 s (a soldier fires 3 shots 0.12 s apart). With no line of sight when a shot is due it does not fire; either way it returns to chase. The cooldown is set when the attack starts (guard 1.0–1.6 s from the rng, soldier 1.8 s).
+  - Hit chance is `clamp(0.85 - 0.04·d - (player.moved ? 0.15 : 0), 0.15, 0.85)`. `Player.moved` is set by the movement step when the player actually moved this tick.
+  - Dogs close to 0.9 instead of `CHASE_HOLD_DIST`, bite every 0.8 s with no miss roll, never shoot, and emit `bark` with `alert`.
+  - `damageEnemy` (also used by `weapons.ts`): a kill counts once and a guard or soldier drops an `ammo` pickup; a non-lethal hit gives `pain` (0.25 s, no move or attack) with 50% chance, otherwise an unalerted, searching or alerted enemy chases at once.
+  - `damagePlayer`: god mode takes no damage and emits no `hit`; at 0 health `status = 'dead'` and one `playerDied`.
 - All gameplay numbers live in `sim/tuning.ts`. Distances are in tiles: player radius 0.25, enemy radius 0.3, use range 1.0.
 - Against walls the player and enemies are square bodies (half-size = radius) that clamp only against tiles newly entered. Against each other, living actors are circles (`sim/actorCollision.ts`); a move that does not deepen an existing overlap is allowed, and dead bodies never block.
 - Doors open in 0.5 s, stay open 4 s, and never close on an occupied tile. Pushwalls move 2 tiles at 1 tile/s. The elevator sets `status = 'complete'`.

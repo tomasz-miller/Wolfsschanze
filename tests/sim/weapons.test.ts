@@ -169,7 +169,8 @@ describe('player weapons', () => {
     w.player.pos = { x: 2.6, y: 1.5 };
     const ev = run(w, FIRE);
     const e = w.enemies[0]!;
-    expect(e.state).toBe('alerted');
+    expect(e.state).not.toBe('dead');
+    expect(e.health).toBe(25 - hits(ev)[0]!.dmg);
     expect(e.health).toBeGreaterThan(0);
     expect(hits(ev)[0]!.dmg).toBeLessThanOrEqual(18);
   });

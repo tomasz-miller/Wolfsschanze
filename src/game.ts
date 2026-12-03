@@ -39,12 +39,14 @@ let flashes = new FlashTracker();
 const sink = createWebAudioSink();
 const footsteps = createFootsteps();
 
-// Temporary until the level summary screen (Task 18): the elevator ends the level here.
-let levelComplete = false;
+// Temporary until the level summary screen (Task 18) and the death screen (Task 14): the elevator or the player's
+// death ends the level here, and a click restarts it.
+let ended: 'complete' | 'dead' | null = null;
+const ENDED_TEXT = { complete: 'Level complete. Click to restart', dead: 'You died. Click to restart' } as const;
 let paused = true;
 function setPaused(p: boolean): void {
   paused = p;
-  overlay!.textContent = !p ? '' : levelComplete ? 'Level complete. Click to restart' : 'Click to play';
+  overlay!.textContent = !p ? '' : ended ? ENDED_TEXT[ended] : 'Click to play';
 }
 setPaused(true);
 
@@ -53,12 +55,12 @@ function restartLevel(): void {
   flashes = new FlashTracker();
   sink.loop('siren', false);
   footsteps.reset();
-  levelComplete = false;
+  ended = null;
 }
 
 canvas.addEventListener('click', () => {
   sink.unlock();
-  if (levelComplete) restartLevel();
+  if (ended) restartLevel();
   try {
     const r = canvas.requestPointerLock() as unknown;
     if (r instanceof Promise) r.catch(() => undefined);
@@ -89,8 +91,8 @@ const loop = createGameLoop({
       routeEvents(events, world, sink);
       footsteps.update(world, sink);
     }
-    if (world.status === 'complete' && !levelComplete) {
-      levelComplete = true;
+    if (world.status !== 'playing' && !ended) {
+      ended = world.status;
       input.onBlur();
       setPaused(true);
       if (document.pointerLockElement === canvas) document.exitPointerLock();

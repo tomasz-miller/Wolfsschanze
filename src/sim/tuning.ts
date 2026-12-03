@@ -66,3 +66,27 @@ export const CHASE_HOLD_DIST = 1.5;
 export const BLOCKED_REPATH_TIME = 1.0;
 /** Seconds an enemy backs away to clear a jam with an enemy of lower id (see sim/ai/fsm.ts). */
 export const GIVE_WAY_TIME = 0.5;
+
+/** Guards and soldiers in chase open fire on a player they see within this many tiles (R12b). */
+export const ENEMY_ATTACK_RANGE = 10;
+/** Seconds an enemy stands still facing the player before its first shot of an attack. */
+export const AIM_TIME = 0.3;
+/** Seconds between the starts of two guard attacks, drawn uniformly from [min, max) with the world rng. */
+export const GUARD_COOLDOWN = [1.0, 1.6] as const;
+/** Soldier burst: `shots` shots `gap` seconds apart; a burst starts at most every `every` seconds. */
+export const SOLDIER_BURST = { shots: 3, gap: 0.12, every: 1.8 } as const;
+/** Damage one enemy shot or bite does to the player, inclusive [min, max]. */
+export const ENEMY_DAMAGE = { guard: [4, 10], soldier: [3, 8], dog: [5, 9] } as const;
+/**
+ * Enemy hit chance: clamp(base - perTile * distance - (player moved this tick ? moving : 0), min, max).
+ */
+export const HIT_CHANCE = { base: 0.85, perTile: 0.04, moving: 0.15, min: 0.15, max: 0.85 } as const;
+/** A dog stops and bites within this many tiles of the player. */
+export const DOG_MELEE_RANGE = 0.9;
+/** Seconds between two dog bites. */
+export const DOG_BITE_COOLDOWN = 0.8;
+/** Chance that non-lethal damage puts an enemy in pain, and how many seconds the pain lasts. */
+export const PAIN_CHANCE = 0.5;
+export const PAIN_TIME = 0.25;
+/** Rounds in the ammo pickup a dead guard or soldier drops (Task 14 hands them out). */
+export const ENEMY_AMMO_DROP = 4;

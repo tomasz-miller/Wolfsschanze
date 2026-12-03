@@ -46,7 +46,10 @@ export interface Player {
   lastShotTick: number;
   /** Weapon of the last attack; differs from `current` after the last bullet switched to the knife. */
   lastShotWeapon: WeaponId;
+  /** God mode: enemies do no damage. */
   god: boolean;
+  /** True if the player actually moved this tick (set by the movement step); lowers enemy hit chance. */
+  moved: boolean;
 }
 
 export interface Door {
@@ -101,8 +104,10 @@ export interface Enemy {
   lastSeen?: Vec2;
   /** Reaction delay in seconds drawn on the last alert. */
   reaction: number;
-  /** Attack cooldown in seconds (Task 12). */
+  /** Seconds until the next attack may start (an aim, a burst or a bite); counts down in every state. */
   cooldown: number;
+  /** Shots fired in the current attack (soldiers fire bursts). */
+  shots: number;
   /** Id of the alert partner. */
   partner?: number;
   bossId?: 'ratzenhuber';

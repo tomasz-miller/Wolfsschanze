@@ -6,6 +6,7 @@ import { moveEnemyBy } from '../movement';
 import {
   BLOCKED_REPATH_TIME,
   CHASE_HOLD_DIST,
+  DOG_MELEE_RANGE,
   ENEMY_SPEED,
   GIVE_WAY_TIME,
   MAX_PATH_NODES,
@@ -15,9 +16,11 @@ import {
   SEARCH_TIME,
   SEARCH_TURN_SPEED,
 } from '../tuning';
-import type { AiState, Enemy, World } from '../types';
+import type { Enemy, World } from '../types';
+import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
 import { findPath } from './pathfind';
 import { canSee, lineOfSight } from './perception';
+import { setState, startChase } from './state';
 
 /** Distance at which a path node counts as reached (the enemy is then snapped onto it). */
 const ARRIVE_EPS = 1e-6;
@@ -31,16 +34,6 @@ const centreOf = (p: Vec2): Vec2 => ({ x: Math.floor(p.x) + 0.5, y: Math.floor(p
 const sameTile = (a: Vec2, b: Vec2): boolean => Math.floor(a.x) === Math.floor(b.x) && Math.floor(a.y) === Math.floor(b.y);
 const byId = (world: World, id: number | undefined): Enemy | undefined =>
   id === undefined ? undefined : world.enemies.find((x) => x.id === id);
-
-/** Enters a state; any jam or stall bookkeeping from the previous state is dropped. */
-function setState(e: Enemy, s: AiState): void {
-  e.state = s;
-  e.stateTime = 0;
-  e.blocked = 0;
-  e.blockedBy = undefined;
-  e.giveWay = 0;
-  e.stall = 0;
-}
 
 /**
  * Pairs alert partners at level start (R11e): in id order, each enemy without a partner takes the nearest other
@@ -66,7 +59,7 @@ export function assignPartners(enemies: Enemy[]): void {
   }
 }
 
-/** First sight (or a partner's alarm): face the player, draw the reaction delay, emit `alert`. */
+/** First sight (or a partner's alarm): face the player, draw the reaction delay, emit `alert` (and a dog's `bark`). */
 function becomeAlerted(world: World, e: Enemy): void {
   setState(e, 'alerted');
   e.reaction = world.rng.range(REACTION[0], REACTION[1]);
@@ -75,12 +68,7 @@ function becomeAlerted(world: World, e: Enemy): void {
   e.angle = angleTo(e.pos, e.lastSeen);
   e.path = [];
   world.events.push({ t: 'alert', enemy: e.id });
-}
-
-function startChase(e: Enemy): void {
-  setState(e, 'chase');
-  e.path = [];
-  e.repath = 0;
+  if (e.kind === 'dog') world.events.push({ t: 'bark', enemy: e.id });
 }
 
 /**
@@ -304,15 +292,22 @@ function alerted(world: World, e: Enemy): void {
 function chase(world: World, e: Enemy): void {
   const p = world.player.pos;
   const sees = canSee(world, e);
-  if (sees) e.lastSeen = { x: p.x, y: p.y };
+  if (sees) {
+    e.lastSeen = { x: p.x, y: p.y };
+    // A guard or soldier with its cooldown ready and the player in range stops to shoot (R12b).
+    if (tryStartAttack(world, e)) return;
+  }
 
-  if (dist(e.pos, p) <= CHASE_HOLD_DIST && lineOfSight(world, e.pos, p)) {
-    // Close enough to fight (Task 12): hold the position, face the player.
+  // A dog closes in to bite range (R12c); the others hold at CHASE_HOLD_DIST.
+  const hold = e.kind === 'dog' ? DOG_MELEE_RANGE : CHASE_HOLD_DIST;
+  if (dist(e.pos, p) <= hold && lineOfSight(world, e.pos, p)) {
+    // Close enough to fight: hold the position, face the player.
     e.angle = angleTo(e.pos, p);
     e.blocked = 0;
     e.blockedBy = undefined;
     e.giveWay = 0;
     e.stall = 0;
+    if (e.kind === 'dog') dogBite(world, e);
     return;
   }
 
@@ -367,6 +362,7 @@ export function updateEnemies(world: World): void {
     if (e.state === 'dead') continue;
     const before = e.state;
     e.repath = Math.max(0, e.repath - DT);
+    e.cooldown = Math.max(0, e.cooldown - DT);
     switch (e.state) {
       case 'stand':
       case 'patrol':
@@ -387,8 +383,14 @@ export function updateEnemies(world: World): void {
       case 'search':
         search(world, e);
         break;
+      case 'attack':
+        updateAttack(world, e);
+        break;
+      case 'pain':
+        updatePain(e);
+        break;
       default:
-        // 'attack', 'pain', 'runToAlarm' arrive with Tasks 12-13.
+        // 'runToAlarm' arrives with Task 13.
         break;
     }
     if (e.state === before) e.stateTime += DT;
