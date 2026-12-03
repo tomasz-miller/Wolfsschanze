@@ -3,6 +3,7 @@ import { createInput } from './platform/input';
 import { computeViewport } from './platform/viewport';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { FlashTracker } from './render/lighting';
+import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
 import { parseLevel } from './level/parse';
 import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from './sim/world';
@@ -32,6 +33,8 @@ let world = createWorld(level, 1, DEFAULT_LOADOUT);
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
 let flashes = new FlashTracker();
+const sink = createWebAudioSink();
+const footsteps = createFootsteps();
 
 // Temporary until the level summary screen (Task 18): the elevator ends the level here.
 let levelComplete = false;
@@ -45,10 +48,13 @@ setPaused(true);
 function restartLevel(): void {
   world = createWorld(level, 1, DEFAULT_LOADOUT);
   flashes = new FlashTracker();
+  sink.loop('siren', false);
+  footsteps.reset();
   levelComplete = false;
 }
 
 canvas.addEventListener('click', () => {
+  sink.unlock();
   if (levelComplete) restartLevel();
   try {
     const r = canvas.requestPointerLock() as unknown;
@@ -75,7 +81,10 @@ const loop = createGameLoop({
   step: (cmd) => {
     if (world.status === 'playing') {
       step(world, cmd);
-      flashes.trackFlashes(takeEvents(world), world.tick);
+      const events = takeEvents(world);
+      flashes.trackFlashes(events, world.tick);
+      routeEvents(events, world, sink);
+      footsteps.update(world, sink);
     }
     if (world.status === 'complete' && !levelComplete) {
       levelComplete = true;
