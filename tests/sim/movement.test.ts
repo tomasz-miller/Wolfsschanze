@@ -223,7 +223,7 @@ describe('movement', () => {
       DEFAULT_LOADOUT,
     );
     run(solid, { ...IDLE, forward: 1 }, 120);
-    expect(solid.player.pos.x).toBeLessThanOrEqual(3 - PLAYER_RADIUS + 1e-9);
+    expect(solid.player.pos.x).toBeCloseTo(3.5 - 0.35625 / 2 - PLAYER_RADIUS, 9);
 
     const soft = createWorld(
       room(['#######', '#.....#', '#######'], 1, 1, [{ type: 'decor', sprite: 'barrel', x: 3.5, y: 1.5, solid: false }]),

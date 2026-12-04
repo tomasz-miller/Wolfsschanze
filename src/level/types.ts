@@ -50,7 +50,7 @@ export type LevelObject =
       x: number;
       y: number;
       solid: boolean;
-      /** The direction the object's front faces; visual only. Defaults to 'S'. */
+      /** The direction the object's front faces; turns its view and its footprint (decorFootprint.ts). Defaults to 'S'. */
       facing?: Facing;
     };
 

@@ -64,13 +64,14 @@ export const TEST_LEVEL: LevelSource = {
     // Decor (R15b2-4), all solid, all off the routes: the centre row y = 2, the doors, the alarm runner's way to the
     // switch at (0,2), the right-room patrol loop and the pushwall path (15,4)-(15,6).
     // Left room, along the north wall: a barrel in the corner, a table under the lamp, a locker beside it. Table and
-    // locker face S, into the room, with their backs to the wall.
+    // locker face S, into the room. The locker's back stands 0.01 off the north wall (y = 1 + depth / 2 + 0.01); the
+    // table stands free of it.
     { type: 'decor', sprite: 'barrel', x: 1.4, y: 1.4, solid: true },
     { type: 'decor', sprite: 'table', x: 2.5, y: 1.5, solid: true, facing: 'S' },
-    { type: 'decor', sprite: 'locker', x: 3.5, y: 1.3, solid: true, facing: 'S' },
+    { type: 'decor', sprite: 'locker', x: 3.5, y: 1.14125, solid: true, facing: 'S' },
     // Left room: a bunk in the south-east corner, beside the south lamp, its long side along the south wall, facing N
-    // into the room.
-    { type: 'decor', sprite: 'bunk', x: 6.5, y: 3.6, solid: true, facing: 'N' },
+    // into the room, its back 0.01 off the wall (y = 4 - depth / 2 - 0.01).
+    { type: 'decor', sprite: 'bunk', x: 6.5, y: 3.765, solid: true, facing: 'N' },
     // Right room: a second barrel in the dim north-east corner, the only tile outside the patrol loop.
     { type: 'decor', sprite: 'barrel', x: 18.5, y: 1.5, solid: true },
   ],

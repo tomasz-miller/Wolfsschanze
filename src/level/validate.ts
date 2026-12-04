@@ -26,9 +26,10 @@ const DIRS: ReadonlyArray<readonly [number, number]> = [
 ];
 
 /**
- * Flags of the empty tiles that hold a solid decor object. The sim lets nobody onto such a tile (isBlockedTile for
- * the player, walkableTile for enemy paths), so no reachability check may cross it. Like the sim, decor on any other
- * tile blocks nothing (it is reported as DECOR_INVALID instead).
+ * Flags of the empty tiles that hold a solid decor object. Enemy paths never cross such a tile (walkableTile); the
+ * player and moving enemies collide only with the object's footprint (decorCollision.ts), so treating the whole tile
+ * as blocked here is conservative. Like the sim, decor on any other tile blocks nothing (it is reported as
+ * DECOR_INVALID instead).
  */
 function solidDecorTiles(level: ParsedLevel): Uint8Array {
   const { width, height, tiles } = level;

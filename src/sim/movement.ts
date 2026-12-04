@@ -3,13 +3,14 @@ import type { Vec2 } from '../core/math';
 import { DT } from '../core/fixedStep';
 import { clampAgainstActors } from './actorCollision';
 import type { Blocker } from './actorCollision';
+import { clampAgainstDecor } from './decorCollision';
 import { isPassable } from './doors';
 import { ENEMY_RADIUS, MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SPEED } from './tuning';
 import type { Command, Enemy, World } from './types';
 
 /**
- * A moving actor. Against walls it is a square of half-size `half`; against other actors a circle of `radius`
- * (see actorCollision.ts). `self` is the moving enemy, or null for the player.
+ * A moving actor. Against walls and solid decor footprints it is a square of half-size `half`; against other actors a
+ * circle of `radius` (see actorCollision.ts). `self` is the moving enemy, or null for the player.
  */
 interface Body {
   pos: Vec2;
@@ -20,20 +21,18 @@ interface Body {
   blocker?: Blocker;
 }
 
-/** True if the tile stops the player: not passable (see isPassable) or a solid decor object. */
+/**
+ * True if the whole tile stops a moving body: not passable (see isPassable). Solid decor no longer blocks its tile here;
+ * it collides by its footprint (clampAgainstDecor). A* and the validator still treat a decor tile as blocked.
+ */
 export function isBlockedTile(world: World, tx: number, ty: number): boolean {
-  if (!isPassable(world, tx, ty)) return true;
-  if (world.grid.tile(tx, ty) !== 'empty') return false;
-  for (const o of world.level.source.objects) {
-    if (o.type === 'decor' && o.solid && Math.floor(o.x) === tx && Math.floor(o.y) === ty) return true;
-  }
-  return false;
+  return !isPassable(world, tx, ty);
 }
 
 /**
  * Moves the body centre along one axis by `d`; if the square body (half-size `body.half`) would overlap
- * a blocking tile, the coordinate is clamped exactly to that tile's face. Living actors then shorten the move
- * further (clampAgainstActors).
+ * a blocking tile, the coordinate is clamped exactly to that tile's face. Solid decor footprints (clampAgainstDecor)
+ * and then living actors (clampAgainstActors) shorten the move further.
  */
 function moveAxis(world: World, body: Body, axis: 'x' | 'y', d: number): void {
   const p = body.pos;
@@ -64,6 +63,7 @@ function moveAxis(world: World, body: Body, axis: 'x' | 'y', d: number): void {
       break;
     }
   }
+  result = clampAgainstDecor(world, p, r, axis, result);
   const c = clampAgainstActors(world, body.self, p, body.radius, axis, result);
   if (c.blocker !== undefined && body.blocker === undefined) body.blocker = c.blocker;
   p[axis] = c.value;
