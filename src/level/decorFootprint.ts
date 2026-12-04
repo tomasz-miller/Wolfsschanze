@@ -14,6 +14,12 @@ export const DECOR_FOOTPRINT: Readonly<Record<DecorSprite, { readonly width: num
   bunk: { width: 0.9, depth: 0.45 },
 };
 
+/**
+ * Contact tolerance for footprints: a body this close to a face touches it without overlapping (decorCollision.ts),
+ * and a footprint edge this far past its tile border still counts as inside the tile (DECOR_INVALID).
+ */
+export const FOOTPRINT_EPS = 1e-9;
+
 /** Axis-aligned rectangle in tile coordinates, x0 < x1 and y0 < y1. */
 export interface Rect {
   x0: number;
@@ -33,4 +39,17 @@ export function decorRect(o: Extract<LevelObject, { type: 'decor' }>): Rect {
   const hx = (ns ? width : depth) / 2;
   const hy = (ns ? depth : width) / 2;
   return { x0: o.x - hx, y0: o.y - hy, x1: o.x + hx, y1: o.y + hy };
+}
+
+/** True if the decor's footprint lies within its own tile (edges on the tile border allowed, within FOOTPRINT_EPS). */
+export function footprintInTile(o: Extract<LevelObject, { type: 'decor' }>): boolean {
+  const r = decorRect(o);
+  const tx = Math.floor(o.x);
+  const ty = Math.floor(o.y);
+  return (
+    r.x0 >= tx - FOOTPRINT_EPS &&
+    r.x1 <= tx + 1 + FOOTPRINT_EPS &&
+    r.y0 >= ty - FOOTPRINT_EPS &&
+    r.y1 <= ty + 1 + FOOTPRINT_EPS
+  );
 }

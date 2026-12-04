@@ -1,16 +1,14 @@
 import type { Vec2 } from '../core/math';
-import { decorRect } from '../level/decorFootprint';
+import { FOOTPRINT_EPS as EPS, decorRect } from '../level/decorFootprint';
 import type { Rect } from '../level/decorFootprint';
 import type { ParsedLevel } from '../level/parse';
 import type { World } from './types';
 
-/** Contact tolerance: a body this close to a face counts as touching it, not overlapping (float rounding). */
-const EPS = 1e-9;
-
 /**
- * Per level, the footprints of solid decor indexed by every tile they overlap (a footprint may reach into a
- * neighbouring tile). Decor whose centre is not on an empty tile blocks nothing, as before (the validator reports it
- * as DECOR_INVALID). The level is immutable, so the cache never goes stale.
+ * Per level, the footprints of solid decor indexed by every tile they overlap (a validated level keeps each footprint
+ * in its own tile, DECOR_INVALID, but the index does not rely on it). Decor whose centre is not on an empty tile
+ * blocks nothing, as before (the validator reports it as DECOR_INVALID). The level is immutable, so the cache never
+ * goes stale.
  */
 const indexCache = new WeakMap<ParsedLevel, (Rect[] | undefined)[]>();
 

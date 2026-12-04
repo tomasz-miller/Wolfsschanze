@@ -163,3 +163,33 @@ describe('validateLevel: DECOR_INVALID', () => {
     ]);
   });
 });
+
+describe('validateLevel: DECOR_INVALID for a footprint that leaves its tile (fix round 1, I2)', () => {
+  const grid = ['#######', '#E....#', '###D###', '#.....#', '#.....#', '#######'];
+  const player = { x: 2.5, y: 1.5 };
+  const bunk = (x: number, y: number, facing: 'N' | 'E', solid = true): LevelObject => ({
+    type: 'decor',
+    sprite: 'bunk',
+    x,
+    y,
+    solid,
+    facing,
+  });
+  const found = (objects: LevelObject[]) =>
+    validateLevel(make(grid, player, objects))
+      .filter((i) => i.code === 'DECOR_INVALID')
+      .map((i) => [i.code, i.x, i.y]);
+
+  it('rejects solid decor whose footprint reaches into a neighbouring tile', () => {
+    // Bunk facing N: 0.9 along x, so centred at x 3.05 it spans 2.6..3.5, into column 2.
+    expect(found([bunk(3.05, 3.5, 'N')])).toEqual([['DECOR_INVALID', 3, 3]]);
+    // Facing E the 0.9 runs along y: centred at y 3.3 it spans 2.85..3.75, into row 2.
+    expect(found([bunk(3.5, 3.3, 'E')])).toEqual([['DECOR_INVALID', 3, 3]]);
+  });
+
+  it('accepts a footprint whose edges lie exactly on the tile border, and any non-solid decor', () => {
+    expect(found([bunk(3.45, 3.5, 'N')])).toEqual([]);
+    expect(found([bunk(3.5, 3.45, 'E')])).toEqual([]);
+    expect(found([bunk(3.05, 3.5, 'N', false)])).toEqual([]);
+  });
+});

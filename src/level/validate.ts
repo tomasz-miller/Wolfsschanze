@@ -1,3 +1,4 @@
+import { footprintInTile } from './decorFootprint';
 import { LIGHT_MOUNT_MAX, LIGHT_MOUNT_MIN, lightMount } from './lightMount';
 import type { ParsedLevel } from './parse';
 import type { Tile } from './types';
@@ -26,10 +27,11 @@ const DIRS: ReadonlyArray<readonly [number, number]> = [
 ];
 
 /**
- * Flags of the empty tiles that hold a solid decor object. Enemy paths never cross such a tile (walkableTile); the
- * player and moving enemies collide only with the object's footprint (decorCollision.ts), so treating the whole tile
- * as blocked here is conservative. Like the sim, decor on any other tile blocks nothing (it is reported as
- * DECOR_INVALID instead).
+ * Flags of the empty tiles that hold a solid decor object. Enemy paths never cross such a tile (walkableTile, which
+ * accepts it only as a path goal); the player and moving enemies collide only with the object's footprint
+ * (decorCollision.ts). DECOR_INVALID keeps every solid footprint inside its own tile, so blocking the whole tile here
+ * never lets a flood pass where the sim would not. Like the sim, decor on any other tile blocks nothing (it is
+ * reported as DECOR_INVALID instead).
  */
 function solidDecorTiles(level: ParsedLevel): Uint8Array {
   const { width, height, tiles } = level;
@@ -248,7 +250,8 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
     });
   }
 
-  // Decor stands on empty floor, and solid decor never on a tile something else needs: a spawn, a pickup, a waypoint.
+  // Decor stands on empty floor, and solid decor never on a tile something else needs (a spawn, a pickup, a waypoint)
+  // nor with a footprint reaching out of its own tile.
   const taken = new Uint8Array(width * height);
   const take = (x: number, y: number): void => {
     const tx = tileOf(x);
@@ -271,6 +274,13 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
       issues.push({
         code: 'DECOR_INVALID',
         message: `Solid decor '${o.sprite}' shares its tile with the player start, an enemy, a pickup or a patrol waypoint`,
+        x,
+        y,
+      });
+    } else if (o.solid && !footprintInTile(o)) {
+      issues.push({
+        code: 'DECOR_INVALID',
+        message: `Solid decor '${o.sprite}' footprint must stay inside its tile`,
         x,
         y,
       });
