@@ -59,7 +59,8 @@ export const TEST_LEVEL: LevelSource = {
     { type: 'pickup', kind: 'lmg', x: 13.5, y: 1.5 },
     { type: 'pickup', kind: 'ironKey', x: 18.5, y: 3.5 },
     // Secret room (dark): the heavy machine gun as the reward.
-    { type: 'pickup', kind: 'hmg', x: 15.5, y: 5.5 },
+    // Beside the pushwall's path ((15,4) slides to (15,6)), so the block never passes over it.
+    { type: 'pickup', kind: 'hmg', x: 16.5, y: 5.5 },
   ],
   player: { x: 3.5, y: 2.5, facing: 'E' },
 };
