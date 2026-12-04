@@ -1,7 +1,8 @@
 import { buildFpWeapons } from '../art/fpWeapons';
-import { buildGuard } from '../art/guard';
+import { buildEnemyArt } from '../art/enemies';
+import type { EnemyArt } from '../art/enemies';
 import { PALETTE } from '../art/palette';
-import type { Sprite } from '../art/paperdoll';
+import type { Sprite, SpriteSet } from '../art/paperdoll';
 import { NOIR } from '../render/lighting';
 
 const ZOOM = 4;
@@ -60,55 +61,67 @@ function row(title: string, bg: string, figures: HTMLElement[]): HTMLElement {
   return section;
 }
 
+const KINDS: readonly { key: keyof EnemyArt; name: string; shoot: readonly [string, string] }[] = [
+  { key: 'guard', name: 'Guard (pistol)', shoot: ['aim', 'fire'] },
+  { key: 'soldier', name: 'Soldier (machine gun)', shoot: ['aim', 'fire'] },
+  { key: 'dog', name: 'Dog', shoot: ['snarl', 'bite'] },
+  { key: 'boss', name: 'Ratzenhuber', shoot: ['aim', 'fire'] },
+];
+const DEATH_NAMES = ['stagger', 'down', 'falling', 'lying'];
+
+/** Every frame of a set, labelled, in the order the renderer uses them. */
+function setFrames(set: SpriteSet, shoot: readonly [string, string]): { label: string; sprite: Sprite; mirror?: boolean }[] {
+  const frames: { label: string; sprite: Sprite; mirror?: boolean }[] = [];
+  for (const view of ['front', 'side', 'back'] as const) {
+    set.views[view].forEach((sprite, i) => frames.push({ label: `${view} ${i === 0 ? 'stand' : `walk ${i}`}`, sprite }));
+  }
+  frames.push({ label: 'side stand (mirrored)', sprite: set.views.side[0]!, mirror: true });
+  frames.push({ label: `shoot: ${shoot[0]}`, sprite: set.shoot[0]! }, { label: `shoot: ${shoot[1]}`, sprite: set.shoot[1]! });
+  frames.push({ label: 'pain', sprite: set.pain });
+  set.death.forEach((sprite, i) => frames.push({ label: `death ${i}: ${DEATH_NAMES[i] ?? ''}`, sprite }));
+  return frames;
+}
+
+function heading(text: string): HTMLElement {
+  const title = document.createElement('h2');
+  title.textContent = text;
+  title.style.cssText = 'font:14px monospace;margin:10px 12px;';
+  return title;
+}
+
 /**
- * Dev page (`?dev=sprites`): every guard frame at x4 on two backgrounds, the standing frame at several light levels,
- * and the first-person weapon placeholders.
+ * Dev page (`?dev=sprites`): for each enemy kind every frame at x4 on two backgrounds and the standing and fire frames
+ * at several light levels, then the first-person weapons.
  */
 export function showSpriteSheet(): void {
   document.body.replaceChildren();
   document.body.style.cssText = 'margin:0;background:#202020;color:#ddd;font:13px monospace;overflow:auto;';
-  const guard = buildGuard();
-
-  const frames: { label: string; sprite: Sprite; mirror?: boolean }[] = [];
-  for (const view of ['front', 'side', 'back'] as const) {
-    guard.views[view].forEach((sprite, i) =>
-      frames.push({ label: `${view} ${i === 0 ? 'stand' : `walk ${i}`}`, sprite }),
-    );
-  }
-  frames.push({ label: 'side stand (mirrored)', sprite: guard.views.side[0]!, mirror: true });
-  frames.push({ label: 'shoot: aim', sprite: guard.shoot[0]! }, { label: 'shoot: fire', sprite: guard.shoot[1]! });
-  frames.push({ label: 'pain', sprite: guard.pain });
-  const deathNames = ['stagger', 'kneel', 'falling', 'lying'];
-  guard.death.forEach((sprite, i) => frames.push({ label: `death ${i}: ${deathNames[i] ?? ''}`, sprite }));
-
+  const art = buildEnemyArt();
   const root = document.createElement('main');
-  const title = document.createElement('h2');
-  title.textContent = `Guard sprites, 32x48, x${ZOOM}`;
-  title.style.cssText = 'font:14px monospace;margin:10px 12px;';
-  root.append(title);
 
-  for (const bg of BACKGROUNDS) {
-    root.append(row(bg.name, bg.css, frames.map((f) => figure(f.sprite, f.label, 1, f.mirror ?? false))));
+  for (const kind of KINDS) {
+    const set = art[kind.key];
+    const stand = set.views.front[0]!;
+    const frames = setFrames(set, kind.shoot);
+    root.append(heading(`${kind.name} sprites, ${stand.w}x${stand.h}, x${ZOOM}`));
+    for (const bg of BACKGROUNDS) {
+      root.append(row(bg.name, bg.css, frames.map((f) => figure(f.sprite, f.label, 1, f.mirror ?? false))));
+    }
+    const lit: { name: string; sprite: Sprite }[] = [
+      { name: 'front', sprite: stand },
+      { name: 'side', sprite: set.views.side[0]! },
+      { name: kind.shoot[1], sprite: set.shoot[1]! },
+    ];
+    for (const bg of [BACKGROUNDS[1]!, BACKGROUNDS[0]!]) {
+      root.append(
+        row(
+          `${kind.name} at several light levels (${bg.name})`,
+          bg.css,
+          lit.flatMap((f) => LIGHT_LEVELS.map((l) => figure(f.sprite, `${f.name}, ${l.label}`, l.light))),
+        ),
+      );
+    }
   }
-  const stand = guard.views.front[0]!;
-  const fire = guard.shoot[1]!;
-  root.append(
-    row(
-      'Standing front frame lit at several light levels (near-black background)',
-      BACKGROUNDS[1]!.css,
-      LIGHT_LEVELS.map((l) => figure(stand, l.label, l.light)),
-    ),
-    row(
-      'Same on mid-grey',
-      BACKGROUNDS[0]!.css,
-      LIGHT_LEVELS.map((l) => figure(stand, l.label, l.light)),
-    ),
-    row(
-      'Fire frame (flash would be drawn fullbright later)',
-      BACKGROUNDS[1]!.css,
-      LIGHT_LEVELS.map((l) => figure(fire, l.label, l.light)),
-    ),
-  );
 
   const fp = buildFpWeapons();
   const fpFrames = (): HTMLElement[] =>
@@ -116,6 +129,8 @@ export function showSpriteSheet(): void {
       figure(fp[id].idle, `${id} idle`),
       figure(fp[id].fire, `${id} ${id === 'knife' ? 'stab' : 'fire'}`),
     ]);
-  for (const bg of BACKGROUNDS) root.append(row(`First-person weapons, 48x40 (${bg.name})`, bg.css, fpFrames()));
+  const size = `${fp.pistol.idle.w}x${fp.pistol.idle.h}`;
+  root.append(heading(`First-person weapons, ${size}, x${ZOOM}`));
+  for (const bg of BACKGROUNDS) root.append(row(bg.name, bg.css, fpFrames()));
   document.body.append(root);
 }

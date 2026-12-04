@@ -23,7 +23,7 @@ BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render b
 
 A step is done only when `npm test`, `npm run typecheck` and `npm run build` all exit 0. `npm run test:e2e` (Playwright) needs Chromium, about 150 MB, so ask Tomasz before `npx playwright install chromium`.
 
-`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every sprite frame zoomed, on grey and dark backgrounds, and at several light levels.
+`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the first-person weapons.
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
@@ -106,7 +106,8 @@ Things that are easy to break:
   - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.
   - Drawn far to near, depth-tested per column.
   - `pickView` picks the front, side or back view from the enemy angle versus the camera.
-  - `enemySpriteDraws` frame priority (R12j): dead → death stage every `DEATH_FRAME_TICKS` = 8 ticks from `Enemy.deathTick` (last held), shot or bite within `ENEMY_FIRE_FRAME_TICKS` = 6 ticks of `Enemy.lastShotTick` → fire, `attack` → aim, `pain` → pain, else walk/stand; shoot, pain and death frames are front-drawn and never mirrored.
+  - `enemySpriteDraws` draws each enemy from the set of its kind (`SpriteArt`: `guard`, `soldier`, `dog`, `boss`; a kind without a set falls back to the guard set at guard height). Frame sizes differ per kind, so the world height comes from `ENEMY_SCALE` (guard 0.9, soldier 0.9, dog 0.45, boss 0.98 wall heights), chosen so a sprite pixel is about the same size for every kind; `drawSprites` anchors every sprite's bottom row on the floor line.
+  - Frame priority (R12j): dead → death stage every `DEATH_FRAME_TICKS` = 8 ticks from `Enemy.deathTick` (last held), shot or bite within `ENEMY_FIRE_FRAME_TICKS` = 6 ticks of `Enemy.lastShotTick` → fire, `attack` → aim, `pain` → pain, else walk/stand; shoot, pain and death frames are front-drawn and never mirrored.
 - **Crosshair and weapon aim** (`render/crosshair.ts`, `render/weaponView.ts`, `art/fpWeapons.ts`).
   - Shots are hitscans along the centre column, so the crosshair sits at (`SCREEN_W / 2`, `VIEW_H / 2`). Its gap is the weapon's projected half-spread (`crosshairGap`: pistol 3 px, lmg 6, hmg 10); the knife gets a dot.
   - `HitConfirm` is fed the tick's drained events like `FlashTracker` and shows four diagonal ticks for 0.15 s of render time after a hit on an enemy, 0.3 s and longer, thicker, brighter ticks for a kill. A hit that lands on a fading kill mark re-flashes it at full strength and keeps it a kill.
@@ -114,8 +115,12 @@ Things that are easy to break:
 - **Texture colours.** Textures and palette colours are stored 0..1, straight from 0..255, with no sRGB decode.
 
 **Art (`src/art`).**
-- Sprites are drawn in code by a "paper doll" (`paperdoll.ts`) from primitives onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent.
-- `buildGuard()` returns a 32×48 `SpriteSet`.
+- Sprites are drawn in code from primitives and pixel maps onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent; the four enemy sets use 35.
+- `buildEnemyArt()` (`enemies.ts`) returns one `SpriteSet` per kind. Every set has the same shape: `views` front/side/back (frame 0 stands, the rest walk), `shoot` [aim, fire], `pain`, `death` (last = lying).
+  - Guard (`guard.ts`, 32×48) and soldier (`soldier.ts`, 36×48) come from the "paper doll" (`paperdoll.ts`), which is designed in a 32×48 box and centred in a wider frame; `DollSpec.kit` picks the kit and its poses. The guard holds a pistol upright at the shoulder and wears a holster. The soldier is broader, in a tan smock and banded helmet cover, with a long machine gun across the body, ammunition belts and a pack.
+  - Dog (`dog.ts`, 32×24) is drawn from pixel maps plus coded legs. Its `shoot` is [snarl, bite] and no dog frame uses `FLASH_INDICES`.
+  - Ratzenhuber (`ratzenhuber.ts`, 40×56) is drawn from pixel maps and primitives: greatcoat, crimson lapels, oversized cap, monocle. His cap badge is fictional (crossed keys in a ring, at this size a brass saltire in a brass oval). A pale saltire with dark quarters reads as a Balkenkreuz, so keep the badge one colour.
+- Only the fire frames of guard, soldier and boss carry `FLASH_INDICES` pixels, painted after the outline.
 - No image files and no generative-model images.
 
 **Audio (`src/audio`).**

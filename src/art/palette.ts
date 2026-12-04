@@ -1,6 +1,6 @@
 /**
  * Shared sprite palette: colours stored 0..255 (the renderer divides by 255 like textures:
- * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the guard uses about 29.
+ * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the four enemy sets use 35.
  */
 export const PALETTE: readonly [number, number, number][] = [
   [0, 0, 0], // 0 transparent
@@ -33,6 +33,11 @@ export const PALETTE: readonly [number, number, number][] = [
   [30, 36, 38], // 27 uniform deep (lines between overlapping body parts)
   [74, 38, 34], // 28 skin in the helmet's shadow
   [240, 236, 222], // 29 eye glint
+  [150, 132, 92], // 30 camouflage smock light (soldier)
+  [110, 96, 64], // 31 smock mid
+  [72, 62, 42], // 32 smock dark
+  [134, 138, 148], // 33 greatcoat light (boss; mid and dark reuse 17 and 15)
+  [148, 40, 36], // 34 crimson (boss lapels and cap band)
 ];
 
 /** Named palette indices (keep in sync with PALETTE above). */
@@ -67,6 +72,11 @@ export const C = {
   uniformDeep: 27,
   skinDeep: 28,
   eyeWhite: 29,
+  smockLight: 30,
+  smock: 31,
+  smockDark: 32,
+  coatLight: 33,
+  crimson: 34,
 } as const;
 
 /** Muzzle flash colours; the renderer may draw these fullbright later. */

@@ -1,7 +1,7 @@
 import { PALETTE } from '../art/palette';
 import type { Sprite, SpriteSet } from '../art/paperdoll';
 import { angleTo, normAngle } from '../core/math';
-import type { World } from '../sim/types';
+import type { Enemy, World } from '../sim/types';
 import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { NOIR } from './lighting';
@@ -20,13 +20,31 @@ export interface SpriteDraw {
   fullbright?: boolean;
 }
 
-/** Art used by the world renderer; every enemy kind uses the guard set until Task 15. */
+/**
+ * Art used by the world renderer: one sprite set per enemy kind (`boss` is Ratzenhuber).
+ * A kind without its own set is drawn with the guard set at guard height.
+ */
 export interface SpriteArt {
   guard: SpriteSet;
+  soldier?: SpriteSet;
+  dog?: SpriteSet;
+  boss?: SpriteSet;
 }
 
 /** World height of a guard in wall heights (R9d). */
 export const GUARD_SCALE = 0.9;
+
+/**
+ * World height of each kind's sprite frame in wall heights (R15a-2). Chosen so a sprite pixel is about the same size
+ * for every kind (48 px per 0.9): the 24 px dog frame is 0.45 high, a low animal and not a squashed man; the 56 px
+ * boss frame would be 1.05 at that density, so it is capped just under the ceiling.
+ */
+export const ENEMY_SCALE: Readonly<Record<Enemy['kind'], number>> = {
+  guard: GUARD_SCALE,
+  soldier: 0.9,
+  dog: 0.45,
+  boss: 0.98,
+};
 
 /** Sprites closer than this perpendicular distance are skipped (avoids huge projections). */
 const NEAR_CLIP = 0.1;
@@ -150,7 +168,7 @@ export const ENEMY_FIRE_FRAME_TICKS = 6;
 export const DEATH_FRAME_TICKS = 8;
 
 /**
- * Sprites for all enemies (R12j), first match wins:
+ * Sprites for all enemies, each from the set of its kind (R15a-2). Frame priority (R12j), first match wins:
  * 1. dead: death stage `floor((tick - deathTick) / DEATH_FRAME_TICKS)`, the last stage held;
  * 2. a shot or bite at most ENEMY_FIRE_FRAME_TICKS ticks ago: the fire frame, also after the enemy returned to chase;
  * 3. attack: the aim frame;
@@ -160,9 +178,10 @@ export const DEATH_FRAME_TICKS = 8;
  * Shoot, pain and death frames are drawn from the front and never mirrored.
  */
 export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
-  const set = art.guard;
   const out: SpriteDraw[] = [];
   for (const e of world.enemies) {
+    const own = art[e.kind];
+    const set = own ?? art.guard;
     let sprite: Sprite | undefined;
     let mirror = false;
     const sinceShot = world.tick - e.lastShotTick;
@@ -183,7 +202,7 @@ export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): Spr
       mirror = v.mirror;
     }
     if (!sprite) continue;
-    out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror, scale: GUARD_SCALE });
+    out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror, scale: own ? ENEMY_SCALE[e.kind] : GUARD_SCALE });
   }
   return out;
 }
