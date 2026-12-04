@@ -8,6 +8,7 @@ import { assignPartners, updateEnemies } from './ai/fsm';
 import { updateDoors } from './doors';
 import { movePlayer } from './movement';
 import { hearPlayerShots } from './noise';
+import { updatePickups } from './pickups';
 import { updatePushwalls } from './pushwalls';
 import { tryUse } from './use';
 import { updatePlayerWeapon } from './weapons';
@@ -138,13 +139,14 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
 }
 
 /**
- * Advances the simulation by one fixed tick. Does nothing unless the game is still playing. Order: move → weapon →
- * noise (enemies react to this tick's player shot before the AI runs, R13b) → enemies → alarm → use → doors →
- * pushwalls.
+ * Advances the simulation by one fixed tick. Does nothing unless the game is still playing. Order: move → pickups
+ * (what the player walked onto this tick, R14b) → weapon → noise (enemies react to this tick's player shot before the
+ * AI runs, R13b) → enemies → alarm → use → doors → pushwalls.
  */
 export function step(world: World, cmd: Command): void {
   if (world.status !== 'playing') return;
   movePlayer(world, cmd);
+  updatePickups(world);
   const weaponEvents = world.events.length;
   updatePlayerWeapon(world, cmd);
   hearPlayerShots(world, weaponEvents);

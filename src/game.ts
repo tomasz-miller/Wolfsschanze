@@ -6,17 +6,22 @@ import { HitConfirm } from './render/crosshair';
 import { FlashTracker } from './render/lighting';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
-import { parseLevel } from './level/parse';
 import { loadoutFromSearch } from './dev/loadout';
-import { createWorld, step, takeEvents } from './sim/world';
+import { loadSave } from './game/save';
+import { createSession } from './game/session';
+import { browserStore, memoryStore } from './platform/storage';
+import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 const overlay = document.getElementById('overlay');
 if (!canvas || !overlay) throw new Error('#game canvas or #overlay not found');
 
 const SENSITIVITY = 1;
+/** Levels in play order. M1 plays TEST_LEVEL alone until level 1 joins CAMPAIGN (a later task). */
+const LEVELS = [TEST_LEVEL];
 /** `?give=all` starts (and restarts) with every weapon and full ammo. */
-const LOADOUT = loadoutFromSearch(window.location.search);
+const requested = loadoutFromSearch(window.location.search);
+const DEV_LOADOUT = requested === DEFAULT_LOADOUT ? undefined : requested;
 
 document.body.style.cssText = 'margin:0;background:#000;overflow:hidden;';
 canvas.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);image-rendering:pixelated;';
@@ -31,9 +36,13 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-// Parsed once: the renderer caches the light bake per level object, so a restart reuses it.
-const level = parseLevel(TEST_LEVEL);
-let world = createWorld(level, 1, LOADOUT);
+// Boots from the autosave if it is valid (the menu with Continue / New game comes in a later task). The session parses
+// each level once, so the renderer's light bake, cached per level object, survives restarts. A `?give=all` session
+// saves to memory only, so the dev loadout never reaches the player's autosave.
+const store = browserStore();
+const session = createSession(LEVELS, DEV_LOADOUT ? memoryStore() : store, loadSave(store, LEVELS.length), 1, {
+  devLoadout: DEV_LOADOUT,
+});
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
 let flashes = new FlashTracker();
@@ -41,10 +50,11 @@ let hits = new HitConfirm();
 const sink = createWebAudioSink();
 const footsteps = createFootsteps();
 
-// Temporary until the level summary screen (Task 18) and the death screen (Task 14): the elevator or the player's
-// death ends the level here, and a click restarts it.
+// Temporary until the level summary screen (Task 18): the elevator ends the level and a click goes on to the next one
+// (M1 has one level, so it starts again with the start-of-game loadout). After death a click restarts the level with
+// the loadout it was entered with.
 let ended: 'complete' | 'dead' | null = null;
-const ENDED_TEXT = { complete: 'Level complete. Click to restart', dead: 'You died. Click to restart' } as const;
+const ENDED_TEXT = { complete: 'Level complete. Click to continue', dead: 'You died. Click to restart' } as const;
 let paused = true;
 function setPaused(p: boolean): void {
   paused = p;
@@ -52,8 +62,10 @@ function setPaused(p: boolean): void {
 }
 setPaused(true);
 
-function restartLevel(): void {
-  world = createWorld(level, 1, LOADOUT);
+/** Leaves the ended level: a new world for the session, and fresh per-level render and audio state. */
+function leaveLevel(how: 'complete' | 'dead'): void {
+  if (how === 'complete') session.nextLevel();
+  else session.restartLevel();
   flashes = new FlashTracker();
   hits = new HitConfirm();
   sink.loop('siren', false);
@@ -63,7 +75,7 @@ function restartLevel(): void {
 
 canvas.addEventListener('click', () => {
   sink.unlock();
-  if (ended) restartLevel();
+  if (ended) leaveLevel(ended);
   try {
     const r = canvas.requestPointerLock() as unknown;
     if (r instanceof Promise) r.catch(() => undefined);
@@ -87,6 +99,7 @@ window.addEventListener('blur', () => {
 const loop = createGameLoop({
   readCommand: () => input.consumeCommand(SENSITIVITY),
   step: (cmd) => {
+    const world = session.world;
     if (world.status === 'playing') {
       step(world, cmd);
       const events = takeEvents(world);
@@ -102,7 +115,10 @@ const loop = createGameLoop({
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     }
   },
-  render: (_alpha, t) => renderer.render(world, t, flashes.activeDynLights(world.tick), hits.sample(t)),
+  render: (_alpha, t) => {
+    const world = session.world;
+    renderer.render(world, t, flashes.activeDynLights(world.tick), hits.sample(t));
+  },
   isPaused: () => paused,
 });
 loop.start();

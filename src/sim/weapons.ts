@@ -257,10 +257,14 @@ function fireArm(world: World, spec: WeaponSpec): void {
   }
 }
 
-/** Switches weapon unless it is not owned or is a firearm without ammo. */
-function select(p: Player, id: WeaponId): void {
+/**
+ * Switches weapon unless it is not owned or is a firearm without ammo. A switch drops a buffered single-shot press.
+ * Used by the `select` command and by weapon pickups (sim/pickups.ts).
+ */
+export function selectWeapon(p: Player, id: WeaponId): void {
   if (!p.weapons.includes(id)) return;
   if (WEAPONS[id].ammo > p.ammo) return;
+  if (p.current !== id) p.firePending = false;
   p.current = id;
 }
 
@@ -274,11 +278,7 @@ function select(p: Player, id: WeaponId): void {
  */
 export function updatePlayerWeapon(world: World, cmd: Command): void {
   const p = world.player;
-  if (cmd.select !== undefined) {
-    const prev = p.current;
-    select(p, cmd.select);
-    if (p.current !== prev) p.firePending = false;
-  }
+  if (cmd.select !== undefined) selectWeapon(p, cmd.select);
   const spec = WEAPONS[p.current];
   const pressed = cmd.firePressed === true || (cmd.fire && !p.fireHeld);
   p.fireHeld = cmd.fire;

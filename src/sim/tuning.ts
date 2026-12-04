@@ -120,3 +120,15 @@ export const BURST_WINDOW = 3;
 export const ALARM_SEARCH_RADIUS = 8;
 /** Seconds a wandering enemy pauses at each spot, drawn uniformly from [min, max) with the world rng. */
 export const SEARCH_PAUSE = [0.5, 1.5] as const;
+
+/** The player takes a pickup whose centre is at most this many tiles from the player centre (Task 14). */
+export const PICKUP_RADIUS = 0.5;
+/** Player health cap; health pickups are left lying at full health. */
+export const HEALTH_MAX = 100;
+/** Health restored by a medkit and by a ration. */
+export const MEDKIT_HEAL = 25;
+export const RATION_HEAL = 10;
+/** Rounds in a level-placed ammo pickup (an enemy drop carries its own `amount`, ENEMY_AMMO_DROP). */
+export const AMMO_PICKUP = 8;
+/** Rounds that come with a weapon pickup (lmg, hmg). */
+export const WEAPON_PICKUP_AMMO = 10;

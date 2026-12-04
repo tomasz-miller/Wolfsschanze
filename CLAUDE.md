@@ -25,19 +25,24 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 `?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every sprite frame zoomed, on grey and dark backgrounds, and at several light levels.
 
-`?give=all` (`http://localhost:5173/?give=all`) starts the game, and every restart, with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`). Without it the world uses `DEFAULT_LOADOUT` (knife and pistol).
+`?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
 ## Architecture
 
 **Entry and loop.**
 - `src/main.ts` only dispatches: it loads `dev/spriteSheet.ts` for `?dev=sprites` and `game.ts` otherwise.
-- `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the pause overlay and the temporary "Level complete. Click to restart" and "You died. Click to restart" screens (both restart through the same path). The real summary screen comes in Task 18, the death screen in Task 14.
+- `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the pause overlay and the temporary "Level complete. Click to continue" (→ `session.nextLevel()`) and "You died. Click to restart" (→ `session.restartLevel()`) screens. Leaving a level also resets `FlashTracker`, `HitConfirm`, footsteps and the siren. The real summary screen comes in Task 18; the menu with Continue / New game later. M1 plays `[TEST_LEVEL]` alone.
+- **Session and autosave** (`src/game/session.ts`, `src/game/save.ts`, `src/platform/storage.ts`, R14e–g).
+  - `game.ts` boots `createSession(LEVELS, store, loadSave(store, LEVELS.length), 1)` from the autosave if it is valid. The session owns `world`, `levelIndex` and `startLoadout` (the loadout at level entry) and parses each level once, so the renderer's bake cache survives restarts.
+  - `restartLevel()`: the same level with `startLoadout`; keys, pickups, enemies and stats as at level start. `nextLevel()`: saves `{levelIndex + 1, the player's current loadout}` and starts it. Past the last level it clears the save and starts level 0 with `DEFAULT_LOADOUT` (episode done; with one level that is every completion). `levelTimeSec` = `world.tick * DT`.
+  - The save (`'wolfsschanze.save.v1'`, `{version: 1, levelIndex, loadout}`) is written whenever a level is entered (boot, `nextLevel`), not on restart. `loadSave` returns null for anything invalid. Keys are per level and never saved.
+  - Only `platform/storage.ts` touches `localStorage`: `browserStore()` wraps it in try/catch and falls back to memory for good after the first failure; `memoryStore()` for tests and dev sessions.
 - The loop is a fixed 60 Hz step (`core/fixedStep.ts`, `DT = 1/60`, max 5 steps per frame).
 - Input is read lazily on the first sim step of a frame, so frames with zero steps drop nothing. Space (`use`) is edge-triggered. Left click sets both `fire` (held, for automatic weapons) and the edge-triggered `firePressed`; single-shot weapons buffer one press that arrives during cooldown (`Player.firePending`).
 
 **Simulation (`src/sim`, `src/level`) is deterministic and pure.**
 - No DOM, `Math.random`, `Date.now` or `performance.now`. All randomness comes from the world's seeded `Rng` (mulberry32).
-- `step(world, cmd)` runs one command per tick: move → weapon (`updatePlayerWeapon`) → noise (`hearPlayerShots`, on this tick's player `shot` events) → enemies (`updateEnemies`) → alarm (`updateAlarm`) → use → doors → pushwalls.
+- `step(world, cmd)` runs one command per tick: move → pickups (`updatePickups`) → weapon (`updatePlayerWeapon`) → noise (`hearPlayerShots`, on this tick's player `shot` events) → enemies (`updateEnemies`) → alarm (`updateAlarm`) → use → doors → pushwalls.
 - Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`, `HitConfirm`).
 - `hashWorld` (FNV-1a) supports the determinism tests.
 - Enemy AI lives in `sim/ai`: `canSee` (cone ±60°, range 20, grid LOS that closed doors and moving pushwalls block), `findPath` (A*, 8 directions, no corner cutting, capped at 2000 expanded nodes) and `updateEnemies` (stand/patrol → alerted → chase → search → stand; after an alarm switch-off search → return → stand, or → patrol; alert partners paired at load). Enemies open unlocked doors on their path and repath at most every 0.5 s. `setState`/`startChase`/`becomeAlerted` live in `sim/ai/state.ts` so `fsm.ts`, `combat.ts` and `noise.ts` share them without an import cycle. `setState` also clears `runTo` outside runToAlarm and pain, and `wander`/`pause`/`returnHome` outside search.
@@ -58,6 +63,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
   - Search with the alarm off: turn in place for `SEARCH_TIME`, then stand. With the alarm on: walk to `lastSeen`, then wander for good around that spot (`Enemy.wander`): random empty tiles within 8 BFS steps of it from the world rng, a 0.5–1.5 s look-around pause after each leg, path requests still rate-limited by `REPATH_INTERVAL`.
 - All gameplay numbers live in `sim/tuning.ts`. Distances are in tiles: player radius 0.25, enemy radius 0.3, use range 1.0.
 - Against walls the player and enemies are square bodies (half-size = radius) that clamp only against tiles newly entered. Against each other, living actors are circles (`sim/actorCollision.ts`); a move that does not deepen an existing overlap is allowed, and dead bodies never block.
+- Pickups (`sim/pickups.ts`, R14b–c): the player takes a pickup within 0.5 of its centre that is of use now; each one sets `taken` and emits one `pickup` event. Medkit +25, ration +10 (cap 100, left lying at full health); ammo +8, an enemy drop its `amount` (cap `AMMO_MAX`, left lying at the cap); a new lmg/hmg is added in slot order with +10 ammo and selected through `selectWeapon` (the `select` rules, drops a buffered press); an owned one gives +10 ammo only and is left lying at the cap; keys set `player.keys`.
 - Doors open in 0.5 s, stay open 4 s, and never close on an occupied tile. Pushwalls move 2 tiles at 1 tile/s. The elevator sets `status = 'complete'`.
 
 **Levels.**
