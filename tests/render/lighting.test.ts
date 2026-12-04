@@ -222,3 +222,45 @@ describe('applyFogPass', () => {
     expect(maxDiff).toBeLessThan(1e-6);
   });
 });
+
+describe('makeShade wall Lambert uses the 3D direction to the lamp', () => {
+  const ROOM = ['#####', '#...#', '#...#', '#...#', '#...#', '#####'];
+  const K = NOIR.falloff;
+  const POWER = 2.4;
+  /** A moment at which lamp 0 is not in a flicker dip (steady lamps still flicker by up to 2.5%). */
+  const T = 2;
+
+  it('a lamp 0.12 off its own wall lights a pool around itself, not a floor-to-ceiling stripe', () => {
+    // Warm lamp at z 0.9 on the north wall (face y = 1); samples on that face straight behind the lamp.
+    const w = worldWith(ROOM, [{ x: 2.5, y: 1.12 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], T);
+    shade(2.5, 1, 0.9, 0, 1, 0, out);
+    const atLamp = out[0]!;
+    shade(2.5, 1, 0.1, 0, 1, 0, out);
+    const nearFloor = out[0]!;
+    // The 2D Lambert (direction without the height difference) gives a ratio of about 1.4 here.
+    expect(atLamp / nearFloor).toBeGreaterThan(2);
+    expect(atLamp).toBeGreaterThan(1.5);
+    expect(nearFloor).toBeGreaterThan(NOIR.ambient);
+  });
+
+  it('a lamp far from the wall lights it about as before', () => {
+    // Lamp 2 tiles in front of the north wall. The light distance is measured from the shaded point 0.02 off the face.
+    const w = worldWith(ROOM, [{ x: 2.5, y: 3 }]);
+    const shade = makeShade(w, bakeLighting(w.level), [], T);
+    const flick0 = (() => {
+      shade(2.5, 1, 0.9, 0, 1, 0, out);
+      return (out[0]! - NOIR.ambient) / (POWER / (1 + K * 1.98 * 1.98));
+    })();
+    // At the lamp's own height the 3D and the 2D term are the same: Lambert 1, only falloff (and the steady flicker).
+    expect(flick0).toBeGreaterThan(0.97);
+    expect(flick0).toBeLessThanOrEqual(1.0001);
+    // Lower on the wall the old 2D term would give flick0 * POWER / (1 + K * d2); the 3D one is 2% under it (1.98 / hypot(1.98, 0.4)).
+    shade(2.5, 1, 0.5, 0, 1, 0, out);
+    const d2 = 1.98 * 1.98 + 0.4 * 0.4;
+    const twoD = (flick0 * POWER) / (1 + K * d2);
+    const got = out[0]! - NOIR.ambient;
+    expect(got / twoD).toBeGreaterThan(0.97);
+    expect(got / twoD).toBeLessThan(0.995);
+  });
+});
