@@ -4,7 +4,7 @@ import type { WallTex } from '../level/types';
 import { TEX } from './framebuffer';
 
 export type Texture = Float32Array;
-export type TextureSet = Record<WallTex | 'doorFrame' | 'floor' | 'ceiling', Texture>;
+export type TextureSet = Record<WallTex | 'doorFrame' | 'alarmSwitchOn' | 'floor' | 'ceiling', Texture>;
 
 type Rgb = [number, number, number];
 
@@ -80,6 +80,91 @@ function doorFrameAt(rng: Rng, x: number, y: number): Rgb {
   return [b * 0.8, b * 0.88, b];
 }
 
+/**
+ * Alarm switch box, one brick wide and under two brick rows high, centred on the wall: a steel box with a vertical
+ * slot, a pivot, and a lever with a red knob; a signal lamp top right; a hazard strip along the bottom.
+ * Lever up = alarm off, lever down and the lamp lit = alarm on.
+ */
+const SWITCH_X = 11;
+const SWITCH_Y = 9;
+const SWITCH_OFF = [
+  'hhhhhhhhho',
+  'hmkKkkmllo',
+  'hmdkkdmllo',
+  'hmsaAsmmmo',
+  'hmsaAsmmmo',
+  'hmsaAsmrmo',
+  'hmPppPmmmo',
+  'hmsnnsmmmo',
+  'hmsnnsmrmo',
+  'hmsnnsmmmo',
+  'hmsnnsmmmo',
+  'hmmssmmmmo',
+  'hybybybybo',
+  'oooooooooo',
+  ' xxxxxxxxxx',
+];
+const SWITCH_ON = [
+  'hhhhhhhhho',
+  'hmmssmmLWo',
+  'hmsnnsmLLo',
+  'hmsnnsmmmo',
+  'hmsnnsmmmo',
+  'hmsnnsmrmo',
+  'hmPppPmmmo',
+  'hmsaAsmmmo',
+  'hmsaAsmrmo',
+  'hmsaAsmmmo',
+  'hmkKkkmmmo',
+  'hmdkkdmmmo',
+  'hybybybybo',
+  'oooooooooo',
+  ' xxxxxxxxxx',
+];
+const SWITCH_COLOURS: Record<string, Rgb> = {
+  h: [128, 132, 140], // lit top and left edge
+  o: [22, 23, 28], // shaded bottom and right edge
+  m: [72, 76, 86], // box face
+  s: [30, 31, 36], // slot rim
+  n: [8, 8, 10], // slot
+  a: [222, 222, 212], // lever arm
+  A: [120, 120, 118], // lever arm, shaded side
+  p: [172, 174, 178], // pivot
+  P: [86, 88, 92],
+  k: [186, 34, 26], // knob
+  K: [246, 128, 104], // knob highlight
+  d: [104, 18, 14], // knob shade
+  l: [64, 12, 10], // lamp off
+  L: [255, 52, 34], // lamp on
+  W: [255, 190, 160], // lamp on, hot spot
+  r: [136, 140, 148], // rivet
+  y: [196, 160, 40], // hazard strip
+  b: [20, 20, 22],
+};
+/** Texel rectangle (inclusive) of the signal lamp, which the renderer makes emissive while the alarm is on. */
+export const SWITCH_LAMP = { x0: SWITCH_X + 7, y0: SWITCH_Y + 1, x1: SWITCH_X + 8, y1: SWITCH_Y + 2 } as const;
+
+function paintSwitch(t: Texture, rows: readonly string[]): void {
+  rows.forEach((row, ry) => {
+    for (let rx = 0; rx < row.length; rx++) {
+      const ch = row[rx]!;
+      if (ch === ' ') continue;
+      const i = ((SWITCH_Y + ry) * TEX + SWITCH_X + rx) * 3;
+      if (ch === 'x') {
+        // Shadow the box casts on the concrete below and to the right.
+        t[i] = t[i]! * 0.55;
+        t[i + 1] = t[i + 1]! * 0.55;
+        t[i + 2] = t[i + 2]! * 0.55;
+        continue;
+      }
+      const c = SWITCH_COLOURS[ch]!;
+      t[i] = c[0] / 255;
+      t[i + 1] = c[1] / 255;
+      t[i + 2] = c[2] / 255;
+    }
+  });
+}
+
 /** Deterministic procedural textures; consumes only createRng(seed). */
 export function buildTextures(seed: number): TextureSet {
   const rng = createRng(seed);
@@ -105,16 +190,10 @@ export function buildTextures(seed: number): TextureSet {
     if (seam) return [base[0] * 0.5, base[1] * 0.5, base[2] * 0.5];
     return base;
   });
-  const alarmSwitch = makeTex((x, y) => {
-    const box = x >= 8 && x <= 23 && y >= 8 && y <= 23;
-    if (!box) return concreteAt(rng, x, y);
-    const edge = x === 8 || x === 23 || y === 8 || y === 23;
-    // lever: diagonal from the box centre towards the upper right
-    const lever = x >= 16 && x <= 21 && Math.abs(16 - y - (x - 16)) <= 0 && y >= 10;
-    if (lever) return [225, 205, 200];
-    const b = edge ? 90 : 150 + rng.next() * 14;
-    return [b, b * 0.16, b * 0.14];
-  });
+  const alarmSwitch = makeTex((x, y) => concreteAt(rng, x, y));
+  const alarmSwitchOn = alarmSwitch.slice();
+  paintSwitch(alarmSwitch, SWITCH_OFF);
+  paintSwitch(alarmSwitchOn, SWITCH_ON);
   const floor = makeTex((x, y) => {
     const grout = x % 16 === 0 || y % 16 === 0;
     const b = grout ? 30 : 68 + rng.next() * 16;
@@ -124,5 +203,5 @@ export function buildTextures(seed: number): TextureSet {
     const b = y % 32 === 0 ? 28 : 52 + rng.next() * 14;
     return [b, b, b * 1.02];
   });
-  return { concrete, wood, steel, door, brassDoor, ironDoor, doorFrame, elevator, alarmSwitch, floor, ceiling };
+  return { concrete, wood, steel, door, brassDoor, ironDoor, doorFrame, elevator, alarmSwitch, alarmSwitchOn, floor, ceiling };
 }

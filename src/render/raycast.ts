@@ -3,6 +3,7 @@ import type { WallTex } from '../level/types';
 import type { Player, World } from '../sim/types';
 import { VIEW_H, TEX } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
+import { SWITCH_LAMP } from './textures';
 import type { buildTextures } from './textures';
 
 export interface RayHit {
@@ -269,6 +270,9 @@ for (let y = 0; y < VIEW_H; y++) {
 
 const shadeOut = new Float32Array(3);
 
+/** Light factor the lit signal lamp of the alarm switch never drops below. */
+const SWITCH_LAMP_GLOW = 1.2;
+
 /** Draws walls, floor and ceiling into rows 0..VIEW_H-1 of `fb` (HUD rows untouched) and fills fb.depth and fb.pixDist. */
 export function drawWorldGeometry(
   fb: Framebuffer,
@@ -284,6 +288,7 @@ export function drawWorldGeometry(
   const floorTex = tex.floor;
   const ceilTex = tex.ceiling;
   const out = shadeOut;
+  const alarmOn = world.alarm.active;
 
   for (let x = 0; x < w; x++) {
     const cameraX = (2 * (x + 0.5)) / w - 1;
@@ -299,9 +304,11 @@ export function drawWorldGeometry(
     const wallStart = Math.max(0, Math.ceil(top - 0.5));
     const wallEnd = Math.min(VIEW_H - 1, Math.ceil(half + lineH / 2 - 0.5) - 1);
 
-    // Wall slice.
-    const wt = tex[hit.tex];
+    // Wall slice. The alarm switch shows its lever down, and its signal lamp glows, once the alarm is on.
+    const switchOn = alarmOn && hit.tex === 'alarmSwitch';
+    const wt = switchOn ? tex.alarmSwitchOn : tex[hit.tex];
     const texX = Math.min(TEX - 1, Math.floor(hit.wallU * TEX));
+    const lampCol = switchOn && texX >= SWITCH_LAMP.x0 && texX <= SWITCH_LAMP.x1;
     const hitX = ox + hit.dist * rdx;
     const hitY = oy + hit.dist * rdy;
     for (let y = wallStart; y <= wallEnd; y++) {
@@ -311,6 +318,13 @@ export function drawWorldGeometry(
       shade(hitX, hitY, 1 - v, hit.nx, hit.ny, 0, out);
       const i = (y * w + x) * 3;
       pixDist[y * w + x] = wallDist;
+      if (lampCol && texY >= SWITCH_LAMP.y0 && texY <= SWITCH_LAMP.y1) {
+        // Emissive: at least its own colour, whatever the light.
+        rgb[i] = wt[ti]! * Math.max(SWITCH_LAMP_GLOW, out[0]!);
+        rgb[i + 1] = wt[ti + 1]! * Math.max(SWITCH_LAMP_GLOW, out[1]!);
+        rgb[i + 2] = wt[ti + 2]! * Math.max(SWITCH_LAMP_GLOW, out[2]!);
+        continue;
+      }
       rgb[i] = wt[ti]! * out[0]!;
       rgb[i + 1] = wt[ti + 1]! * out[1]!;
       rgb[i + 2] = wt[ti + 2]! * out[2]!;
