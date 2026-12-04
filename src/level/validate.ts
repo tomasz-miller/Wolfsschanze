@@ -11,7 +11,8 @@ export interface ValidationIssue {
     | 'BOSS_ARENA_INVALID'
     | 'PATROL_UNREACHABLE'
     | 'DOOR_NOT_FRAMED'
-    | 'LIGHT_NOT_ON_WALL';
+    | 'LIGHT_NOT_ON_WALL'
+    | 'DECOR_INVALID';
   message: string;
   x?: number;
   y?: number;
@@ -24,8 +25,34 @@ const DIRS: ReadonlyArray<readonly [number, number]> = [
   [0, -1],
 ];
 
-/** 4-directional flood fill from (sx, sy) over tiles accepted by `passable`. Returns visited flags. */
-function flood(level: ParsedLevel, sx: number, sy: number, passable: (t: Tile) => boolean): Uint8Array {
+/**
+ * Flags of the empty tiles that hold a solid decor object. The sim lets nobody onto such a tile (isBlockedTile for
+ * the player, walkableTile for enemy paths), so no reachability check may cross it. Like the sim, decor on any other
+ * tile blocks nothing (it is reported as DECOR_INVALID instead).
+ */
+function solidDecorTiles(level: ParsedLevel): Uint8Array {
+  const { width, height, tiles } = level;
+  const mask = new Uint8Array(width * height);
+  for (const o of level.source.objects) {
+    if (o.type !== 'decor' || !o.solid) continue;
+    const x = Math.floor(o.x);
+    const y = Math.floor(o.y);
+    if (x >= 0 && y >= 0 && x < width && y < height && tiles[y * width + x] === 'empty') mask[y * width + x] = 1;
+  }
+  return mask;
+}
+
+/**
+ * 4-directional flood fill from (sx, sy) over tiles accepted by `passable` and not flagged in `blocked`. Returns
+ * visited flags. The start tile always counts as visited.
+ */
+function flood(
+  level: ParsedLevel,
+  sx: number,
+  sy: number,
+  passable: (t: Tile) => boolean,
+  blocked: Uint8Array,
+): Uint8Array {
   const { width, height, tiles } = level;
   const seen = new Uint8Array(width * height);
   const stack: number[] = [sy * width + sx];
@@ -39,7 +66,7 @@ function flood(level: ParsedLevel, sx: number, sy: number, passable: (t: Tile) =
       const ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
       const ni = ny * width + nx;
-      if (seen[ni] === 1) continue;
+      if (seen[ni] === 1 || blocked[ni] === 1) continue;
       const t = tiles[ni];
       if (t === undefined || !passable(t)) continue;
       seen[ni] = 1;
@@ -69,6 +96,7 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
   const { width, height, tiles, source } = level;
   const issues: ValidationIssue[] = [];
   const tileOf = (v: number): number => Math.floor(v);
+  const decor = solidDecorTiles(level);
 
   const keyTile = (kind: 'brassKey' | 'ironKey'): number[] =>
     source.objects.flatMap((o) =>
@@ -83,14 +111,14 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
   // Fixed point: locked doors open once their key tile is reachable.
   let hasBrass = false;
   let hasIron = false;
-  let reach = flood(level, sx, sy, playerPassable(hasBrass, hasIron));
+  let reach = flood(level, sx, sy, playerPassable(hasBrass, hasIron), decor);
   for (;;) {
     const nextBrass: boolean = hasBrass || brassKeys.some((i) => reach[i] === 1);
     const nextIron: boolean = hasIron || ironKeys.some((i) => reach[i] === 1);
     if (nextBrass === hasBrass && nextIron === hasIron) break;
     hasBrass = nextBrass;
     hasIron = nextIron;
-    reach = flood(level, sx, sy, playerPassable(hasBrass, hasIron));
+    reach = flood(level, sx, sy, playerPassable(hasBrass, hasIron), decor);
   }
 
   // Exit.
@@ -117,6 +145,7 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
       sx,
       sy,
       kind === 'brassKey' ? playerPassable(true, hasIron) : playerPassable(hasBrass, true),
+      decor,
     );
     const out: ValidationIssue[] = [];
     for (const i of idxs) {
@@ -165,7 +194,7 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
         });
       }
     } else if (o.type === 'enemy' && o.patrol && o.patrol.length > 0) {
-      const own = flood(level, tileOf(o.x), tileOf(o.y), enemyPassable);
+      const own = flood(level, tileOf(o.x), tileOf(o.y), enemyPassable, decor);
       for (const wp of o.patrol) {
         const wx = tileOf(wp.x);
         const wy = tileOf(wp.y);
@@ -216,6 +245,35 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
       x: tileOf(o.x),
       y: tileOf(o.y),
     });
+  }
+
+  // Decor stands on empty floor, and solid decor never on a tile something else needs: a spawn, a pickup, a waypoint.
+  const taken = new Uint8Array(width * height);
+  const take = (x: number, y: number): void => {
+    const tx = tileOf(x);
+    const ty = tileOf(y);
+    if (tx >= 0 && ty >= 0 && tx < width && ty < height) taken[ty * width + tx] = 1;
+  };
+  take(source.player.x, source.player.y);
+  for (const o of source.objects) {
+    if (o.type === 'enemy' || o.type === 'boss' || o.type === 'pickup') take(o.x, o.y);
+    if (o.type === 'enemy' && o.patrol) for (const wp of o.patrol) take(wp.x, wp.y);
+  }
+  for (const o of source.objects) {
+    if (o.type !== 'decor') continue;
+    const x = tileOf(o.x);
+    const y = tileOf(o.y);
+    const onFloor = x >= 0 && y >= 0 && x < width && y < height && tiles[y * width + x] === 'empty';
+    if (!onFloor) {
+      issues.push({ code: 'DECOR_INVALID', message: `Decor '${o.sprite}' must stand on an empty tile`, x, y });
+    } else if (o.solid && taken[y * width + x] === 1) {
+      issues.push({
+        code: 'DECOR_INVALID',
+        message: `Solid decor '${o.sprite}' shares its tile with the player start, an enemy, a pickup or a patrol waypoint`,
+        x,
+        y,
+      });
+    }
   }
 
   return issues;

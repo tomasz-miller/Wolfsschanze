@@ -23,6 +23,7 @@ export type WallTex =
 export type Facing = 'N' | 'E' | 'S' | 'W';
 export type EnemyKind = 'guard' | 'soldier' | 'dog';
 export type PickupKind = 'medkit' | 'ration' | 'ammo' | 'lmg' | 'hmg' | 'brassKey' | 'ironKey';
+export type DecorSprite = 'table' | 'barrel' | 'locker' | 'bunk';
 
 export type LevelObject =
   | { type: 'enemy'; kind: EnemyKind; x: number; y: number; facing: Facing; patrol?: Vec2[] }
@@ -45,7 +46,7 @@ export type LevelObject =
   | { type: 'pickup'; kind: PickupKind; x: number; y: number }
   | {
       type: 'decor';
-      sprite: 'table' | 'barrel' | 'locker' | 'bunk';
+      sprite: DecorSprite;
       x: number;
       y: number;
       solid: boolean;
