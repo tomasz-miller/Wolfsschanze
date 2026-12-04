@@ -35,7 +35,7 @@ function findTarget(world: World): { x: number; y: number } | undefined {
 
 /**
  * Handles the `use` command: opens doors, pushes secret walls, switches the alarm off (see switchAlarmOff), calls the
- * elevator. Only while playing.
+ * elevator. Only while playing. The elevator is locked (one `exitLocked`) while a boss is alive (R16f).
  */
 export function tryUse(world: World): void {
   // A player killed earlier this tick (by an enemy) can no longer use anything, the elevator included.
@@ -77,6 +77,10 @@ export function tryUse(world: World): void {
   }
 
   if (tile === 'elevator') {
+    if (world.enemies.some((e) => e.kind === 'boss' && e.state !== 'dead')) {
+      world.events.push({ t: 'exitLocked' });
+      return;
+    }
     world.status = 'complete';
     world.events.push({ t: 'levelComplete' });
   }

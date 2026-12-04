@@ -148,4 +148,20 @@ describe('findPath', () => {
     const b = findPath(w, { x: 1.5, y: 1.5 }, { x: 7.5, y: 3.5 });
     expect(a).toEqual(b);
   });
+
+  it('an optional tile filter keeps every node inside it; other callers are unaffected (R16b)', () => {
+    // An open room; the filter allows only rows 1..2, so the path may not dip into row 3.
+    const w = mk(['#######', '#.....#', '#.###.#', '#.....#', '#######']);
+    const from = { x: 1.5, y: 1.5 };
+    const to = { x: 5.5, y: 1.5 };
+    const rows12 = (_x: number, y: number) => y <= 2;
+    const path = findPath(w, from, to, MAX_PATH_NODES, undefined, rows12);
+    expect(path).not.toBeNull();
+    for (const n of path!) expect(Math.floor(n.y)).toBeLessThanOrEqual(2);
+    expect(findPath(w, from, to)).toEqual(path);
+    // A goal outside the filter, or one reachable only through tiles outside it, is not found.
+    expect(findPath(w, from, { x: 1.5, y: 3.5 }, MAX_PATH_NODES, undefined, rows12)).toBeNull();
+    expect(findPath(w, from, { x: 3.5, y: 3.5 }, MAX_PATH_NODES, undefined, (x, y) => y <= 2 || x === 3)).toBeNull();
+    expect(findPath(w, from, { x: 3.5, y: 3.5 })).not.toBeNull();
+  });
 });

@@ -24,6 +24,7 @@ import {
   SEARCH_TURN_SPEED,
 } from '../tuning';
 import type { Enemy, World } from '../types';
+import { updateRatzenhuber } from './bosses/ratzenhuber';
 import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
 import { findPath, isDecorOnlyTile, isWalkable } from './pathfind';
 import { canSee, lineOfSight } from './perception';
@@ -638,7 +639,8 @@ function search(world: World, e: Enemy): void {
  * One AI tick for every enemy, in id order (R11d): perception, state transitions and movement. Partners alarmed by
  * an enemy this tick become alerted after all enemies have run, in the order they were alarmed. Enemies whose
  * reaction ended this tick with a switch in reach compete for the one runner slot afterwards (R13c): the shortest
- * route wins (lower id on a tie) and enters runToAlarm, the others chase.
+ * route wins (lower id on a tie) and enters runToAlarm, the others chase. A boss runs updateRatzenhuber instead; dogs he
+ * releases join the list and run in the same tick.
  */
 export function updateEnemies(world: World): void {
   const alarmed: Enemy[] = [];
@@ -649,6 +651,12 @@ export function updateEnemies(world: World): void {
     const before = e.state;
     e.repath = Math.max(0, e.repath - DT);
     e.cooldown = Math.max(0, e.cooldown - DT);
+    if (e.kind === 'boss') {
+      // The boss runs his own machine, outside the alarm and partner logic (R16e).
+      updateRatzenhuber(world, e);
+      if (e.state === before) e.stateTime += DT;
+      continue;
+    }
     switch (e.state) {
       case 'stand':
       case 'patrol':

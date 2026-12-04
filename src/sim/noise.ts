@@ -1,6 +1,6 @@
 import type { Vec2 } from '../core/math';
 import { canSee } from './ai/perception';
-import { becomeAlerted, isOnDuty } from './ai/state';
+import { activateBoss, becomeAlerted, isOnDuty } from './ai/state';
 import { doorAt, isPassable } from './doors';
 import { flood } from './flood';
 import { BURST_SHOTS, BURST_THRESHOLD, NOISE_MAX_DIST } from './tuning';
@@ -40,7 +40,7 @@ export function propagateNoise(world: World, at: Vec2, maxDist: number = NOISE_M
  * An enemy on duty (isOnDuty: stand, patrol, return) or searching that hears it turns to the shot, takes it as
  * `lastSeen` and becomes alerted (normal reaction delay, `alert`, a dog's `bark`); its partner is alarmed the same way
  * afterwards, as with sight. Any other living enemy only takes the shot as `lastSeen`, and only while it cannot see
- * the player.
+ * the player. A boss that hears it is activated instead (R16e); an active one only takes it as `lastSeen` like the rest.
  * Every shot is recorded in `playerShots` for the burst alarm, with its burst weight unless that is 1 (Task 15d).
  */
 function hearShot(world: World, at: Vec2, weapon: WeaponId): void {
@@ -52,7 +52,9 @@ function hearShot(world: World, at: Vec2, weapon: WeaponId): void {
   for (const id of ids) {
     const e = world.enemies.find((x) => x.id === id);
     if (!e) continue;
-    if (isOnDuty(e) || e.state === 'search') {
+    if (e.boss && !e.boss.active) {
+      activateBoss(world, e);
+    } else if (e.kind !== 'boss' && (isOnDuty(e) || e.state === 'search')) {
       becomeAlerted(world, e, at);
       const p = e.partner === undefined ? undefined : world.enemies.find((x) => x.id === e.partner);
       if (p) partners.push(p);

@@ -98,6 +98,16 @@ export const PAIN_TIME = 0.25;
 /** Rounds in the ammo pickup a dead guard or soldier drops (Task 14 hands them out). */
 export const ENEMY_AMMO_DROP = 4;
 
+/** Ratzenhuber's pistol (Task 16): seconds between the starts of two attacks, damage per hit inclusive [min, max]. */
+export const BOSS_PISTOL = { cooldown: 0.6, dmg: [6, 12] } as const;
+/**
+ * Ratzenhuber's dogs (R16d): at activation he releases dogs until BOSS_DOGS_ALIVE of his are alive; then every
+ * BOSS_DOG_INTERVAL seconds after activation he releases one while fewer than that are alive; BOSS_DOGS_TOTAL in all.
+ */
+export const BOSS_DOG_INTERVAL = 12;
+export const BOSS_DOGS_ALIVE = 2;
+export const BOSS_DOGS_TOTAL = 6;
+
 /** A player firearm shot is heard by enemies at most this many tiles away along passable tiles (R13a). */
 export const NOISE_MAX_DIST = 20;
 /** An alerted guard or soldier runs for an alarm switch only if the tile in front of it is at most this far (R13c). */

@@ -221,9 +221,9 @@ function rollDamage(world: World, spec: WeaponSpec, dist: number): number {
   return Math.max(1, Math.round(base * (1 - Math.min(DAMAGE_FALLOFF_MAX, dist / DAMAGE_FALLOFF_DIST))));
 }
 
-/** Unalerted enemy (on duty, see isOnDuty) with the player behind it. */
+/** Unalerted enemy (on duty, see isOnDuty) with the player behind it. Never a boss, not even an inactive one (R16c). */
 function isBackstab(p: Player, e: Enemy): boolean {
-  if (!isOnDuty(e)) return false;
+  if (e.kind === 'boss' || !isOnDuty(e)) return false;
   return Math.cos(e.angle) * (p.pos.x - e.pos.x) + Math.sin(e.angle) * (p.pos.y - e.pos.y) < 0;
 }
 

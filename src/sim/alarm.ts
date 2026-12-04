@@ -166,7 +166,7 @@ export function touchesAlarmSwitch(world: World, pos: Vec2, goal: Vec2): boolean
  * patrolling, returning to duty, alerted or running for the alarm switch to search (patrols end; the search wanders
  * while the alarm is on, see sim/ai/fsm.ts). Deviation from the plan's "all non-dead → search":
  * enemies in chase, attack or pain keep their state, so a fight already under way is not interrupted, and enemies
- * already searching simply go on searching in alarm mode.
+ * already searching simply go on searching in alarm mode. A boss keeps his state whatever it is (R16e).
  */
 export function triggerAlarm(world: World): void {
   if (world.alarm.active) return;
@@ -174,6 +174,7 @@ export function triggerAlarm(world: World): void {
   world.alarm.tick = world.tick;
   world.events.push({ t: 'alarm' });
   for (const e of world.enemies) {
+    if (e.kind === 'boss') continue;
     if (isOnDuty(e) || e.state === 'alerted' || e.state === 'runToAlarm') {
       setState(e, 'search');
       e.path = [];
@@ -205,7 +206,7 @@ export function updateAlarm(world: World): void {
  * otherwise does nothing (the player cannot raise the alarm). The burst record is cleared, so only shots fired after
  * the switch-off count towards a new burst. Every searching enemy stops wandering and starts a fresh non-alarm search
  * (look around for SEARCH_TIME) that ends in a return to duty (`returnHome`, see sim/ai/fsm.ts). Enemies in any other
- * state keep it.
+ * state keep it, and so does a boss (R16e).
  */
 export function switchAlarmOff(world: World): void {
   const { alarm } = world;
@@ -214,7 +215,7 @@ export function switchAlarmOff(world: World): void {
   world.playerShots.length = 0;
   world.events.push({ t: 'alarmOff' });
   for (const e of world.enemies) {
-    if (e.state !== 'search') continue;
+    if (e.state !== 'search' || e.kind === 'boss') continue;
     setState(e, 'search');
     e.wander = undefined;
     e.pause = 0;

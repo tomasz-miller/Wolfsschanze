@@ -12,56 +12,14 @@ import { updatePickups } from './pickups';
 import { updatePushwalls } from './pushwalls';
 import { tryUse } from './use';
 import { updatePlayerWeapon } from './weapons';
-import { ENEMY_HEALTH } from './tuning';
+import { NEVER_SHOT, newEnemy } from './enemy';
 import type { Command, Door, Enemy, LightState, Loadout, Pickup, Pushwall, SimEvent, World } from './types';
 
 export const IDLE: Command = { forward: 0, strafe: 0, turn: 0, fire: false, use: false };
 
 export const DEFAULT_LOADOUT: Loadout = { health: 100, ammo: 16, weapons: ['knife', 'pistol'], current: 'pistol' };
 
-/** `lastShotTick` (player and enemies) and `deathTick` before the event: far enough back that no animation is running. */
-const NEVER_SHOT = -1e9;
-
 const tileCentre = (p: Vec2): Vec2 => ({ x: Math.floor(p.x) + 0.5, y: Math.floor(p.y) + 0.5 });
-
-function newEnemy(
-  id: number,
-  kind: Enemy['kind'],
-  x: number,
-  y: number,
-  angle: number,
-  state: Enemy['state'],
-  patrol: Vec2[],
-): Enemy {
-  return {
-    id,
-    kind,
-    pos: { x, y },
-    angle,
-    health: ENEMY_HEALTH[kind],
-    state,
-    stateTime: 0,
-    patrol,
-    patrolIdx: 0,
-    patrolDir: 1,
-    path: [],
-    reaction: 0,
-    cooldown: 0,
-    shots: 0,
-    repath: 0,
-    blocked: 0,
-    giveWay: 0,
-    stall: 0,
-    walk: 0,
-    moved: false,
-    lastShotTick: NEVER_SHOT,
-    deathTick: NEVER_SHOT,
-    pause: 0,
-    home: { pos: { x, y }, angle, patrol: patrol.map((p) => ({ x: p.x, y: p.y })) },
-    returnHome: false,
-    yields: 0,
-  };
-}
 
 export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout): World {
   const grid = new Grid(level);
@@ -92,6 +50,7 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
     } else if (o.type === 'boss') {
       const boss = newEnemy(enemies.length, 'boss', o.x, o.y, FACING_ANGLE[o.facing], 'stand', []);
       boss.bossId = o.id;
+      boss.boss = { arena: { ...o.arena }, active: false, activeTick: 0, dogsOwed: 0, dogsReleased: 0 };
       enemies.push(boss);
     } else if (o.type === 'light') {
       lights.push({ id: lights.length, broken: o.mode === 'broken' });

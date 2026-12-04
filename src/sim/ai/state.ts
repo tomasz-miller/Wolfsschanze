@@ -1,6 +1,6 @@
 import { angleTo } from '../../core/math';
 import type { Vec2 } from '../../core/math';
-import { REACTION } from '../tuning';
+import { BOSS_DOGS_ALIVE, REACTION } from '../tuning';
 import type { AiState, Enemy, World } from '../types';
 
 /**
@@ -33,6 +33,21 @@ export function setState(e: Enemy, s: AiState): void {
  */
 export function isOnDuty(e: Enemy): boolean {
   return e.state === 'stand' || e.state === 'patrol' || e.state === 'return';
+}
+
+/**
+ * Activates a boss once and for good (R16a): he chases, knows where the player is, emits `alert`, and owes his first
+ * BOSS_DOGS_ALIVE dogs (released on his own tick, see sim/ai/bosses/ratzenhuber.ts). Does nothing for any other enemy
+ * or a boss already active.
+ */
+export function activateBoss(world: World, e: Enemy): void {
+  if (!e.boss || e.boss.active || e.state === 'dead') return;
+  e.boss.active = true;
+  e.boss.activeTick = world.tick;
+  e.boss.dogsOwed = BOSS_DOGS_ALIVE;
+  startChase(e);
+  e.lastSeen = { x: world.player.pos.x, y: world.player.pos.y };
+  world.events.push({ t: 'alert', enemy: e.id });
 }
 
 /** Enters chase with no path, so the next chase tick plans one at once. */

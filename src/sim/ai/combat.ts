@@ -2,6 +2,7 @@ import { DT } from '../../core/fixedStep';
 import { angleTo } from '../../core/math';
 import {
   AIM_TIME,
+  BOSS_PISTOL,
   DOG_BITE_COOLDOWN,
   ENEMY_AMMO_DROP,
   ENEMY_ATTACK_RANGE,
@@ -14,7 +15,7 @@ import {
 } from '../tuning';
 import type { Enemy, World } from '../types';
 import { lineOfSight } from './perception';
-import { isOnDuty, setState, startChase } from './state';
+import { activateBoss, isOnDuty, setState, startChase } from './state';
 
 /** Absorbs float drift in timers counted down or up in steps of DT. */
 const TIME_EPS = 1e-9;
@@ -55,6 +56,7 @@ export function damagePlayer(world: World, dmg: number): void {
  * fighting (on duty, see isOnDuty, or searching or alerted) starts chasing the player at once. Either way it learns
  * where the player is. A runner for the alarm keeps running: pain only holds it up for PAIN_TIME (see updatePain), and
  * a hit without pain does not stop it; only killing it ends the run. Dead enemies are ignored.
+ * A boss (R16c, R16f) never enters pain: a hit activates him; his death also emits `bossDown` and drops nothing.
  */
 export function damageEnemy(world: World, id: number, dmg: number): void {
   const e = world.enemies.find((x) => x.id === id);
@@ -71,6 +73,11 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
     if (e.kind === 'guard' || e.kind === 'soldier') {
       world.pickups.push({ kind: 'ammo', pos: { x: e.pos.x, y: e.pos.y }, taken: false, amount: ENEMY_AMMO_DROP });
     }
+    if (e.kind === 'boss') world.events.push({ t: 'bossDown' });
+    return;
+  }
+  if (e.kind === 'boss') {
+    activateBoss(world, e);
     return;
   }
   const p = world.player.pos;
@@ -89,11 +96,12 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
 /**
  * One attack of `e` on the player, with no range or sight checks (the callers make them). A guard or a soldier fires
  * one shot (a `shot` event, then a hit roll with hitChance); a dog bites, which always hits. Damage per ENEMY_DAMAGE.
+ * The boss fires his pistol like a guard, with BOSS_PISTOL damage (R16b).
  * Either way `lastShotTick` records the tick for the renderer's fire frame.
  */
 export function enemyAttack(world: World, e: Enemy): void {
-  // The boss fights in Task 16; nobody attacks a player who died earlier this tick.
-  if (e.kind === 'boss' || world.status !== 'playing') return;
+  // Nobody attacks a player who died earlier this tick.
+  if (world.status !== 'playing') return;
   const p = world.player;
   e.lastShotTick = world.tick;
   if (e.kind === 'dog') {
@@ -107,7 +115,8 @@ export function enemyAttack(world: World, e: Enemy): void {
     pos: { x: e.pos.x, y: e.pos.y },
   });
   const d = Math.hypot(p.pos.x - e.pos.x, p.pos.y - e.pos.y);
-  if (world.rng.next() < hitChance(d, p.moved)) damagePlayer(world, rollDamage(world, ENEMY_DAMAGE[e.kind]));
+  const dmg = e.kind === 'boss' ? BOSS_PISTOL.dmg : ENEMY_DAMAGE[e.kind];
+  if (world.rng.next() < hitChance(d, p.moved)) damagePlayer(world, rollDamage(world, dmg));
 }
 
 /** True if the enemy's attack cooldown has run out. */
@@ -116,19 +125,24 @@ export function attackReady(e: Enemy): boolean {
 }
 
 /**
- * Called by chase for a guard or a soldier that sees the player (R12b): with the cooldown ready and the player within
- * ENEMY_ATTACK_RANGE it stops and starts an attack. The cooldown is set when the attack starts, so attacks start one
- * cooldown apart: GUARD_COOLDOWN drawn with the rng for a guard, SOLDIER_BURST.every for a soldier. Returns true when
- * an attack started.
+ * Called by chase for a guard or a soldier that sees the player (R12b), and by the boss (R16b): with the cooldown ready
+ * and the player within ENEMY_ATTACK_RANGE it stops and starts an attack. The cooldown is set when the attack starts,
+ * so attacks start one cooldown apart: GUARD_COOLDOWN drawn with the rng for a guard, SOLDIER_BURST.every for a
+ * soldier, BOSS_PISTOL.cooldown for the boss. Returns true when an attack started.
  */
 export function tryStartAttack(world: World, e: Enemy): boolean {
-  if ((e.kind !== 'guard' && e.kind !== 'soldier') || !attackReady(e)) return false;
+  if (e.kind === 'dog' || !attackReady(e)) return false;
   const p = world.player.pos;
   if (Math.hypot(p.x - e.pos.x, p.y - e.pos.y) > ENEMY_ATTACK_RANGE) return false;
   setState(e, 'attack');
   e.angle = angleTo(e.pos, p);
   e.shots = 0;
-  e.cooldown = e.kind === 'soldier' ? SOLDIER_BURST.every : world.rng.range(GUARD_COOLDOWN[0], GUARD_COOLDOWN[1]);
+  e.cooldown =
+    e.kind === 'soldier'
+      ? SOLDIER_BURST.every
+      : e.kind === 'boss'
+        ? BOSS_PISTOL.cooldown
+        : world.rng.range(GUARD_COOLDOWN[0], GUARD_COOLDOWN[1]);
   return true;
 }
 

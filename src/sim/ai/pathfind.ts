@@ -149,7 +149,8 @@ function octile(ax: number, ay: number, bx: number, by: number): number {
  * A* over tiles from the tile of `from` to the tile of `to`, 8-directional (diagonal cost sqrt(2)) without corner
  * cutting: a diagonal step needs both orthogonal neighbours walkable. Solid tiles, solid decor, moving pushwalls and
  * locked doors (unless open at least DOOR_PASSABLE_OPEN) are walls; unlocked doors are walkable whatever their state.
- * `avoid` (tile coordinates) is treated as a wall too, except as the start tile.
+ * `avoid` (tile coordinates) is treated as a wall too, except as the start tile. With a `filter`, every tile it rejects
+ * is a wall too (the start tile excepted), the goal included: a boss stays on his arena tiles (R16b).
  *
  * Returns the tile centres to walk through, excluding the start tile and ending with the centre of the goal tile
  * (an empty array when both points share a tile), or null when the goal is not walkable or cannot be reached within
@@ -162,6 +163,7 @@ export function findPath(
   to: Vec2,
   maxNodes: number = MAX_PATH_NODES,
   avoid?: Vec2,
+  filter?: (x: number, y: number) => boolean,
 ): Vec2[] | null {
   const { width, height } = world.grid;
   const sx = Math.floor(from.x);
@@ -182,7 +184,7 @@ export function findPath(
     let v = walk[i]!;
     if (v === 0) {
       const avoided = avoid !== undefined && avoid.x === x && avoid.y === y;
-      v = !avoided && walkableTile(world, decor, x, y) ? 1 : 2;
+      v = !avoided && walkableTile(world, decor, x, y) && (filter === undefined || filter(x, y)) ? 1 : 2;
       walk[i] = v;
     }
     return v === 1;
@@ -190,7 +192,8 @@ export function findPath(
   // A goal blocked only by solid decor is accepted (the follower stops at the footprint); it is never crossed on the way
   // and never counts as walkable for the corner-cutting check.
   const avoidedGoal = avoid !== undefined && avoid.x === gx && avoid.y === gy;
-  const decorGoal = !avoidedGoal && decorOnlyTile(world, decor, gx, gy);
+  const filteredGoal = filter !== undefined && !filter(gx, gy);
+  const decorGoal = !avoidedGoal && !filteredGoal && decorOnlyTile(world, decor, gx, gy);
   if (!walkable(gx, gy) && !decorGoal) return null;
 
   const g = new Float64Array(n).fill(Infinity);

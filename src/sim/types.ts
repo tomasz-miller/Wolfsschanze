@@ -146,6 +146,24 @@ export interface Enemy {
   returnHome: boolean;
   /** Times the enemy has given way in the current state (counted only in `return`, see RETURN_MAX_GIVE_WAYS). */
   yields: number;
+  /** A dog released by a boss: the boss's id (Task 16). */
+  owner?: number;
+  /** Boss only: his arena and the dog bookkeeping (sim/ai/bosses/ratzenhuber.ts). */
+  boss?: BossState;
+}
+
+/** State of a boss beyond the common enemy fields (Task 16). */
+export interface BossState {
+  /** Tiles he moves and fights on, inclusive bounds (the level's `arena`). */
+  arena: { x0: number; y0: number; x1: number; y1: number };
+  /** Activated once and for good (R16a); until then he stands and does nothing. */
+  active: boolean;
+  /** World tick of the activation; the periodic dog release counts from it. */
+  activeTick: number;
+  /** Dogs due for release that wait for a free tile. */
+  dogsOwed: number;
+  /** Dogs released so far. */
+  dogsReleased: number;
 }
 
 export interface LightState {

@@ -76,7 +76,8 @@ export function routeEvents(events: SimEvent[], world: World, sink: AudioSink, r
           playAt(sink, world, e.weapon, e.pos);
         } else {
           const kind = world.enemies.find((en) => en.id === e.by)?.kind;
-          playAt(sink, world, kind === 'soldier' || kind === 'boss' ? 'enemyRifle' : 'enemyPistol', e.pos);
+          // The boss carries a pistol (R16g).
+          playAt(sink, world, kind === 'soldier' ? 'enemyRifle' : 'enemyPistol', e.pos);
         }
         break;
       }
