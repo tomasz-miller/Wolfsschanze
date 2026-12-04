@@ -2,12 +2,16 @@ import { DT } from '../core/fixedStep';
 import type { Vec2 } from '../core/math';
 import type { ParsedLevel } from '../level/parse';
 import { findPath } from './ai/pathfind';
+import { lineOfSight } from './ai/perception';
 import { setState } from './ai/state';
-import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW } from './tuning';
+import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW, USE_RANGE } from './tuning';
 import type { Enemy, World } from './types';
 
-/** Absorbs float drift in summed path lengths. */
-const LEN_EPS = 1e-9;
+/**
+ * Absorbs float drift in summed path lengths: routes within LEN_EPS of each other count as equally long (the same
+ * steps summed in a different order can differ in the last bit).
+ */
+export const LEN_EPS = 1e-9;
 const BURST_TICKS = Math.round(BURST_WINDOW / DT);
 
 /** Centres of the tiles in front of alarm switches, per level (the level is immutable, so the cache never goes stale). */
@@ -74,6 +78,33 @@ export function alarmRoute(world: World, e: Enemy): AlarmRoute | null {
     if (best === null || length < best.length - LEN_EPS) best = { goal, path, length };
   }
   return best;
+}
+
+/**
+ * True if an enemy at `pos`, running to `goal` (the centre of a tile in front of an alarm switch), can work the switch:
+ * it is within USE_RANGE (the player's reach) of the midpoint of the face between `goal`'s tile and a 4-adjacent
+ * alarmSwitch tile, and has grid line of sight to `goal`, so no reach through a wall corner. The enemy need not stand on
+ * the goal tile, so another enemy parked there does not make the switch useless.
+ */
+export function reachesAlarmSwitch(world: World, pos: Vec2, goal: Vec2): boolean {
+  const gx = Math.floor(goal.x);
+  const gy = Math.floor(goal.y);
+  let near = false;
+  for (const [sx, sy] of [
+    [gx + 1, gy],
+    [gx, gy + 1],
+    [gx - 1, gy],
+    [gx, gy - 1],
+  ] as const) {
+    if (world.grid.tile(sx, sy) !== 'alarmSwitch') continue;
+    const mx = (gx + sx) / 2 + 0.5;
+    const my = (gy + sy) / 2 + 0.5;
+    if (Math.hypot(pos.x - mx, pos.y - my) <= USE_RANGE) {
+      near = true;
+      break;
+    }
+  }
+  return near && lineOfSight(world, pos, goal);
 }
 
 /**

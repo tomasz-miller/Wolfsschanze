@@ -1,7 +1,7 @@
 import { DT } from '../../core/fixedStep';
 import { angleTo, normAngle } from '../../core/math';
 import type { Vec2 } from '../../core/math';
-import { alarmRoute, triggerAlarm } from '../alarm';
+import { LEN_EPS, alarmRoute, reachesAlarmSwitch, triggerAlarm } from '../alarm';
 import type { AlarmRoute } from '../alarm';
 import { doorAt, isPassable, openDoor } from '../doors';
 import { flood } from '../flood';
@@ -281,12 +281,17 @@ interface RunCandidate extends AlarmRoute {
 }
 
 /**
- * True if `e` may run for the alarm (R13c): the alarm is off, it is a guard or a soldier, and nobody is running for
- * it already (a dead runner no longer counts, so its death frees the slot).
+ * True if some enemy holds the single runner slot (R13c): it is in runToAlarm, or in pain on its way to the switch
+ * (pain keeps `runTo`, see setState). The slot is derived from states, so a runner's death frees it.
  */
+function runnerActive(world: World): boolean {
+  return world.enemies.some((x) => x.state === 'runToAlarm' || (x.state === 'pain' && x.runTo !== undefined));
+}
+
+/** True if `e` may run for the alarm (R13c): the alarm is off, it is a guard or a soldier, and the runner slot is free. */
 function mayRunForAlarm(world: World, e: Enemy): boolean {
   if (world.alarm.active || (e.kind !== 'guard' && e.kind !== 'soldier')) return false;
-  return !world.enemies.some((x) => x.state === 'runToAlarm');
+  return !runnerActive(world);
 }
 
 function alerted(world: World, e: Enemy, candidates: RunCandidate[]): void {
@@ -355,10 +360,18 @@ function chase(world: World, e: Enemy): void {
   if (advance(world, e, goal) && !sees) setState(e, 'search');
 }
 
+/** The runner works the switch: the alarm goes on and it chases. */
+function arriveAtSwitch(world: World, e: Enemy): void {
+  triggerAlarm(world);
+  startChase(e);
+}
+
 /**
  * runToAlarm tick (R13c): follow the path to the tile in front of the switch (`runTo`) without attacking, opening
- * unlocked doors on the way. On arrival the alarm goes on and the runner chases. A runner whose path is gone and
- * cannot be planned again, that is stuck behind another enemy, or that the player blocks bodily, gives up and chases.
+ * unlocked doors on the way. It arrives as soon as it can reach the switch (reachesAlarmSwitch: within USE_RANGE of the
+ * switch face), checked before and after this tick's move and before any give-up, so an enemy parked on the goal tile
+ * does not stop it. On arrival the alarm goes on and the runner chases. A runner whose path is gone and cannot be
+ * planned again, that is stuck behind another enemy, or that the player blocks bodily, gives up and chases.
  */
 function runToAlarm(world: World, e: Enemy): void {
   const goal = e.runTo;
@@ -366,12 +379,11 @@ function runToAlarm(world: World, e: Enemy): void {
     startChase(e);
     return;
   }
+  if (reachesAlarmSwitch(world, e.pos, goal)) {
+    arriveAtSwitch(world, e);
+    return;
+  }
   if (e.path.length === 0 && e.giveWay === 0) {
-    if (sameTile(e.pos, goal)) {
-      triggerAlarm(world);
-      startChase(e);
-      return;
-    }
     if (e.repath > 0) return;
     e.repath = REPATH_INTERVAL;
     const path = findPath(world, e.pos, goal);
@@ -381,7 +393,12 @@ function runToAlarm(world: World, e: Enemy): void {
     }
     e.path = path.length > 0 ? path : [goal];
   }
-  if (advance(world, e, goal)) {
+  const stuck = advance(world, e, goal);
+  if (reachesAlarmSwitch(world, e.pos, goal)) {
+    arriveAtSwitch(world, e);
+    return;
+  }
+  if (stuck) {
     startChase(e);
     return;
   }
@@ -528,7 +545,7 @@ export function updateEnemies(world: World): void {
         updateAttack(world, e);
         break;
       case 'pain':
-        updatePain(e);
+        updatePain(world, e);
         break;
       default:
         break;
@@ -536,10 +553,11 @@ export function updateEnemies(world: World): void {
     if (e.state === before) e.stateTime += DT;
   }
   if (candidates.length > 0) {
-    // Candidates are in id order, so a strict comparison sends ties to the lower id.
+    // Candidates are in id order, so a strict comparison sends ties to the lower id. Lengths within LEN_EPS count as
+    // a tie: the same steps summed in a different order can differ in the last bit.
     let best = candidates[0]!;
-    for (const c of candidates) if (c.length < best.length) best = c;
-    const free = !world.alarm.active && !world.enemies.some((x) => x.state === 'runToAlarm');
+    for (const c of candidates) if (c.length < best.length - LEN_EPS) best = c;
+    const free = !world.alarm.active && !runnerActive(world);
     for (const c of candidates) {
       if (c === best && free) {
         setState(c.e, 'runToAlarm');

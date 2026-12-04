@@ -4,8 +4,9 @@ import { REACTION } from '../tuning';
 import type { AiState, Enemy, World } from '../types';
 
 /**
- * Enters a state; any jam or stall bookkeeping from the previous state is dropped, and so is the alarm run target
- * (outside runToAlarm) and the wander spot and pause (outside search).
+ * Enters a state; any jam or stall bookkeeping from the previous state is dropped, and so are the wander spot and pause
+ * (outside search). The alarm run target `runTo` survives only runToAlarm and pain: a runner put in pain keeps its goal
+ * and holds the runner slot until the pain ends (see updatePain); every other state, death included, clears it.
  */
 export function setState(e: Enemy, s: AiState): void {
   e.state = s;
@@ -14,7 +15,7 @@ export function setState(e: Enemy, s: AiState): void {
   e.blockedBy = undefined;
   e.giveWay = 0;
   e.stall = 0;
-  if (s !== 'runToAlarm') e.runTo = undefined;
+  if (s !== 'runToAlarm' && s !== 'pain') e.runTo = undefined;
   if (s !== 'search') {
     e.wander = undefined;
     e.pause = 0;

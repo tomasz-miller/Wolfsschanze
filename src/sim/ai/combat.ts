@@ -51,8 +51,10 @@ export function damagePlayer(world: World, dmg: number): void {
 /**
  * Damages enemy `id` (R12a, R12e). A lethal hit kills it once: `death`, one counted kill and, from a guard or a
  * soldier, an ammo pickup of ENEMY_AMMO_DROP rounds where it fell (Task 14 hands them out); `deathTick` records the
- * tick. A non-lethal hit puts it in pain with PAIN_CHANCE (interrupting an attack); otherwise an enemy that was not yet fighting (stand, patrol, search, alerted) starts chasing the player at once.
- * Either way it learns where the player is. Dead enemies are ignored.
+ * tick. A non-lethal hit puts it in pain with PAIN_CHANCE (interrupting an attack); otherwise an enemy that was not yet
+ * fighting (stand, patrol, search, alerted) starts chasing the player at once. Either way it learns where the player
+ * is. A runner for the alarm keeps running: pain only holds it up for PAIN_TIME (see updatePain), and a hit without
+ * pain does not stop it; only killing it ends the run. Dead enemies are ignored.
  */
 export function damageEnemy(world: World, id: number, dmg: number): void {
   const e = world.enemies.find((x) => x.id === id);
@@ -162,7 +164,18 @@ export function dogBite(world: World, e: Enemy): void {
   e.cooldown = DOG_BITE_COOLDOWN;
 }
 
-/** Pain state tick: no movement and no attack; after PAIN_TIME the enemy chases the player (R12e). */
-export function updatePain(e: Enemy): void {
-  if (e.stateTime + DT >= PAIN_TIME - TIME_EPS) startChase(e);
+/**
+ * Pain state tick: no movement and no attack; after PAIN_TIME the enemy chases the player (R12e). A runner for the
+ * alarm switch (it still has `runTo`) runs on instead, planning a new path at once, unless the alarm went on in the
+ * meantime: then it chases, as any enemy in pain does after triggerAlarm (R13e).
+ */
+export function updatePain(world: World, e: Enemy): void {
+  if (e.stateTime + DT < PAIN_TIME - TIME_EPS) return;
+  if (e.runTo !== undefined && !world.alarm.active) {
+    setState(e, 'runToAlarm');
+    e.path = [];
+    e.repath = 0;
+    return;
+  }
+  startChase(e);
 }

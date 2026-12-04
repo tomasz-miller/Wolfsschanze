@@ -180,3 +180,20 @@ describe('hearing a player shot', () => {
     ]);
   });
 });
+
+describe('noise and pushwalls', () => {
+  it('a moving pushwall blocks noise', () => {
+    // The player pushes the secret wall at (2,1) east along the corridor; the guard is behind it.
+    const grid = ['##########', '#.P......#', '##########'];
+    const w = mk(grid, [guard(7.5, 1.5)], { x: 1, y: 1 });
+    run(w, 1, { ...IDLE, use: true });
+    run(w, 30); // offset about 0.5: the block covers (2,1) and (3,1)
+    const pw = w.pushwalls[0]!;
+    expect(pw.active).toBe(true);
+    expect(w.grid.tile(2, 1)).toBe('empty');
+    expect(propagateNoise(w, w.player.pos)).toEqual([]);
+    // The same corridor without the moving block carries the sound.
+    pw.active = false;
+    expect(propagateNoise(w, w.player.pos)).toEqual([0]);
+  });
+});
