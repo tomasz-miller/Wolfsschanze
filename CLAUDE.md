@@ -23,7 +23,7 @@ BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render b
 
 A step is done only when `npm test`, `npm run typecheck` and `npm run build` all exit 0. `npm run test:e2e` (Playwright) needs Chromium, about 150 MB, so ask Tomasz before `npx playwright install chromium`.
 
-`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the pickups, the decor, then the first-person weapons.
+`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the pickups, the decor (every view, the side also mirrored), then the first-person weapons.
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
@@ -114,8 +114,9 @@ Things that are easy to break:
   - Readability: a pickup is lit like any sprite but with `SpriteDraw.minLight` = `PICKUP_MIN_LIGHT` (0.3) instead of `NOIR.minSprite`. No fullbright texels and no glow, so it is findable in the dark without reading as a lamp.
   - The medkit's mark is a crimson drop, never a cross. Keys use the door accent colours (`C.brass`, `C.iron`). No item uses `FLASH_INDICES`.
   - TEST_LEVEL has one pickup of each kind: medkit, ration and ammo on the left room's south wall, the brass key in its north-east corner, the lmg and the iron key in the right room, the hmg in the dark secret room.
-- **Decor** (`art/decor.ts`, `render/sprites.ts`, Task 15b2).
-  - `buildDecor()` returns one sprite per `DecorSprite` (table, barrel, locker, bunk; `DECOR_SIZE` holds the frame sizes); `SpriteArt.decor` carries them. `DECOR_SCALE` is the frame height at the enemies' pixel size, so the locker is 0.956 wall heights, just over a guard and under the ceiling.
+- **Decor** (`art/decor.ts`, `render/sprites.ts`, Tasks 15b2 and 15b2b).
+  - `buildDecor()` returns `front`, `side` and `back` views (`DecorViews`) for table, locker and bunk and a single sprite for the round barrel; `DECOR_SIZE` holds the frame size of each view and `decorFrames` lists them. A side frame is as wide as the face it shows (locker 14 px against 26). `SpriteArt.decor` carries the art. `DECOR_SCALE` is the frame height at the enemies' pixel size, the same for all views of a kind, so the locker is 0.956 wall heights, just over a guard and under the ceiling.
+  - A decor object has an optional `facing` (N/E/S/W, where its front faces; default S, `DEFAULT_DECOR_FACING`), visual only. `decorSpriteDraws(world, cam, decor)` picks the view with `pickView` from that facing and the angle to the camera, like an enemy: the side view is drawn with the front towards screen-right and mirrored from the other side, and views snap at 45°. The barrel is never mirrored. `FACING_ANGLE` lives in `level/facing.ts`, shared with the sim.
   - `decorSpriteDraws` reads the decor objects from `world.level.source.objects` (decor never moves) and draws solid and non-solid ones alike, as billboards with the default `NOIR.minSprite` floor: furniture sits in the room's light and does not stand out like pickups. In a dim corner it is darker than the wall behind it, because a sprite takes the floor light at its feet.
   - Decor only blocks movement and enemy paths when `solid` (whole tile); sight, sound and shots ignore it.
   - TEST_LEVEL: barrel, table and locker along the left room's north wall, a bunk in its south-east corner, a second barrel in the right room's dim north-east corner. All solid, all off the routes the tests use.

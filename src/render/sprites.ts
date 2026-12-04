@@ -1,10 +1,11 @@
-import { DECOR_SIZE } from '../art/decor';
+import { decorFrameHeight } from '../art/decor';
 import type { DecorArt } from '../art/decor';
 import { ITEM_SIZE } from '../art/items';
 import type { ItemArt } from '../art/items';
 import { PALETTE } from '../art/palette';
 import type { Sprite, SpriteSet } from '../art/paperdoll';
 import { angleTo, normAngle } from '../core/math';
+import { DEFAULT_DECOR_FACING, FACING_ANGLE } from '../level/facing';
 import type { DecorSprite, PickupKind } from '../level/types';
 import type { Enemy, World } from '../sim/types';
 import { VIEW_H } from './framebuffer';
@@ -266,10 +267,13 @@ export function pickupSpriteDraws(world: World, _cam: Camera, items: ItemArt): S
 }
 
 function decorScale(kind: DecorSprite): number {
-  return DECOR_SIZE[kind][1] * SPRITE_PIXEL;
+  return decorFrameHeight(kind) * SPRITE_PIXEL;
 }
 
-/** World height of each decor sprite's frame in wall heights: its frame height at the pixel size of the enemies. */
+/**
+ * World height of each decor kind's frames in wall heights: the frame height at the pixel size of the enemies. All
+ * views of a kind have the same height.
+ */
 export const DECOR_SCALE: Readonly<Record<DecorSprite, number>> = {
   table: decorScale('table'),
   barrel: decorScale('barrel'),
@@ -281,12 +285,24 @@ export const DECOR_SCALE: Readonly<Record<DecorSprite, number>> = {
  * One draw per decor object of the level, solid or not, standing on the floor at its position (R15b2-2). Decor is a
  * billboard lit like any sprite, with the default NOIR.minSprite floor, so furniture sits in the room's light like
  * the walls and does not stand out the way pickups do. Decor never moves, so it is read from the level source.
+ * Table, locker and bunk show their front, side or back by `pickView` from the object's facing (default S) and the
+ * angle from the object to the camera, like an enemy, with the side view mirrored on one side (R15b2b-3). The barrel
+ * has one view and is never mirrored.
  */
-export function decorSpriteDraws(world: World, decor: DecorArt): SpriteDraw[] {
+export function decorSpriteDraws(world: World, cam: Camera, decor: DecorArt): SpriteDraw[] {
   const out: SpriteDraw[] = [];
   for (const o of world.level.source.objects) {
     if (o.type !== 'decor') continue;
-    out.push({ x: o.x, y: o.y, sprite: decor[o.sprite], mirror: false, scale: DECOR_SCALE[o.sprite] });
+    let sprite: Sprite;
+    let mirror = false;
+    if (o.sprite === 'barrel') {
+      sprite = decor.barrel;
+    } else {
+      const v = pickView(FACING_ANGLE[o.facing ?? DEFAULT_DECOR_FACING], angleTo(o, cam.pos));
+      sprite = decor[o.sprite][v.view];
+      mirror = v.mirror;
+    }
+    out.push({ x: o.x, y: o.y, sprite, mirror, scale: DECOR_SCALE[o.sprite] });
   }
   return out;
 }
@@ -298,7 +314,7 @@ export function decorSpriteDraws(world: World, decor: DecorArt): SpriteDraw[] {
 export function worldSpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
   const out = enemySpriteDraws(world, cam, art);
   if (art.items) for (const d of pickupSpriteDraws(world, cam, art.items)) out.push(d);
-  if (art.decor) for (const d of decorSpriteDraws(world, art.decor)) out.push(d);
+  if (art.decor) for (const d of decorSpriteDraws(world, cam, art.decor)) out.push(d);
   return out;
 }
 

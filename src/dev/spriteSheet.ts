@@ -1,4 +1,4 @@
-import { buildDecor } from '../art/decor';
+import { buildDecor, decorFrames } from '../art/decor';
 import { buildFpWeapons } from '../art/fpWeapons';
 import { buildEnemyArt } from '../art/enemies';
 import type { EnemyArt } from '../art/enemies';
@@ -97,8 +97,8 @@ function heading(text: string): HTMLElement {
 
 /**
  * Dev page (`?dev=sprites`): for each enemy kind every frame at x4 on two backgrounds and the standing and fire frames
- * at several light levels, then the pickups and the decor at three light levels on both backgrounds, then the
- * first-person weapons.
+ * at several light levels, then the pickups and the decor (every view; the side also mirrored) at three light levels
+ * on both backgrounds, then the first-person weapons.
  */
 export function showSpriteSheet(): void {
   document.body.replaceChildren();
@@ -158,7 +158,14 @@ export function showSpriteSheet(): void {
         row(
           `${bg.name}, ${l.label}`,
           bg.css,
-          DECOR_KINDS.map((k) => figure(decor[k], `${k} ${decor[k].w}x${decor[k].h}`, l.light)),
+          DECOR_KINDS.flatMap((k) => {
+            const frames = decorFrames(decor, k).map((f) =>
+              figure(f.sprite, `${k}${f.view === 'single' ? '' : ` ${f.view}`} ${f.sprite.w}x${f.sprite.h}`, l.light),
+            );
+            // The side view as the renderer draws it from the other side.
+            if (k !== 'barrel') frames.splice(2, 0, figure(decor[k].side, `${k} side (mirrored)`, l.light, true));
+            return frames;
+          }),
         ),
       );
     }

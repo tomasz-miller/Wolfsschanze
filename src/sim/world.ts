@@ -2,7 +2,7 @@ import type { Vec2 } from '../core/math';
 import { createRng } from '../core/rng';
 import { Grid } from '../level/grid';
 import type { ParsedLevel } from '../level/parse';
-import type { Facing } from '../level/types';
+import { FACING_ANGLE } from '../level/facing';
 import { updateAlarm } from './alarm';
 import { assignPartners, updateEnemies } from './ai/fsm';
 import { updateDoors } from './doors';
@@ -21,8 +21,6 @@ export const DEFAULT_LOADOUT: Loadout = { health: 100, ammo: 16, weapons: ['knif
 
 /** `lastShotTick` (player and enemies) and `deathTick` before the event: far enough back that no animation is running. */
 const NEVER_SHOT = -1e9;
-
-const FACING_ANGLE: Record<Facing, number> = { N: -Math.PI / 2, E: 0, S: Math.PI / 2, W: Math.PI };
 
 const tileCentre = (p: Vec2): Vec2 => ({ x: Math.floor(p.x) + 0.5, y: Math.floor(p.y) + 0.5 });
 

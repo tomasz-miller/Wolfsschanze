@@ -50,6 +50,8 @@ export type LevelObject =
       x: number;
       y: number;
       solid: boolean;
+      /** The direction the object's front faces; visual only. Defaults to 'S'. */
+      facing?: Facing;
     };
 
 export interface LevelSource {
