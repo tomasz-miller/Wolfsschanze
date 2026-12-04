@@ -114,6 +114,11 @@ export function routeEvents(events: SimEvent[], world: World, sink: AudioSink, r
       case 'alarm':
         sink.loop('siren', true);
         break;
+      case 'alarmOff':
+        // The player is at the switch, so the clunk plays at the player.
+        sink.loop('siren', false);
+        playAt(sink, world, 'switch', player);
+        break;
       case 'levelComplete':
         playAt(sink, world, 'elevator', player);
         break;

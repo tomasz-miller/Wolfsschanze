@@ -120,7 +120,7 @@ Things that are easy to break:
   - Never modify the original WAV files.
   - The synthesized cry plays until the samples are decoded. Player death uses a separate synthesized grunt.
   - Add no other recorded or downloaded audio without asking.
-- `routeEvents` is a pure mapping from sim event to SFX, with `gain = 1/(1+0.15·d)` and pan taken from the camera plane.
+- `routeEvents` is a pure mapping from sim event to SFX, with `gain = 1/(1+0.15·d)` and pan taken from the camera plane. `alarm` starts the siren loop; `alarmOff` stops it and plays the `switch` clunk (snap plus clunk, fixed pitches, sine/triangle only) at the player.
 - Footsteps are computed in the audio layer from the distance travelled (`STEP_DISTANCE = 0.55`), not in the sim.
 - `createWebAudioSink` creates no `AudioContext` until `unlock()`, which the "Click to play" click calls.
 - `src/audio` may use `Math.random`, but must never touch `AudioContext` or `window` at module top level, because tests import it in Node.

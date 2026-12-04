@@ -19,6 +19,7 @@ export type SfxId =
   | 'bark'
   | 'hurt'
   | 'siren'
+  | 'switch'
   | 'step'
   | 'elevator';
 
@@ -140,6 +141,15 @@ export const RECIPES: Record<SfxId, Recipe> = {
   // The siren is a loop voice owned by the sink; this one-shot is a short wail for completeness.
   siren: (c, o, t) => {
     tone(c, o, t, { dur: 0.8, peak: 0.15, type: 'sawtooth', freq: 500, freqEnd: 800, lowpass: 2000, attack: 0.1 });
+  },
+  // Alarm lever thrown: a bright metal snap, then the lever's clunk against its stop with a faint ring (~0.2 s).
+  // Fixed pitches only (no glides), sine and triangle, nothing below 150 Hz.
+  switch: (c, o, t) => {
+    noiseBurst(c, o, t, { dur: 0.03, peak: 0.32, filter: 'bandpass', freq: 3400, q: 4 });
+    tone(c, o, t, { dur: 0.05, peak: 0.07, freq: 2100 });
+    noiseBurst(c, o, t, { dur: 0.09, peak: 0.4, filter: 'lowpass', freq: 1300, q: 0.8, delay: 0.07 });
+    tone(c, o, t, { dur: 0.11, peak: 0.28, type: 'triangle', freq: 180, delay: 0.07 });
+    tone(c, o, t, { dur: 0.14, peak: 0.06, freq: 1320, delay: 0.07 });
   },
   // Soft boot-on-concrete thud, varied per step (+-8% pitch, +-15% gain). Kept quiet.
   step: (c, o, t) => {
