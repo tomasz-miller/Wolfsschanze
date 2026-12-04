@@ -195,8 +195,11 @@ export interface World {
    * the boss task sets it, nothing does yet.
    */
   alarm: { active: boolean; tick: number; locked?: boolean };
-  /** Player firearm shots of the last BURST_WINDOW seconds and whether an enemy heard each (R13d). */
-  playerShots: { tick: number; heard: boolean }[];
+  /**
+   * Player firearm shots of the last BURST_WINDOW seconds and whether an enemy heard each (R13d). `weight` is what the
+   * shot counts towards BURST_SHOTS, BURST_SHOTS / BURST_THRESHOLD[weapon] (Task 15d); omitted when it is 1 (pistol).
+   */
+  playerShots: { tick: number; heard: boolean; weight?: number }[];
   events: SimEvent[];
   status: 'playing' | 'dead' | 'complete';
   stats: { kills: number; enemies: number; secrets: number; secretsTotal: number };

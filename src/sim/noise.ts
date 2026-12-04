@@ -3,8 +3,8 @@ import { canSee } from './ai/perception';
 import { becomeAlerted, isOnDuty } from './ai/state';
 import { doorAt, isPassable } from './doors';
 import { flood } from './flood';
-import { NOISE_MAX_DIST } from './tuning';
-import type { Enemy, World } from './types';
+import { BURST_SHOTS, BURST_THRESHOLD, NOISE_MAX_DIST } from './tuning';
+import type { Enemy, WeaponId, World } from './types';
 
 /**
  * Sound passes a tile that is passable (isPassable: not solid, not under a moving pushwall, a door open at least
@@ -41,11 +41,13 @@ export function propagateNoise(world: World, at: Vec2, maxDist: number = NOISE_M
  * `lastSeen` and becomes alerted (normal reaction delay, `alert`, a dog's `bark`); its partner is alarmed the same way
  * afterwards, as with sight. Any other living enemy only takes the shot as `lastSeen`, and only while it cannot see
  * the player.
- * Every shot is recorded in `playerShots` for the burst alarm.
+ * Every shot is recorded in `playerShots` for the burst alarm, with its burst weight unless that is 1 (Task 15d).
  */
-function hearShot(world: World, at: Vec2): void {
+function hearShot(world: World, at: Vec2, weapon: WeaponId): void {
   const ids = propagateNoise(world, at);
-  world.playerShots.push({ tick: world.tick, heard: ids.length > 0 });
+  const heard = ids.length > 0;
+  const weight = weapon === 'knife' ? 1 : BURST_SHOTS / BURST_THRESHOLD[weapon];
+  world.playerShots.push(weight === 1 ? { tick: world.tick, heard } : { tick: world.tick, heard, weight });
   const partners: Enemy[] = [];
   for (const id of ids) {
     const e = world.enemies.find((x) => x.id === id);
@@ -71,6 +73,6 @@ export function hearPlayerShots(world: World, from: number): void {
   const end = world.events.length;
   for (let i = from; i < end; i++) {
     const ev = world.events[i]!;
-    if (ev.t === 'shot' && ev.by === 'player') hearShot(world, ev.pos);
+    if (ev.t === 'shot' && ev.by === 'player') hearShot(world, ev.pos, ev.weapon);
   }
 }

@@ -1,3 +1,5 @@
+import type { WeaponId } from './types';
+
 /** All simulation numbers live here. Distances in tiles, speeds in tiles per second. */
 export const PLAYER_SPEED = 3.0;
 export const PLAYER_RADIUS = 0.25;
@@ -116,6 +118,12 @@ export const ALARM_TOUCH_REACH = 0.45;
 /** BURST_SHOTS player firearm shots within BURST_WINDOW seconds, one of them heard, trigger the alarm (R13d). */
 export const BURST_SHOTS = 6;
 export const BURST_WINDOW = 3;
+/**
+ * Shots of one weapon within BURST_WINDOW that make a burst (Task 15d). Owner-tuned (Tomasz tests and adjusts these):
+ * automatic weapons need a longer burst, lmg 16 is 2 s and hmg 24 about 1.7 s of continuous fire. Each shot counts
+ * BURST_SHOTS / threshold towards BURST_SHOTS, so mixed fire adds up; the pistol value must stay BURST_SHOTS.
+ */
+export const BURST_THRESHOLD: Readonly<Record<Exclude<WeaponId, 'knife'>, number>> = { pistol: 6, lmg: 16, hmg: 24 };
 /** During the alarm a searching enemy wanders over tiles at most this many steps from where it began (R13f). */
 export const ALARM_SEARCH_RADIUS = 8;
 /** Seconds a wandering enemy pauses at each spot, drawn uniformly from [min, max) with the world rng. */

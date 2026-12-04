@@ -19,6 +19,8 @@ import type { Enemy, World } from './types';
  * steps summed in a different order can differ in the last bit).
  */
 export const LEN_EPS = 1e-9;
+/** Absorbs float drift in summed burst weights, so a threshold such as 15 or 22 cannot miss by the last bit. */
+const BURST_EPS = 1e-9;
 const BURST_TICKS = Math.round(BURST_WINDOW / DT);
 
 /** Centres of the tiles in front of alarm switches, per level (the level is immutable, so the cache never goes stale). */
@@ -183,15 +185,19 @@ export function triggerAlarm(world: World): void {
 }
 
 /**
- * Alarm step, after the AI (R13d): forgets player shots older than BURST_WINDOW and triggers the alarm when at least
- * BURST_SHOTS remain and an enemy heard one of them.
+ * Alarm step, after the AI (R13d): forgets player shots older than BURST_WINDOW and triggers the alarm when the
+ * remaining shots weigh at least BURST_SHOTS (a shot weighs `weight`, default 1; Task 15d) and an enemy heard one
+ * of them.
  */
 export function updateAlarm(world: World): void {
   const shots = world.playerShots;
   let old = 0;
   while (old < shots.length && world.tick - shots[old]!.tick >= BURST_TICKS) old++;
   if (old > 0) shots.splice(0, old);
-  if (!world.alarm.active && shots.length >= BURST_SHOTS && shots.some((s) => s.heard)) triggerAlarm(world);
+  if (world.alarm.active || !shots.some((s) => s.heard)) return;
+  let sum = 0;
+  for (const s of shots) sum += s.weight ?? 1;
+  if (sum >= BURST_SHOTS - BURST_EPS) triggerAlarm(world);
 }
 
 /**
