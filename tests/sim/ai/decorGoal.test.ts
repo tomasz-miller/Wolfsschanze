@@ -153,3 +153,48 @@ describe('a goal tile blocked only by solid decor (fix round 1, I1)', () => {
     expect(Math.abs(gapToTable(g.pos))).toBeLessThan(1e-6);
   });
 });
+
+describe('a chaser that sees a player beside decor gets within its range (fix round 2)', () => {
+  const ROOM = ['#########', '#.......#', '#.......#', '#.......#', '#.......#', '#.......#', '#.......#', '#########'];
+
+  /** Ticks until a dog first bites the player standing at `player`, or -1 within 15 s. */
+  function biteTime(decor: LevelObject, player: Vec2, dog: Vec2, facing: 'N' | 'E' | 'S'): { t: number; d: number } {
+    const w = createWorld(
+      parseLevel({
+        id: 't',
+        name: 'T',
+        grid: ROOM,
+        objects: [decor, { type: 'enemy', kind: 'dog', x: dog.x, y: dog.y, facing }],
+        player: { x: 1, y: 6, facing: 'S' },
+      }),
+      1,
+      DEFAULT_LOADOUT,
+    );
+    w.player.pos = { ...player };
+    for (let t = 0; t < 15 * 60; t++) {
+      step(w, IDLE);
+      if (w.player.health < 100) return { t, d: dist(w.enemies[0]!.pos, w.player.pos) };
+    }
+    return { t: -1, d: dist(w.enemies[0]!.pos, w.player.pos) };
+  }
+
+  it('a dog from the west bites a player at the far end of a table', () => {
+    const r = biteTime(TABLE, { x: 4.95, y: 1.95 }, { x: 1.5, y: 1.5 }, 'E');
+    expect(r.t).toBeGreaterThan(0);
+    expect(r.d).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+
+  it('a dog from the west bites a player at the far end of a bunk', () => {
+    const bunk: LevelObject = { type: 'decor', sprite: 'bunk', x: 4.5, y: 3.5, solid: true, facing: 'N' };
+    const r = biteTime(bunk, { x: 4.95, y: 3.02 }, { x: 1.5, y: 3.5 }, 'E');
+    expect(r.t).toBeGreaterThan(0);
+    expect(r.d).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+
+  it('a dog from the north bites a player in the south strip of a barrel tile', () => {
+    const barrel: LevelObject = { type: 'decor', sprite: 'barrel', x: 4.5, y: 3.5, solid: true };
+    const r = biteTime(barrel, { x: 4.5, y: 3.93 }, { x: 4.5, y: 1.5 }, 'S');
+    expect(r.t).toBeGreaterThan(0);
+    expect(r.d).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+});

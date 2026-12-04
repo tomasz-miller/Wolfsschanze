@@ -232,7 +232,11 @@ function advance(world: World, e: Enemy, goal: Vec2): boolean {
     // The last node is the centre of a decor tile (a goal beside decor, see findPath) and the footprint has stopped
     // the enemy: it has come as far as it can. Reported like a stuck walk, so a chase without sight searches and an
     // alarm search starts wandering here instead of pressing against the decor and planning the same path again.
+    // No actor held it up, so no jam is left behind for isPushing.
     e.path.shift();
+    e.stall = 0;
+    e.blocked = 0;
+    e.blockedBy = undefined;
     noteMove(e, from);
     return true;
   }
@@ -334,6 +338,33 @@ function alerted(world: World, e: Enemy, candidates: RunCandidate[]): void {
   }
 }
 
+/**
+ * Where a chaser that sees the player heads: the centre of the player's tile, unless solid decor blocks that tile
+ * (isDecorOnlyTile). Then the footprint could stop the chaser on a face too far from the player, so it heads for the
+ * walkable 4-neighbour tile whose shared edge is nearest the player instead (ties in the order E, S, W, N). From that
+ * centre the player, who stands beside the footprint near that edge, is within a dog's bite. Without a walkable
+ * neighbour it keeps the decor tile.
+ */
+function chaseGoal(world: World, p: Vec2): Vec2 {
+  const tx = Math.floor(p.x);
+  const ty = Math.floor(p.y);
+  if (!isDecorOnlyTile(world, tx, ty)) return centreOf(p);
+  const sides: readonly (readonly [number, number, number])[] = [
+    [1, 0, tx + 1 - p.x],
+    [0, 1, ty + 1 - p.y],
+    [-1, 0, p.x - tx],
+    [0, -1, p.y - ty],
+  ];
+  let best: Vec2 | undefined;
+  let bestD = Infinity;
+  for (const [ox, oy, d] of sides) {
+    if (d >= bestD || !isWalkable(world, tx + ox, ty + oy)) continue;
+    best = { x: tx + ox + 0.5, y: ty + oy + 0.5 };
+    bestD = d;
+  }
+  return best ?? centreOf(p);
+}
+
 function chase(world: World, e: Enemy): void {
   const p = world.player.pos;
   const sees = canSee(world, e);
@@ -366,7 +397,7 @@ function chase(world: World, e: Enemy): void {
     return;
   }
 
-  const goal = centreOf(target);
+  const goal = sees ? chaseGoal(world, p) : centreOf(target);
   const last = e.path[e.path.length - 1];
   const stale = last === undefined || !sameTile(last, goal);
   if (stale && e.repath <= 0 && e.giveWay === 0) {
