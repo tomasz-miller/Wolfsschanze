@@ -52,7 +52,7 @@ export function damagePlayer(world: World, dmg: number): void {
  * Damages enemy `id` (R12a, R12e). A lethal hit kills it once: `death`, one counted kill and, from a guard or a
  * soldier, an ammo pickup of ENEMY_AMMO_DROP rounds where it fell (Task 14 hands them out); `deathTick` records the
  * tick. A non-lethal hit puts it in pain with PAIN_CHANCE (interrupting an attack); otherwise an enemy that was not yet
- * fighting (stand, patrol, search, alerted) starts chasing the player at once. Either way it learns where the player
+ * fighting (stand, patrol, return, search, alerted) starts chasing the player at once. Either way it learns where the player
  * is. A runner for the alarm keeps running: pain only holds it up for PAIN_TIME (see updatePain), and a hit without
  * pain does not stop it; only killing it ends the run. Dead enemies are ignored.
  */
@@ -75,13 +75,13 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
   }
   const p = world.player.pos;
   const pain = world.rng.next() < PAIN_CHANCE;
-  if (pain || e.state === 'stand' || e.state === 'patrol' || e.state === 'search' || e.state === 'alerted') {
+  if (pain || e.state === 'stand' || e.state === 'patrol' || e.state === 'return' || e.state === 'search' || e.state === 'alerted') {
     e.lastSeen = { x: p.x, y: p.y };
   }
   if (pain) {
     setState(e, 'pain');
     e.path = [];
-  } else if (e.state === 'stand' || e.state === 'patrol' || e.state === 'search' || e.state === 'alerted') {
+  } else if (e.state === 'stand' || e.state === 'patrol' || e.state === 'return' || e.state === 'search' || e.state === 'alerted') {
     startChase(e);
   }
 }

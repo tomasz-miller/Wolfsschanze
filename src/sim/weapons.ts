@@ -220,9 +220,12 @@ function rollDamage(world: World, spec: WeaponSpec, dist: number): number {
   return Math.max(1, Math.round(base * (1 - Math.min(DAMAGE_FALLOFF_MAX, dist / DAMAGE_FALLOFF_DIST))));
 }
 
-/** Unalerted enemy (standing or patrolling) with the player behind it. */
+/**
+ * Unalerted enemy (standing, patrolling, or returning to its post after an alarm switch-off, like a patroller that
+ * resumes its route) with the player behind it.
+ */
 function isBackstab(p: Player, e: Enemy): boolean {
-  if (e.state !== 'stand' && e.state !== 'patrol') return false;
+  if (e.state !== 'stand' && e.state !== 'patrol' && e.state !== 'return') return false;
   return Math.cos(e.angle) * (p.pos.x - e.pos.x) + Math.sin(e.angle) * (p.pos.y - e.pos.y) < 0;
 }
 

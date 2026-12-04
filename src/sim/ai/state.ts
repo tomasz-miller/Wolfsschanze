@@ -7,6 +7,8 @@ import type { AiState, Enemy, World } from '../types';
  * Enters a state; any jam or stall bookkeeping from the previous state is dropped, and so are the wander spot and pause
  * (outside search). The alarm run target `runTo` survives only runToAlarm and pain: a runner put in pain keeps its goal
  * and holds the runner slot until the pain ends (see updatePain); every other state, death included, clears it.
+ * `returnHome` survives only search: any other state (chase on sight, alerted on a shot, the return itself) ends the
+ * pending return to duty, so an enemy that later loses the player searches and stands as before (Task 13b).
  */
 export function setState(e: Enemy, s: AiState): void {
   e.state = s;
@@ -19,6 +21,7 @@ export function setState(e: Enemy, s: AiState): void {
   if (s !== 'search') {
     e.wander = undefined;
     e.pause = 0;
+    e.returnHome = false;
   }
 }
 

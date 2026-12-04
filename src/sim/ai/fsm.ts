@@ -143,11 +143,12 @@ function turnRound(e: Enemy): void {
 }
 
 /**
- * True if the enemy is actively trying to move (chasing, patrolling, running for the alarm or wandering in an alarm
- * search) and is held up or giving way right now.
+ * True if the enemy is actively trying to move (chasing, patrolling, running for the alarm, wandering in an alarm
+ * search or returning to duty) and is held up or giving way right now.
  */
 function isPushing(b: Enemy): boolean {
-  const moving = b.state === 'chase' || b.state === 'patrol' || b.state === 'runToAlarm' || b.state === 'search';
+  const moving =
+    b.state === 'chase' || b.state === 'patrol' || b.state === 'runToAlarm' || b.state === 'search' || b.state === 'return';
   return moving && (b.blocked > 0 || b.giveWay > 0);
 }
 
@@ -486,6 +487,66 @@ function alarmSearch(world: World, e: Enemy): void {
   if (walking && e.path.length === 0) e.pause = world.rng.range(SEARCH_PAUSE[0], SEARCH_PAUSE[1]);
 }
 
+/**
+ * After the alarm is switched off (Task 13b): a patroller takes its original route back (`home.patrol`) and heads for
+ * the nearest waypoint (straight-line distance, lower index on a tie) in its spawn direction; patrol() walks it there.
+ * Any other enemy enters `return` and walks to its spawn position.
+ */
+function returnToDuty(e: Enemy): void {
+  const route = e.home.patrol;
+  if (route.length === 0) {
+    setState(e, 'return');
+    dropPath(e);
+    return;
+  }
+  let best = 0;
+  for (let i = 1; i < route.length; i++) if (dist(e.pos, route[i]!) < dist(e.pos, route[best]!)) best = i;
+  setState(e, 'patrol');
+  dropPath(e);
+  e.patrol = route.map((p) => ({ x: p.x, y: p.y }));
+  e.patrolIdx = best;
+  e.patrolDir = 1;
+}
+
+/** Back at its post (or unable to get there): stand, facing the spawn facing. */
+function standAtPost(e: Enemy): void {
+  setState(e, 'stand');
+  dropPath(e);
+  e.angle = e.home.angle;
+}
+
+/**
+ * `return` tick (Task 13b): walk to the spawn position like a patrol walks to a waypoint (findPath, unlocked doors
+ * opened on the way, path searches at most one per REPATH_INTERVAL), then stand facing the spawn facing. If the post
+ * cannot be reached (no path) or the enemy is stuck behind another one, it stands where it is, with the spawn facing.
+ * Sight and noise are handled as for stand and patrol (see updateEnemies and sim/noise.ts).
+ */
+function returnHome(world: World, e: Enemy): void {
+  const home = e.home.pos;
+  if (e.path.length === 0 && e.giveWay === 0) {
+    if (dist(e.pos, home) <= ARRIVE_EPS) {
+      standAtPost(e);
+      return;
+    }
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, home);
+    if (path === null) {
+      standAtPost(e);
+      return;
+    }
+    // findPath ends at the centre of the home tile; the post itself may lie off-centre.
+    const last = path[path.length - 1];
+    if (!last || dist(last, home) > ARRIVE_EPS) path.push({ x: home.x, y: home.y });
+    e.path = path;
+  }
+  if (advance(world, e, home)) {
+    standAtPost(e);
+    return;
+  }
+  if (e.path.length === 0 && e.giveWay === 0 && dist(e.pos, home) <= ARRIVE_EPS) standAtPost(e);
+}
+
 function search(world: World, e: Enemy): void {
   if (canSee(world, e)) {
     const p = world.player.pos;
@@ -498,7 +559,9 @@ function search(world: World, e: Enemy): void {
     return;
   }
   if (e.stateTime >= SEARCH_TIME) {
-    setState(e, 'stand');
+    // A search the alarm switch-off restarted ends in a return to duty; any other ends where the enemy is (Task 11).
+    if (e.returnHome) returnToDuty(e);
+    else setState(e, 'stand');
     return;
   }
   e.angle = normAngle(e.angle + SEARCH_TURN_SPEED * DT);
@@ -522,12 +585,15 @@ export function updateEnemies(world: World): void {
     switch (e.state) {
       case 'stand':
       case 'patrol':
+      case 'return':
         if (canSee(world, e)) {
           becomeAlerted(world, e);
           const partner = byId(world, e.partner);
           if (partner) alarmed.push(partner);
         } else if (e.state === 'patrol') {
           patrol(world, e);
+        } else if (e.state === 'return') {
+          returnHome(world, e);
         }
         break;
       case 'alerted':
@@ -571,6 +637,6 @@ export function updateEnemies(world: World): void {
     }
   }
   for (const p of alarmed) {
-    if (p.state === 'stand' || p.state === 'patrol' || p.state === 'search') becomeAlerted(world, p);
+    if (p.state === 'stand' || p.state === 'patrol' || p.state === 'return' || p.state === 'search') becomeAlerted(world, p);
   }
 }

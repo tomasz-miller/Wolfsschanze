@@ -1,3 +1,4 @@
+import { switchAlarmOff } from './alarm';
 import { USE_RANGE } from './tuning';
 import { doorAt, openDoor } from './doors';
 import { isTileFreeForPushwall } from './pushwalls';
@@ -32,7 +33,10 @@ function findTarget(world: World): { x: number; y: number } | undefined {
   }
 }
 
-/** Handles the `use` command: opens doors, pushes secret walls, calls the elevator. Only while playing. */
+/**
+ * Handles the `use` command: opens doors, pushes secret walls, switches the alarm off (see switchAlarmOff), calls the
+ * elevator. Only while playing.
+ */
 export function tryUse(world: World): void {
   // A player killed earlier this tick (by an enemy) can no longer use anything, the elevator included.
   if (world.status !== 'playing') return;
@@ -64,6 +68,11 @@ export function tryUse(world: World): void {
     world.grid.setTile(x, y, 'empty');
     world.stats.secrets++;
     world.events.push({ t: 'pushwall', x, y });
+    return;
+  }
+
+  if (tile === 'alarmSwitch') {
+    switchAlarmOff(world);
     return;
   }
 

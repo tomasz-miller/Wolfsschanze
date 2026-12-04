@@ -37,7 +37,7 @@ export function propagateNoise(world: World, at: Vec2, maxDist: number = NOISE_M
 
 /**
  * Enemies react to a player shot fired at `at` (R13a), before the AI tick so the reaction shows in the same tick.
- * A standing, patrolling or searching enemy that hears it turns to the shot, takes it as `lastSeen` and becomes
+ * A standing, patrolling, returning (to duty after an alarm switch-off) or searching enemy that hears it turns to the shot, takes it as `lastSeen` and becomes
  * alerted (normal reaction delay, `alert`, a dog's `bark`); its partner is alarmed the same way afterwards, as with
  * sight. Any other living enemy only takes the shot as `lastSeen`, and only while it cannot see the player.
  * Every shot is recorded in `playerShots` for the burst alarm.
@@ -49,7 +49,7 @@ function hearShot(world: World, at: Vec2): void {
   for (const id of ids) {
     const e = world.enemies.find((x) => x.id === id);
     if (!e) continue;
-    if (e.state === 'stand' || e.state === 'patrol' || e.state === 'search') {
+    if (e.state === 'stand' || e.state === 'patrol' || e.state === 'return' || e.state === 'search') {
       becomeAlerted(world, e, at);
       const p = e.partner === undefined ? undefined : world.enemies.find((x) => x.id === e.partner);
       if (p) partners.push(p);
@@ -58,7 +58,7 @@ function hearShot(world: World, at: Vec2): void {
     }
   }
   for (const p of partners) {
-    if (p.state === 'stand' || p.state === 'patrol' || p.state === 'search') becomeAlerted(world, p, at);
+    if (p.state === 'stand' || p.state === 'patrol' || p.state === 'return' || p.state === 'search') becomeAlerted(world, p, at);
   }
 }
 

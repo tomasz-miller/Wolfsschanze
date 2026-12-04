@@ -58,6 +58,8 @@ function newEnemy(
     lastShotTick: NEVER_SHOT,
     deathTick: NEVER_SHOT,
     pause: 0,
+    home: { pos: { x, y }, angle, patrol: patrol.map((p) => ({ x: p.x, y: p.y })) },
+    returnHome: false,
   };
 }
 

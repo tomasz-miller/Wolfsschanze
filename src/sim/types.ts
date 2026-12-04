@@ -80,6 +80,8 @@ export type AiState =
   | 'attack'
   | 'runToAlarm'
   | 'search'
+  /** Walking back to the spawn position after an alarm switch-off, then stand (Task 13b). */
+  | 'return'
   | 'pain'
   | 'dead';
 
@@ -135,6 +137,13 @@ export interface Enemy {
   wander?: Vec2;
   /** Alarm-mode search: seconds left pausing at the current spot. */
   pause: number;
+  /** Where the enemy's duty is, as created by createWorld and never changed: spawn position, facing and patrol route. */
+  home: { pos: Vec2; angle: number; patrol: Vec2[] };
+  /**
+   * Set on the enemies that were searching when the player switched the alarm off: their search ends in a return to
+   * duty (see `home`) instead of stand. Only search keeps it (see setState).
+   */
+  returnHome: boolean;
 }
 
 export interface LightState {
@@ -161,6 +170,7 @@ export type SimEvent =
   | { t: 'death'; enemy: number }
   | { t: 'bark'; enemy: number }
   | { t: 'alarm' }
+  | { t: 'alarmOff' }
   | { t: 'lampBroken'; light: number }
   | { t: 'bossDown' }
   | { t: 'exitLocked' }
@@ -178,7 +188,11 @@ export interface World {
   pushwalls: Pushwall[];
   pickups: Pickup[];
   lights: LightState[];
-  alarm: { active: boolean; tick: number };
+  /**
+   * `tick` is the tick of the latest trigger. `locked` (unset = false) means the player cannot switch the alarm off; the
+   * boss task sets it, nothing does yet.
+   */
+  alarm: { active: boolean; tick: number; locked?: boolean };
   /** Player firearm shots of the last BURST_WINDOW seconds and whether an enemy heard each (R13d). */
   playerShots: { tick: number; heard: boolean }[];
   events: SimEvent[];
