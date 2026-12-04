@@ -566,10 +566,16 @@ function holster(u: Canvas, t: Tones, x: number, y: number): void {
  * not read as a blade.
  */
 function pistolUp(g: Canvas, t: Tones, hx: number, hy: number, guard: 1 | -1): void {
-  const rows = ['  SS ', ' mmD ', ' LmD ', ' mmD ', ' mmDD', ' mmD D', ' DDDD'];
   const key = { m: t.m, L: t.mL, D: t.mD, S: t.mD };
-  if (guard === 1) g.map(hx - 1, hy - 7, rows, key);
-  else g.map(hx - 2, hy - 7, rows.map((r) => [...r.padEnd(6)].reverse().join('')), key);
+  if (guard === 1) g.map(hx - 1, hy - 7, PISTOL_ROWS, key);
+  else g.map(hx - 2, hy - 7, PISTOL_ROWS.map((r) => [...r.padEnd(6)].reverse().join('')), key);
+}
+
+const PISTOL_ROWS: readonly string[] = ['  SS ', ' mmD ', ' LmD ', ' mmD ', ' mmDD', ' mmD D', ' DDDD'];
+
+/** The same pistol hanging muzzle-down from a fist whose top left corner is (hx, hy): a hit arm, dropped low. */
+function pistolDown(g: Canvas, t: Tones, hx: number, hy: number): void {
+  g.map(hx - 1, hy + 3, [...PISTOL_ROWS].reverse(), { m: t.m, L: t.mL, D: t.mD, S: t.mD });
 }
 
 /** The soldier's machine gun carried across the body: stock at the screen-right hip, muzzle above the screen-left shoulder. */
@@ -691,15 +697,15 @@ function frontUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
     hand(f, t, 3, 19);
     pistolUp(f, t, 3, 19, 1);
   } else if (arms === 'pain') {
-    // the free hand clutches the ribs, the gun arm is flung out
+    // the free hand clutches the ribs, the gun arm drops low beside the body
     f.limb(24, 22, 25, 28, 4, t.u);
     f.limb(24, 28, 19, 27, 3, t.u);
     f.rect(26, 22, 1, 7, t.uD);
     hand(f, t, 17, 26);
-    f.limb(8, 22, 5, 25, 4, t.u);
-    f.rect(4, 21, 4, 1, t.uL);
-    hand(f, t, 2, 22);
-    pistolUp(f, t, 2, 22, 1);
+    f.limb(8, 22, 5, 28, 4, t.u); // knocked down and out, never raised
+    f.rect(3, 23, 1, 6, t.uL);
+    hand(f, t, 3, 30);
+    pistolDown(f, t, 3, 30);
     putHead(u, t, 'front', true);
   } else {
     // aim / fire: the pistol arm straight at the viewer, the head down behind the sights
@@ -952,11 +958,11 @@ function deathFrame(cv: Canvas, t: Tones, stage: 0 | 1 | 2 | 3, view: DollView):
     g.limb(11, 33, 20, 40, 8, t.u); // torso
     g.limb(11, 31, 18, 37, 2, t.uL);
     g.limb(14, 42, 20, 35, 2, t.belt);
-    g.limb(10, 38, 4, 43, 3, t.uD); // arms thrown up and back
+    g.limb(10, 38, 4, 43, 3, t.uD); // one arm trailing to the floor
     g.rect(2, 41, 3, 3, t.sL);
-    g.limb(13, 29, 7, 24, 3, t.u);
-    g.rect(4, 21, 3, 3, t.sL);
-    g.rect(4, 23, 3, 1, t.sD);
+    g.limb(15, 33, 19, 36, 3, t.uL); // the other arm lying across the chest
+    g.rect(20, 36, 3, 3, t.sL);
+    g.rect(20, 38, 3, 1, t.sD);
     g.ellipse(8, 31, 5.5, 5.5, t.h); // helmet, tilted back
     g.ellipse(11, 35, 3, 3, t.sL);
     g.rect(9, 36, 2, 2, t.s);

@@ -275,14 +275,16 @@ function frontBody(cv: Canvas, arms: FrontArms): void {
     a.map(7, 23, ['...o', '..nmo', '..nKo', '..nKo', '..mmo', '.kkkkk', 'KKKKKK', 'KkKkKK', '.KKKK'], KEY);
     a.set(8, 28, K('o'));
   } else if (arms === 'pain') {
-    a.limb(31, 28, 34, 34, 5, K('G')); // the free hand clutches the chest, the pistol arm is flung out
+    a.limb(31, 28, 34, 34, 5, K('G')); // the free hand clutches the chest, the pistol arm drops low
     a.rect(35, 29, 1, 6, K('d'));
     a.limb(33, 36, 26, 33, 4, K('d'));
     a.rect(22, 31, 4, 4, K('K'));
     a.rect(22, 31, 4, 1, K('k'));
-    a.limb(9, 28, 4, 24, 5, K('G'));
-    a.line(7, 26, 3, 22, K('H'));
-    pistolUp(a, 1, 18, 1);
+    a.limb(9, 28, 5, 35, 5, K('G')); // knocked down beside the belly, never raised
+    a.rect(2, 30, 1, 6, K('H'));
+    a.rect(3, 38, 4, 4, K('K'));
+    a.rect(3, 38, 4, 1, K('k'));
+    a.map(2, 42, [...PISTOL_UP].reverse(), KEY);
   } else {
     a.limb(31, 28, 34, 38, 5, K('G')); // arms hanging
     a.rect(35, 30, 1, 9, K('d'));
@@ -444,8 +446,8 @@ function deathFall(): Sprite {
     cv.rect(18, 38, 3, 3, C.blood);
     cv.limb(12, 38, 5, 46, 4, K('G')); // arm thrown back
     cv.rect(2, 46, 4, 4, K('K'));
-    cv.limb(22, 33, 28, 27, 4, K('G')); // the other one up
-    cv.rect(27, 23, 4, 4, K('K'));
+    cv.limb(24, 36, 20, 41, 4, K('H')); // the other folded over the belly
+    cv.rect(17, 41, 4, 4, K('K'));
     cv.ellipse(12, 30, 6, 6, K('L')); // bald head tipped back
     cv.ellipse(13.5, 31.5, 4, 4, K('S'));
     cv.rect(8, 27, 5, 1, K('H'));
