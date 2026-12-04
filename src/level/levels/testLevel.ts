@@ -1,13 +1,13 @@
 import type { LevelSource } from '../types';
 
-/** Development level: two rooms, a corridor with doors, a secret room, an exit. */
+/** Development level: two rooms, a corridor with doors, a secret room, an exit, an alarm switch in the left room's west wall. */
 export const TEST_LEVEL: LevelSource = {
   id: 'test',
   name: 'Test Level',
   grid: [
     '####################',
     '#......######......#',
-    '#......D....D......E',
+    'A......D....D......E',
     '#......######......#',
     '###############P####',
     '##############...###',
