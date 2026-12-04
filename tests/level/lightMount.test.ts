@@ -37,7 +37,7 @@ describe('lightMount', () => {
     expect(lightMount(make([]), 1.1, 1.15)).toEqual({ nx: 1, ny: 0, dist: expect.closeTo(0.1, 9) });
   });
 
-  it('elevator, alarm switch and pushwall tiles carry lamps, doors do not', () => {
+  it('elevator and alarm switch tiles carry lamps, doors and pushwalls do not', () => {
     const level = parseLevel({
       id: 't',
       name: 'T',
@@ -56,7 +56,8 @@ describe('lightMount', () => {
       objects: [],
       player: { x: 1.5, y: 1.5, facing: 'E' },
     });
-    expect(lightMount(push, 2.5, 1.9)).toEqual({ nx: 0, ny: -1, dist: expect.closeTo(0.1, 9) });
+    expect(lightMount(push, 2.5, 1.9)).toBeNull(); // pushwall to the south
+    expect(lightMount(push, 2.5, 1.1)).not.toBeNull(); // the fixed wall to the north still carries
   });
 
   it('null for a free-standing lamp, a lamp too far from the face, and a lamp inside a solid tile', () => {
@@ -88,5 +89,36 @@ describe('validateLevel LIGHT_NOT_ON_WALL', () => {
     const lights = TEST_LEVEL.objects.filter((o) => o.type === 'light');
     expect(lights.length).toBe(9);
     for (const l of lights) expect(lightMount(level, l.x, l.y)?.dist).toBeCloseTo(0.12, 6);
+  });
+});
+
+describe('lamp mount limits', () => {
+  it('LIGHT_MOUNT_MIN is 0.05 tiles', async () => {
+    const { LIGHT_MOUNT_MIN } = await import('../../src/level/lightMount');
+    expect(LIGHT_MOUNT_MIN).toBe(0.05);
+  });
+
+  it('a lamp closer than 0.05 to a wall face has no mount, 0.05 is allowed', () => {
+    const level = make([]);
+    expect(lightMount(level, 2.5, 1.04)).toBeNull();
+    expect(lightMount(level, 2.5, 1.0)).toBeNull();
+    expect(lightMount(level, 2.5, 1.05)).toEqual({ nx: 0, ny: 1, dist: expect.closeTo(0.05, 9) });
+    // In a corner, too close to one wall is rejected even when the other face is in range.
+    expect(lightMount(level, 1.02, 1.12)).toBeNull();
+  });
+
+  it('the validator rejects lamps too close to the wall and lamps on a pushwall, naming both limits', () => {
+    const tooClose = lightIssues([{ x: 2.5, y: 1.03 }]);
+    expect(tooClose).toHaveLength(1);
+    expect(tooClose[0]!.message).toContain('0.05');
+    expect(tooClose[0]!.message).toContain('0.2');
+    const push = parseLevel({
+      id: 't',
+      name: 'T',
+      grid: ['#####', '#..E#', '##P##', '#####'],
+      objects: [{ type: 'light', x: 2.5, y: 1.88, color: 'warm', mode: 'steady' }],
+      player: { x: 1.5, y: 1.5, facing: 'E' },
+    });
+    expect(validateLevel(push).map((i) => i.code)).toContain('LIGHT_NOT_ON_WALL');
   });
 });

@@ -1,4 +1,4 @@
-import { LIGHT_MOUNT_MAX, lightMount } from './lightMount';
+import { LIGHT_MOUNT_MAX, LIGHT_MOUNT_MIN, lightMount } from './lightMount';
 import type { ParsedLevel } from './parse';
 import type { Tile } from './types';
 
@@ -212,7 +212,7 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
     if (o.type !== 'light' || lightMount(level, o.x, o.y)) continue;
     issues.push({
       code: 'LIGHT_NOT_ON_WALL',
-      message: `Light must sit in an empty tile within ${LIGHT_MOUNT_MAX} tiles of a solid wall face`,
+      message: `Light must sit in an empty tile ${LIGHT_MOUNT_MIN} to ${LIGHT_MOUNT_MAX} tiles from the face of a wall, elevator or alarm switch tile`,
       x: tileOf(o.x),
       y: tileOf(o.y),
     });

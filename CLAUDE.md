@@ -62,7 +62,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 - A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups and so on. TEST_LEVEL has an alarm switch `A` in the left room's west wall, about 4.4 tiles from the left-room guard.
 - `Grid` copies the tiles, so the parsed level is never mutated. A restart can reuse the same `ParsedLevel`, and the renderer's bake cache is keyed by that object.
 - `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`, `LIGHT_NOT_ON_WALL`.
-- Every lamp is wall-mounted: a light sits in an empty tile at most `LIGHT_MOUNT_MAX` = 0.2 tiles from the face of a solid tile (wall, elevator, alarmSwitch, pushwall; never a door). `level/lightMount.ts` finds that face; TEST_LEVEL lamps hang 0.12 off their wall.
+- Every lamp is wall-mounted: a light sits in an empty tile `LIGHT_MOUNT_MIN` = 0.05 to `LIGHT_MOUNT_MAX` = 0.2 tiles from the face of a fixed solid tile (wall, elevator, alarmSwitch; never a door or a pushwall, which would leave the lamp hanging). `level/lightMount.ts` finds that face; TEST_LEVEL lamps hang 0.12 off their wall.
 
 **Renderer (`src/render`).** A CPU raycaster into a 320×200 float framebuffer: 160 view rows plus 40 HUD rows. `renderView` runs in this fixed order:
 
@@ -92,7 +92,7 @@ Things that are easy to break:
   - The bulb glass sits exactly at the light position, where `drawLampGlows` draws the core and halo. Glass is emissive when on and dim when off or broken; metal takes the floor light at the lamp, capped so it stays a dark shape.
   - Depth-tested per column against `fb.depth` and per pixel against `fb.spriteDepth`; writes `fb.pixDist` and `fb.spriteDepth`. Shade and guard report a depth `FIXTURE_COVER` nearer than the bulb, which hides the glow behind them; glass reports a depth just behind it.
   - A lamp with no mount (possible only in an unvalidated level) gets no fixture, only the glow.
-- **Alarm switch** (`render/textures.ts`, `render/raycast.ts`). `alarmSwitch` shows the lever up; once `world.alarm.active`, `drawWorldGeometry` draws `alarmSwitchOn` (lever down) for the same tile and keeps the `SWITCH_LAMP` texels emissive, with a faint red on the one-texel ring of box around them. A lamp on the switch's own wall only grazes it, so TEST_LEVEL lights it in alarm from a red lamp on the south wall in the same corner. Both share one concrete background.
+- **Alarm switch** (`render/textures.ts`, `render/raycast.ts`). `alarmSwitch` shows the lever up; once `world.alarm.active`, `drawWorldGeometry` draws `alarmSwitchOn` (lever down) for the same tile and keeps the `SWITCH_LAMP` texels emissive, with a faint red on the one-texel ring of box around them. A lamp on the switch's own wall only grazes it, so TEST_LEVEL lights it in alarm from a red lamp on the south wall in the same corner. Both share one concrete background. The switch background draws one rng value per texel, so floor and ceiling grain for a given seed differ from builds before this change (accepted).
 - **Sprites** (`render/sprites.ts`).
   - Projection uses exactly the wall maths, so feet sit on the floor line (there is a test for this).
   - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.
