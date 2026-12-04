@@ -248,3 +248,43 @@ describe('fixtures in the frame', () => {
     expect(a.pixDist[shadeP]).toBeCloseTo(1.78, 1);
   });
 });
+
+describe('red lamp back plate', () => {
+  const red: BakedLight = { ...FRONT, color: RED, red: true, alarmOnly: true };
+  /** Columns with fixture pixels in screen row `y`. */
+  const rowSpan = (fb: Fb, y: number): number => {
+    let n = 0;
+    for (let x = 0; x < fb.w; x++) if (rgbAt(fb, x, y)[0] > 0) n++;
+    return n;
+  };
+
+  it('is at most 1.3 times as wide as the dome and centred behind it when seen head on', () => {
+    const fb = freshFb(4);
+    drawLampFixtures(fb, CAM, [red], [frameOf(red, 0)], BRIGHT);
+    const dome = rowSpan(fb, HALF); // dome row (the plate is hidden behind it or peeks out beside it)
+    let x0 = fb.w;
+    let x1 = -1;
+    for (const p of drawn(fb)) {
+      x0 = Math.min(x0, p % fb.w);
+      x1 = Math.max(x1, p % fb.w);
+    }
+    expect(dome).toBeGreaterThanOrEqual(3);
+    expect(x1 - x0 + 1).toBeLessThanOrEqual(Math.ceil(dome * 1.3) + 1);
+    expect(Math.abs((x0 + x1 + 1) / 2 - MID)).toBeLessThanOrEqual(1);
+  });
+
+  it('catches its own lamp light: brighter and redder when the lamp is on', () => {
+    // From the side the plate is the last drawn column at the wall, clear of the dome.
+    const side: BakedLight = { ...red, x: 3, y: 0.88, mount: { nx: 0, ny: -1, dist: 0.12 } };
+    const on = freshFb(30);
+    const off = freshFb(30);
+    drawLampFixtures(on, CAM, [side], [frameOf(side, 1)], DARK);
+    drawLampFixtures(off, CAM, [side], [frameOf(side, 0)], DARK);
+    const wallX = Math.round(screenX(3, 0.99)) - 1;
+    const a = rgbAt(on, wallX, HALF);
+    const b = rgbAt(off, wallX, HALF);
+    expect(b[0]).toBeGreaterThan(0);
+    expect(a[0]).toBeGreaterThan(b[0] + 0.15);
+    expect(a[0]).toBeGreaterThan(a[1] * 2);
+  });
+});

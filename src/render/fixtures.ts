@@ -23,6 +23,10 @@ const GLASS_RED: Rgb = [0.42, 0.06, 0.05];
 
 /** Fixture metal never gets brighter than this factor, so it stays a dark shape against its own lit wall. */
 const METAL_LIGHT_MAX = 1.1;
+/** Backing metal (the red lamp's plate and collar) may get this bright from the scene... */
+const BACKING_LIGHT_MAX = 1.6;
+/** ...plus this share of its own lamp's colour while the lamp is on. */
+const BACKING_OWN = 0.9;
 /** Unlit glass keeps a faint sheen. */
 const GLASS_LIGHT_MIN = 0.2;
 /** Share of the lamp colour the lit glass emits around the glow core. */
@@ -43,6 +47,8 @@ const GLASS_BEHIND = 1e-3;
 const enum Role {
   /** Lit metal; reports its true depth. */
   Metal,
+  /** Metal right behind the lamp: also catches the lamp's own light, so it reads as a fitting, not a hole. */
+  Backing,
   /** Lit metal in front of the bulb: hides the glow. */
   Cover,
   /** Bulb glass: emissive when the lamp is on. */
@@ -60,6 +66,10 @@ interface Ctx {
   /** World vector of one wall height to screen right, for camera-facing boards. */
   ux: number;
   uy: number;
+  /** Light on the backing metal: the scene light, less tightly capped, plus the lamp's own light. */
+  br: number;
+  bg: number;
+  bb: number;
   /** Final glass colour. */
   gr: number;
   gg: number;
@@ -110,6 +120,10 @@ function quad(c: Ctx, ax: number, ay: number, bx: number, by: number, z0: number
     r = c.gr;
     g = c.gg;
     b = c.gb;
+  } else if (role === Role.Backing) {
+    r = col[0] * c.br;
+    g = col[1] * c.bg;
+    b = col[2] * c.bb;
   } else {
     r = col[0] * c.mr;
     g = col[1] * c.mg;
@@ -186,7 +200,7 @@ export function drawLampFixtures(
     order.push({ k, d });
   }
   order.sort((a, b) => b.d - a.d);
-  const c: Ctx = { fb, cam, invDet, ux, uy, mr: 0, mg: 0, mb: 0, gr: 0, gg: 0, gb: 0 };
+  const c: Ctx = { fb, cam, invDet, ux, uy, mr: 0, mg: 0, mb: 0, br: 0, bg: 0, bb: 0, gr: 0, gg: 0, gb: 0 };
 
   for (const { k, d } of order) {
     const l = lights[k]!;
@@ -197,6 +211,9 @@ export function drawLampFixtures(
     c.mr = Math.min(METAL_LIGHT_MAX, Math.max(NOIR.minSprite, light[0]));
     c.mg = Math.min(METAL_LIGHT_MAX, Math.max(NOIR.minSprite, light[1]));
     c.mb = Math.min(METAL_LIGHT_MAX, Math.max(NOIR.minSprite, light[2]));
+    c.br = Math.min(BACKING_LIGHT_MAX, Math.max(NOIR.minSprite, light[0])) + l.color[0] * on * BACKING_OWN;
+    c.bg = Math.min(BACKING_LIGHT_MAX, Math.max(NOIR.minSprite, light[1])) + l.color[1] * on * BACKING_OWN;
+    c.bb = Math.min(BACKING_LIGHT_MAX, Math.max(NOIR.minSprite, light[2])) + l.color[2] * on * BACKING_OWN;
     const glass = l.red ? GLASS_RED : GLASS_WARM;
     c.gr = glass[0] * Math.min(1, Math.max(GLASS_LIGHT_MIN, light[0])) + l.color[0] * on * GLASS_EMIT;
     c.gg = glass[1] * Math.min(1, Math.max(GLASS_LIGHT_MIN, light[1])) + l.color[1] * on * GLASS_EMIT;
@@ -210,9 +227,10 @@ export function drawLampFixtures(
     const ty = m.nx;
 
     if (l.red) {
-      // Base plate on the wall, a collar out to the lamp, the glass dome, and a wire guard over it.
-      quad(c, wx - tx * 0.065, wy - ty * 0.065, wx + tx * 0.065, wy + ty * 0.065, z - 0.085, z + 0.085, METAL_DARK, Role.Metal);
-      quad(c, wx, wy, x - m.nx * 0.02, y - m.ny * 0.02, z - 0.045, z + 0.045, METAL_DARK, Role.Metal);
+      // A small back plate on the wall (about 1.25 dome widths), a collar out to the lamp, the glass dome, and a
+      // wire guard over it. Plate and collar catch the lamp's own light.
+      quad(c, wx - tx * 0.041, wy - ty * 0.041, wx + tx * 0.041, wy + ty * 0.041, z - 0.07, z + 0.07, METAL_RIM, Role.Backing);
+      quad(c, wx, wy, x - m.nx * 0.02, y - m.ny * 0.02, z - 0.04, z + 0.04, METAL, Role.Backing);
       board(c, x, y, 0, 0.032, z + 0.042, z + 0.058, GLASS_RED, Role.Glass);
       board(c, x, y, 0, 0.05, z - 0.042, z + 0.042, GLASS_RED, Role.Glass);
       board(c, x, y, 0, 0.032, z - 0.058, z - 0.042, GLASS_RED, Role.Glass);

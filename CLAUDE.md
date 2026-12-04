@@ -87,12 +87,12 @@ Things that are easy to break:
   - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps go off and the red alarm-only lamps pulse at 0.5 Hz.
   - `NOIR` holds the look constants.
 - **Lamp fixtures** (`render/fixtures.ts`).
-  - Warm lamp (z 0.9): wall plate, arm, bare bulb under a stepped shade. Red lamp (z 0.6): base plate, collar, glass dome with guard bars (bars only within about 2.5 tiles).
+  - Warm lamp (z 0.9): wall plate, arm, bare bulb under a stepped shade. Red lamp (z 0.6): small back plate and collar that catch the lamp's own light, glass dome with guard bars (bars only within about 2.5 tiles).
   - Built from flat quads with vertical edges: world-space ones for the plate and arm, so the arm visibly leaves the wall from the side, and camera-facing boards for bulb, shade and guard, sized in wall heights on screen (a tile is 1.5 times wider than high in the framebuffer).
   - The bulb glass sits exactly at the light position, where `drawLampGlows` draws the core and halo. Glass is emissive when on and dim when off or broken; metal takes the floor light at the lamp, capped so it stays a dark shape.
   - Depth-tested per column against `fb.depth` and per pixel against `fb.spriteDepth`; writes `fb.pixDist` and `fb.spriteDepth`. Shade and guard report a depth `FIXTURE_COVER` nearer than the bulb, which hides the glow behind them; glass reports a depth just behind it.
   - A lamp with no mount (possible only in an unvalidated level) gets no fixture, only the glow.
-- **Alarm switch** (`render/textures.ts`, `render/raycast.ts`). `alarmSwitch` shows the lever up; once `world.alarm.active`, `drawWorldGeometry` draws `alarmSwitchOn` (lever down) for the same tile and keeps the `SWITCH_LAMP` texels emissive. Both share one concrete background.
+- **Alarm switch** (`render/textures.ts`, `render/raycast.ts`). `alarmSwitch` shows the lever up; once `world.alarm.active`, `drawWorldGeometry` draws `alarmSwitchOn` (lever down) for the same tile and keeps the `SWITCH_LAMP` texels emissive, with a faint red on the one-texel ring of box around them. A lamp on the switch's own wall only grazes it, so TEST_LEVEL lights it in alarm from a red lamp on the south wall in the same corner. Both share one concrete background.
 - **Sprites** (`render/sprites.ts`).
   - Projection uses exactly the wall maths, so feet sit on the floor line (there is a test for this).
   - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.

@@ -160,3 +160,49 @@ describe('alarm switch in the world', () => {
     expect(on.rgb[face]).toBeLessThan(0.05);
   });
 });
+
+describe('alarm switch lighting in alarm', () => {
+  it('the box texels around the lit signal lamp pick up a little red, the rest of the box none', () => {
+    const tex = buildTextures(1);
+    const BLACK: ShadeFn = (_x, _y, _z, _nx, _ny, _nz, out) => {
+      out[0] = 0;
+      out[1] = 0;
+      out[2] = 0;
+    };
+    const w = createWorld(
+      parseLevel({ id: 't', name: 'T', grid: ['#####', 'A...E', '#####'], objects: [], player: { x: 2.5, y: 1.5, facing: 'W' } }),
+      1,
+      DEFAULT_LOADOUT,
+    );
+    const at = (tx: number, ty: number): number => {
+      const lineH = VIEW_H / 1.5;
+      const y = Math.floor(VIEW_H / 2 - lineH / 2 + ((ty + 0.5) / TEX) * lineH);
+      const x = Math.floor(SCREEN_W / 2 + (((tx + 0.5) / TEX - 0.5) / 1.5 / 0.66) * (SCREEN_W / 2));
+      return (y * SCREEN_W + x) * 3;
+    };
+    const fb = createFramebuffer(SCREEN_W, SCREEN_H);
+    drawWorldGeometry(fb, w, tex, BLACK);
+    const ring = at(SWITCH_LAMP.x0 - 1, SWITCH_LAMP.y1 + 1);
+    expect(fb.rgb[ring]).toBe(0);
+    w.alarm.active = true;
+    drawWorldGeometry(fb, w, tex, BLACK);
+    expect(fb.rgb[ring]).toBeGreaterThan(0.05);
+    expect(fb.rgb[ring]).toBeLessThan(0.2);
+    expect(fb.rgb[ring]!).toBeGreaterThan(fb.rgb[ring + 1]! * 4);
+    expect(fb.rgb[at(SWITCH_LAMP.x0 - 3, SWITCH_LAMP.y1 + 1)]).toBe(0);
+    expect(fb.rgb[at(SWITCH_LAMP.x0, SWITCH_LAMP.y1 + 3)]).toBe(0);
+    expect(fb.rgb[at(2, 16)]).toBe(0);
+  });
+
+  it('TEST_LEVEL has an alarm-only red lamp on a wall within 1.5 tiles of the alarm switch', async () => {
+    const { TEST_LEVEL } = await import('../../src/level/levels');
+    const level = parseLevel(TEST_LEVEL);
+    const i = level.tiles.indexOf('alarmSwitch');
+    const sx = (i % level.width) + 1; // the switch face looks east into the room
+    const sy = Math.floor(i / level.width) + 0.5;
+    const near = TEST_LEVEL.objects.filter(
+      (o) => o.type === 'light' && o.color === 'red' && o.alarmOnly === true && Math.hypot(o.x - sx, o.y - sy) <= 1.5,
+    );
+    expect(near.length).toBeGreaterThanOrEqual(1);
+  });
+});

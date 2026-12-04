@@ -272,6 +272,8 @@ const shadeOut = new Float32Array(3);
 
 /** Light factor the lit signal lamp of the alarm switch never drops below. */
 const SWITCH_LAMP_GLOW = 1.2;
+/** Red the lit signal lamp adds to the one-texel ring of box around it. */
+const SWITCH_HALO = [0.1, 0.012, 0.008] as const;
 
 /** Draws walls, floor and ceiling into rows 0..VIEW_H-1 of `fb` (HUD rows untouched) and fills fb.depth and fb.pixDist. */
 export function drawWorldGeometry(
@@ -309,6 +311,8 @@ export function drawWorldGeometry(
     const wt = switchOn ? tex.alarmSwitchOn : tex[hit.tex];
     const texX = Math.min(TEX - 1, Math.floor(hit.wallU * TEX));
     const lampCol = switchOn && texX >= SWITCH_LAMP.x0 && texX <= SWITCH_LAMP.x1;
+    // The box texels right around the lamp (still inside the box) pick up a little of its red.
+    const haloCol = switchOn && texX >= SWITCH_LAMP.x0 - 1 && texX <= SWITCH_LAMP.x1 + 1;
     const hitX = ox + hit.dist * rdx;
     const hitY = oy + hit.dist * rdy;
     for (let y = wallStart; y <= wallEnd; y++) {
@@ -328,6 +332,11 @@ export function drawWorldGeometry(
       rgb[i] = wt[ti]! * out[0]!;
       rgb[i + 1] = wt[ti + 1]! * out[1]!;
       rgb[i + 2] = wt[ti + 2]! * out[2]!;
+      if (haloCol && texY >= SWITCH_LAMP.y0 - 1 && texY <= SWITCH_LAMP.y1 + 1) {
+        rgb[i] = rgb[i]! + SWITCH_HALO[0];
+        rgb[i + 1] = rgb[i + 1]! + SWITCH_HALO[1];
+        rgb[i + 2] = rgb[i + 2]! + SWITCH_HALO[2];
+      }
     }
 
     // Ceiling (above the wall slice).

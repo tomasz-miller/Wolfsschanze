@@ -32,10 +32,11 @@ export const TEST_LEVEL: LevelSource = {
     },
     { type: 'enemy', kind: 'guard', x: 14.5, y: 6.5, facing: 'N' },
     // Every lamp hangs 0.12 off a wall face (LIGHT_NOT_ON_WALL).
-    // Left room: north wall, south wall, and a red lamp on the east wall beside the door.
+    // Left room: north wall, south wall, and a red lamp on the south wall in the switch corner, 1.5 tiles from the
+    // alarm switch, so the thrown lever is lit in alarm (a lamp on the switch's own wall only grazes it).
     { type: 'light', x: 2.5, y: 1.12, color: 'warm', mode: 'steady' },
     { type: 'light', x: 5.5, y: 3.88, color: 'warm', mode: 'steady' },
-    { type: 'light', x: 6.88, y: 1.5, color: 'red', mode: 'steady', alarmOnly: true },
+    { type: 'light', x: 1.5, y: 3.88, color: 'red', mode: 'steady', alarmOnly: true },
     // Corridor: warm on the north wall, red on the south wall.
     { type: 'light', x: 9.5, y: 2.12, color: 'warm', mode: 'flicker' },
     { type: 'light', x: 11.5, y: 2.88, color: 'red', mode: 'steady', alarmOnly: true },
