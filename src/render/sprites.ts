@@ -1,9 +1,11 @@
+import { DECOR_SIZE } from '../art/decor';
+import type { DecorArt } from '../art/decor';
 import { ITEM_SIZE } from '../art/items';
 import type { ItemArt } from '../art/items';
 import { PALETTE } from '../art/palette';
 import type { Sprite, SpriteSet } from '../art/paperdoll';
 import { angleTo, normAngle } from '../core/math';
-import type { PickupKind } from '../level/types';
+import type { DecorSprite, PickupKind } from '../level/types';
 import type { Enemy, World } from '../sim/types';
 import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
@@ -27,7 +29,8 @@ export interface SpriteDraw {
 
 /**
  * Art used by the world renderer: one sprite set per enemy kind (`boss` is Ratzenhuber).
- * A kind without its own set is drawn with the guard set at guard height. `items` holds the pickup sprites.
+ * A kind without its own set is drawn with the guard set at guard height. `items` holds the pickup sprites and
+ * `decor` the furniture.
  */
 export interface SpriteArt {
   guard: SpriteSet;
@@ -36,6 +39,8 @@ export interface SpriteArt {
   boss?: SpriteSet;
   /** Pickup sprites; without them no pickup is drawn. */
   items?: ItemArt;
+  /** Decor sprites; without them no decor is drawn. */
+  decor?: DecorArt;
 }
 
 /** World height of a guard in wall heights (R9d). */
@@ -260,13 +265,40 @@ export function pickupSpriteDraws(world: World, _cam: Camera, items: ItemArt): S
   return out;
 }
 
+function decorScale(kind: DecorSprite): number {
+  return DECOR_SIZE[kind][1] * SPRITE_PIXEL;
+}
+
+/** World height of each decor sprite's frame in wall heights: its frame height at the pixel size of the enemies. */
+export const DECOR_SCALE: Readonly<Record<DecorSprite, number>> = {
+  table: decorScale('table'),
+  barrel: decorScale('barrel'),
+  locker: decorScale('locker'),
+  bunk: decorScale('bunk'),
+};
+
 /**
- * Every world sprite of a frame in one list, enemies and pickups together, so drawSprites sorts and depth-tests them
- * against each other.
+ * One draw per decor object of the level, solid or not, standing on the floor at its position (R15b2-2). Decor is a
+ * billboard lit like any sprite, with the default NOIR.minSprite floor, so furniture sits in the room's light like
+ * the walls and does not stand out the way pickups do. Decor never moves, so it is read from the level source.
+ */
+export function decorSpriteDraws(world: World, decor: DecorArt): SpriteDraw[] {
+  const out: SpriteDraw[] = [];
+  for (const o of world.level.source.objects) {
+    if (o.type !== 'decor') continue;
+    out.push({ x: o.x, y: o.y, sprite: decor[o.sprite], mirror: false, scale: DECOR_SCALE[o.sprite] });
+  }
+  return out;
+}
+
+/**
+ * Every world sprite of a frame in one list, enemies, pickups and decor together, so drawSprites sorts and
+ * depth-tests them against each other.
  */
 export function worldSpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
   const out = enemySpriteDraws(world, cam, art);
   if (art.items) for (const d of pickupSpriteDraws(world, cam, art.items)) out.push(d);
+  if (art.decor) for (const d of decorSpriteDraws(world, art.decor)) out.push(d);
   return out;
 }
 

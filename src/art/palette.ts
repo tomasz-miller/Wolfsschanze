@@ -1,6 +1,6 @@
 /**
  * Shared sprite palette: colours stored 0..255 (the renderer divides by 255 like textures:
- * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the four enemy sets use 35, the items add 3.
+ * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the four enemy sets use 35, the items add 3, the decor adds none.
  */
 export const PALETTE: readonly [number, number, number][] = [
   [0, 0, 0], // 0 transparent

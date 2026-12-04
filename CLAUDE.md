@@ -23,7 +23,7 @@ BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render b
 
 A step is done only when `npm test`, `npm run typecheck` and `npm run build` all exit 0. `npm run test:e2e` (Playwright) needs Chromium, about 150 MB, so ask Tomasz before `npx playwright install chromium`.
 
-`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the pickups, then the first-person weapons.
+`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the pickups, the decor, then the first-person weapons.
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
@@ -67,9 +67,9 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 - Doors open in 0.5 s, stay open 4 s, and never close on an occupied tile. Pushwalls move 2 tiles at 1 tile/s. The elevator sets `status = 'complete'`.
 
 **Levels.**
-- A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups and so on. TEST_LEVEL has an alarm switch `A` in the left room's west wall, about 4.4 tiles from the left-room guard.
+- A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups, decor. TEST_LEVEL has an alarm switch `A` in the left room's west wall, about 4.4 tiles from the left-room guard.
 - `Grid` copies the tiles, so the parsed level is never mutated. A restart can reuse the same `ParsedLevel`, and the renderer's bake cache is keyed by that object.
-- `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`, `LIGHT_NOT_ON_WALL`.
+- `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`, `LIGHT_NOT_ON_WALL`, `DECOR_INVALID`. Its reachability floods treat a tile with solid decor as blocked, like the sim. `DECOR_INVALID`: decor off an empty tile, or solid decor on the tile of the player start, an enemy or boss, a pickup or a patrol waypoint.
 - Every lamp is wall-mounted: a light sits in an empty tile `LIGHT_MOUNT_MIN` = 0.05 to `LIGHT_MOUNT_MAX` = 0.2 tiles from the face of a fixed solid tile (wall, elevator, alarmSwitch; never a door or a pushwall, which would leave the lamp hanging). `level/lightMount.ts` finds that face; TEST_LEVEL lamps hang 0.12 off their wall.
 
 **Renderer (`src/render`).** A CPU raycaster into a 320×200 float framebuffer: 160 view rows plus 40 HUD rows. `renderView` runs in this fixed order:
@@ -103,17 +103,22 @@ Things that are easy to break:
 - **Alarm switch** (`render/textures.ts`, `render/raycast.ts`). `alarmSwitch` shows the lever up; once `world.alarm.active`, `drawWorldGeometry` draws `alarmSwitchOn` (lever down) for the same tile and keeps the `SWITCH_LAMP` texels emissive, with a faint red on the one-texel ring of box around them. A lamp on the switch's own wall only grazes it, so TEST_LEVEL lights it in alarm from a red lamp on the south wall in the same corner. Both share one concrete background. The switch background draws one rng value per texel, so floor and ceiling grain for a given seed differ from builds before this change (accepted).
 - **Sprites** (`render/sprites.ts`).
   - Projection uses exactly the wall maths, so feet sit on the floor line (there is a test for this).
-  - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.
+  - Lit by the floor light at the feet, clamped per colour channel to at least `SpriteDraw.minLight`, which defaults to `NOIR.minSprite` (enemies, decor); pickups pass `PICKUP_MIN_LIGHT`.
   - Drawn far to near, depth-tested per column.
   - `pickView` picks the front, side or back view from the enemy angle versus the camera.
   - `enemySpriteDraws` draws each enemy from the set of its kind (`SpriteArt`: `guard`, `soldier`, `dog`, `boss`; a kind without a set falls back to the guard set at guard height). Frame sizes differ per kind, so the world height comes from `ENEMY_SCALE` (guard 0.9, soldier 0.9, dog 0.45, boss 0.98 wall heights), chosen so a sprite pixel is about the same size for every kind; `drawSprites` anchors every sprite's bottom row on the floor line.
   - Frame priority (R12j): dead → death stage every `DEATH_FRAME_TICKS` = 8 ticks from `Enemy.deathTick` (last held), shot or bite within `ENEMY_FIRE_FRAME_TICKS` = 6 ticks of `Enemy.lastShotTick` → fire, `attack` → aim, `pain` → pain, else walk/stand; shoot, pain and death frames are front-drawn and never mirrored.
 - **Pickups** (`art/items.ts`, `render/sprites.ts`, Task 15b1).
   - `buildItems()` returns one sprite per `PickupKind` (`ITEM_SIZE` holds the frame sizes); `SpriteArt.items` carries them. `PICKUP_SCALE` is the frame height at the enemies' pixel size (48 px per 0.9 wall heights).
-  - `worldSpriteDraws` puts enemy draws and `pickupSpriteDraws` (every pickup with `taken === false`; an enemy ammo drop uses the `ammo` sprite) into one list for `drawSprites`, so they sort and depth-test together.
+  - `worldSpriteDraws` puts enemy draws, `pickupSpriteDraws` (every pickup with `taken === false`; an enemy ammo drop uses the `ammo` sprite) and `decorSpriteDraws` into one list for `drawSprites`, so they sort and depth-test together.
   - Readability: a pickup is lit like any sprite but with `SpriteDraw.minLight` = `PICKUP_MIN_LIGHT` (0.3) instead of `NOIR.minSprite`. No fullbright texels and no glow, so it is findable in the dark without reading as a lamp.
   - The medkit's mark is a crimson drop, never a cross. Keys use the door accent colours (`C.brass`, `C.iron`). No item uses `FLASH_INDICES`.
   - TEST_LEVEL has one pickup of each kind: medkit, ration and ammo on the left room's south wall, the brass key in its north-east corner, the lmg and the iron key in the right room, the hmg in the dark secret room.
+- **Decor** (`art/decor.ts`, `render/sprites.ts`, Task 15b2).
+  - `buildDecor()` returns one sprite per `DecorSprite` (table, barrel, locker, bunk; `DECOR_SIZE` holds the frame sizes); `SpriteArt.decor` carries them. `DECOR_SCALE` is the frame height at the enemies' pixel size, so the locker is 0.956 wall heights, just over a guard and under the ceiling.
+  - `decorSpriteDraws` reads the decor objects from `world.level.source.objects` (decor never moves) and draws solid and non-solid ones alike, as billboards with the default `NOIR.minSprite` floor: furniture sits in the room's light and does not stand out like pickups. In a dim corner it is darker than the wall behind it, because a sprite takes the floor light at its feet.
+  - Decor only blocks movement and enemy paths when `solid` (whole tile); sight, sound and shots ignore it.
+  - TEST_LEVEL: barrel, table and locker along the left room's north wall, a bunk in its south-east corner, a second barrel in the right room's dim north-east corner. All solid, all off the routes the tests use.
 - **Crosshair and weapon aim** (`render/crosshair.ts`, `render/weaponView.ts`, `art/fpWeapons.ts`).
   - Shots are hitscans along the centre column, so the crosshair sits at (`SCREEN_W / 2`, `VIEW_H / 2`). Its gap is the weapon's projected half-spread (`crosshairGap`: pistol 3 px, lmg 6, hmg 10); the knife gets a dot.
   - `HitConfirm` is fed the tick's drained events like `FlashTracker` and shows four diagonal ticks for 0.15 s of render time after a hit on an enemy, 0.3 s and longer, thicker, brighter ticks for a kill. A hit that lands on a fading kill mark re-flashes it at full strength and keeps it a kill.
@@ -121,7 +126,7 @@ Things that are easy to break:
 - **Texture colours.** Textures and palette colours are stored 0..1, straight from 0..255, with no sRGB decode.
 
 **Art (`src/art`).**
-- Sprites are drawn in code from primitives and pixel maps onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent; the four enemy sets use 35, the items add 3 (brass, brass shadow, iron).
+- Sprites are drawn in code from primitives and pixel maps onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent; the four enemy sets use 35, the items add 3 (brass, brass shadow, iron), the decor adds none.
 - `buildEnemyArt()` (`enemies.ts`) returns one `SpriteSet` per kind. Every set has the same shape: `views` front/side/back (frame 0 stands, the rest walk), `shoot` [aim, fire], `pain`, `death` (last = lying).
   - Guard (`guard.ts`, 32×48) and soldier (`soldier.ts`, 36×48) come from the "paper doll" (`paperdoll.ts`), which is designed in a 32×48 box and centred in a wider frame; `DollSpec.kit` picks the kit and its poses. The guard holds a pistol at the low ready (forearm forward at the belt, pistol angled down, a light row on the slide so it reads in the dark) and wears a holster. The soldier is broader, in a tan smock and banded helmet cover, with a long machine gun across the body, ammunition belts and a pack.
   - Dog (`dog.ts`, 32×24) is drawn from pixel maps plus coded legs. Its `shoot` is [snarl, bite] and no dog frame uses `FLASH_INDICES`.

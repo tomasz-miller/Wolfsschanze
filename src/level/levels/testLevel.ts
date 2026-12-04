@@ -2,7 +2,7 @@ import type { LevelSource } from '../types';
 
 /**
  * Development level: two rooms, a corridor with doors, a secret room, an exit, an alarm switch in the left room's west
- * wall, and one pickup of each kind.
+ * wall, one pickup of each kind and decor of each kind.
  */
 export const TEST_LEVEL: LevelSource = {
   id: 'test',
@@ -61,6 +61,16 @@ export const TEST_LEVEL: LevelSource = {
     // Secret room (dark): the heavy machine gun as the reward.
     // Beside the pushwall's path ((15,4) slides to (15,6)), so the block never passes over it.
     { type: 'pickup', kind: 'hmg', x: 16.5, y: 5.5 },
+    // Decor (R15b2-4), all solid, all off the routes: the centre row y = 2, the doors, the alarm runner's way to the
+    // switch at (0,2), the right-room patrol loop and the pushwall path (15,4)-(15,6).
+    // Left room, along the north wall: a barrel in the corner, a table under the lamp, a locker beside it.
+    { type: 'decor', sprite: 'barrel', x: 1.4, y: 1.4, solid: true },
+    { type: 'decor', sprite: 'table', x: 2.5, y: 1.5, solid: true },
+    { type: 'decor', sprite: 'locker', x: 3.5, y: 1.3, solid: true },
+    // Left room: a bunk in the south-east corner, beside the south lamp.
+    { type: 'decor', sprite: 'bunk', x: 6.5, y: 3.6, solid: true },
+    // Right room: a second barrel in the dim north-east corner, the only tile outside the patrol loop.
+    { type: 'decor', sprite: 'barrel', x: 18.5, y: 1.5, solid: true },
   ],
   player: { x: 3.5, y: 2.5, facing: 'E' },
 };

@@ -1,10 +1,11 @@
+import { buildDecor } from '../art/decor';
 import { buildFpWeapons } from '../art/fpWeapons';
 import { buildEnemyArt } from '../art/enemies';
 import type { EnemyArt } from '../art/enemies';
 import { buildItems } from '../art/items';
 import { PALETTE } from '../art/palette';
 import type { Sprite, SpriteSet } from '../art/paperdoll';
-import type { PickupKind } from '../level/types';
+import type { DecorSprite, PickupKind } from '../level/types';
 import { NOIR } from '../render/lighting';
 import { PICKUP_MIN_LIGHT } from '../render/sprites';
 
@@ -71,6 +72,7 @@ const KINDS: readonly { key: keyof EnemyArt; name: string; shoot: readonly [stri
   { key: 'boss', name: 'Ratzenhuber', shoot: ['aim', 'fire'] },
 ];
 const ITEM_KINDS: readonly PickupKind[] = ['medkit', 'ration', 'ammo', 'brassKey', 'ironKey', 'lmg', 'hmg'];
+const DECOR_KINDS: readonly DecorSprite[] = ['table', 'barrel', 'locker', 'bunk'];
 const DEATH_NAMES = ['stagger', 'down', 'falling', 'lying'];
 
 /** Every frame of a set, labelled, in the order the renderer uses them. */
@@ -95,7 +97,8 @@ function heading(text: string): HTMLElement {
 
 /**
  * Dev page (`?dev=sprites`): for each enemy kind every frame at x4 on two backgrounds and the standing and fire frames
- * at several light levels, then the pickups at three light levels on both backgrounds, then the first-person weapons.
+ * at several light levels, then the pickups and the decor at three light levels on both backgrounds, then the
+ * first-person weapons.
  */
 export function showSpriteSheet(): void {
   document.body.replaceChildren();
@@ -141,6 +144,21 @@ export function showSpriteSheet(): void {
           `${bg.name}, ${l.label}`,
           bg.css,
           ITEM_KINDS.map((k) => figure(items[k], `${k} ${items[k].w}x${items[k].h}`, l.light)),
+        ),
+      );
+    }
+  }
+
+  const decor = buildDecor();
+  const decorLights = [LIGHT_LEVELS[0]!, LIGHT_LEVELS[1]!, LIGHT_LEVELS[2]!];
+  root.append(heading(`Decor, x${ZOOM} (same pixel size as the enemies)`));
+  for (const bg of BACKGROUNDS) {
+    for (const l of decorLights) {
+      root.append(
+        row(
+          `${bg.name}, ${l.label}`,
+          bg.css,
+          DECOR_KINDS.map((k) => figure(decor[k], `${k} ${decor[k].w}x${decor[k].h}`, l.light)),
         ),
       );
     }

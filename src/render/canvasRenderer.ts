@@ -1,5 +1,6 @@
 import { buildFpWeapons } from '../art/fpWeapons';
 import type { FpWeaponArt } from '../art/fpWeapons';
+import { buildDecor } from '../art/decor';
 import { buildEnemyArt } from '../art/enemies';
 import { buildItems } from '../art/items';
 import type { ParsedLevel } from '../level/parse';
@@ -36,7 +37,7 @@ export interface CrosshairInput {
 }
 
 /**
- * The world part of a frame: geometry+shading -> sprites (enemies and pickups in one list) -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
+ * The world part of a frame: geometry+shading -> sprites (enemies, pickups and decor in one list) -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
  * -> crosshair (view rows only). Without `weapon` no weapon is drawn; without `crosshair` no crosshair.
  */
 export function renderView(
@@ -76,7 +77,7 @@ export class CanvasRenderer implements Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fb: Framebuffer;
   private readonly tex = buildTextures(1);
-  private readonly art: SpriteArt = { ...buildEnemyArt(), items: buildItems() };
+  private readonly art: SpriteArt = { ...buildEnemyArt(), items: buildItems(), decor: buildDecor() };
   private readonly weapon: WeaponViewInput = { art: buildFpWeapons(), bob: new WeaponBob() };
   private readonly image: ImageData;
   private bakedFor: { level: ParsedLevel; baked: Baked } | null = null;
