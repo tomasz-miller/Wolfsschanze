@@ -165,6 +165,36 @@ function paintSwitch(t: Texture, rows: readonly string[]): void {
   });
 }
 
+/**
+ * The tell of a secret wall, as marks on a copy of the concrete: a hairline gap down both edges of the block, and a
+ * thin crack across two brick rows. Each entry darkens one texel; rows 0 and TEX - 1 stay untouched so the wall tiles
+ * with its neighbours. Wear and construction only: nothing here may read as a door, a sign or a symbol.
+ */
+const SECRET_SEAM = 0.8;
+const SECRET_CRACK = 0.72;
+/** Crack texels, top to bottom: [x, y]. */
+const SECRET_CRACK_PATH: readonly (readonly [number, number])[] = [
+  [20, 9], [20, 10], [21, 11], [21, 12], [21, 13], [22, 14], [22, 16], [22, 17], [23, 18], [23, 19], [24, 20], [24, 21],
+];
+
+function secretFrom(concrete: Texture): Texture {
+  const t = concrete.slice();
+  const darken = (x: number, y: number, k: number): void => {
+    const i = (y * TEX + x) * 3;
+    t[i] = t[i]! * k;
+    t[i + 1] = t[i + 1]! * k;
+    t[i + 2] = t[i + 2]! * k;
+  };
+  for (let y = 1; y < TEX - 1; y++) {
+    // Mortar rows stay: the gap shows only where it cuts a brick.
+    if (y % 8 === 7) continue;
+    darken(0, y, SECRET_SEAM);
+    darken(TEX - 1, y, SECRET_SEAM);
+  }
+  for (const [x, y] of SECRET_CRACK_PATH) darken(x, y, SECRET_CRACK);
+  return t;
+}
+
 /** Deterministic procedural textures; consumes only createRng(seed). */
 export function buildTextures(seed: number): TextureSet {
   const rng = createRng(seed);
@@ -203,5 +233,7 @@ export function buildTextures(seed: number): TextureSet {
     const b = y % 32 === 0 ? 28 : 52 + rng.next() * 14;
     return [b, b, b * 1.02];
   });
-  return { concrete, wood, steel, door, brassDoor, ironDoor, doorFrame, elevator, alarmSwitch, alarmSwitchOn, floor, ceiling };
+  // Built last and from no rng value, so no other texture depends on it.
+  const concreteSecret = secretFrom(concrete);
+  return { concrete, concreteSecret, wood, steel, door, brassDoor, ironDoor, doorFrame, elevator, alarmSwitch, alarmSwitchOn, floor, ceiling };
 }

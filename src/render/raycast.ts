@@ -3,6 +3,7 @@ import type { WallTex } from '../level/types';
 import type { Player, World } from '../sim/types';
 import { VIEW_H, TEX } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
+import { SCRAPE_MASKS, scrapeTiles } from './scrapes';
 import { SWITCH_LAMP } from './textures';
 import type { buildTextures } from './textures';
 
@@ -156,7 +157,12 @@ export function castRay(world: World, ox: number, oy: number, dx: number, dy: nu
       tx: mapX,
       ty: mapY,
       wallU: flipU(u, flip),
-      tex: framed ? 'doorFrame' : (level.tex[mapY * level.width + mapX] ?? 'concrete'),
+      // A secret wall keeps its texture in the tile it stopped in (level.tex only knows where it started).
+      tex: framed
+        ? 'doorFrame'
+        : tile === 'pushwall'
+          ? 'concreteSecret'
+          : (level.tex[mapY * level.width + mapX] ?? 'concrete'),
       nx: side === 0 ? -stepX : 0,
       ny: side === 1 ? -stepY : 0,
     };
@@ -291,6 +297,8 @@ export function drawWorldGeometry(
   const ceilTex = tex.ceiling;
   const out = shadeOut;
   const alarmOn = world.alarm.active;
+  const scrapes = scrapeTiles(world.level);
+  const levelW = world.level.width;
 
   for (let x = 0; x < w; x++) {
     const cameraX = (2 * (x + 0.5)) / w - 1;
@@ -360,15 +368,26 @@ export function drawWorldGeometry(
       const d = rowDist[y]!;
       const wx = ox + rdx * d;
       const wy = oy + rdy * d;
-      const tu = Math.floor((wx - Math.floor(wx)) * TEX);
-      const tv = Math.floor((wy - Math.floor(wy)) * TEX);
-      const ti = (Math.min(TEX - 1, tv) * TEX + Math.min(TEX - 1, tu)) * 3;
+      const fx = Math.floor(wx);
+      const fy = Math.floor(wy);
+      const tu = Math.floor((wx - fx) * TEX);
+      const tv = Math.floor((wy - fy) * TEX);
+      const fi = Math.min(TEX - 1, tv) * TEX + Math.min(TEX - 1, tu);
+      const ti = fi * 3;
       shade(wx, wy, 0, 0, 0, 1, out);
       const i = (y * w + x) * 3;
       pixDist[y * w + x] = d * rl;
       rgb[i] = floorTex[ti]! * out[0]!;
       rgb[i + 1] = floorTex[ti + 1]! * out[1]!;
       rgb[i + 2] = floorTex[ti + 2]! * out[2]!;
+      // Scrape marks on the few floor tiles in front of a secret wall.
+      const scrape = fx >= 0 && fx < levelW ? scrapes[fy * levelW + fx] : 0;
+      if (scrape) {
+        const k = SCRAPE_MASKS[scrape]![fi]!;
+        rgb[i] = rgb[i]! * k;
+        rgb[i + 1] = rgb[i + 1]! * k;
+        rgb[i + 2] = rgb[i + 2]! * k;
+      }
     }
   }
 }

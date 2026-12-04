@@ -5,7 +5,7 @@ export interface ParsedLevel {
   width: number;
   height: number;
   tiles: Tile[];
-  /** Wall texture per tile; 'concrete' for '#' and 'P' (secret walls look like concrete). */
+  /** Wall texture per tile; 'concrete' for '#', 'concreteSecret' for 'P' (concrete with a faint tell). */
   tex: WallTex[];
 }
 
@@ -29,7 +29,7 @@ const LEGEND: Readonly<Record<string, { tile: Tile; tex: WallTex }>> = {
   D: { tile: 'door', tex: 'door' },
   B: { tile: 'brassDoor', tex: 'brassDoor' },
   I: { tile: 'ironDoor', tex: 'ironDoor' },
-  P: { tile: 'pushwall', tex: 'concrete' },
+  P: { tile: 'pushwall', tex: 'concreteSecret' },
   E: { tile: 'elevator', tex: 'elevator' },
   A: { tile: 'alarmSwitch', tex: 'alarmSwitch' },
 };

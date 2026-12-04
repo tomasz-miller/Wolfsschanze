@@ -142,7 +142,7 @@ describe('castRay', () => {
     const h = castRay(w, 1.5, 1.5, 1, 0);
     expect(d0).toBeCloseTo(0.5, 6);
     expect(h.dist - d0).toBeCloseTo(0.5, 6);
-    expect(h.tex).toBe('concrete');
+    expect(h.tex).toBe('concreteSecret');
     expect(h.side).toBe(0);
   });
 });

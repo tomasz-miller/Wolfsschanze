@@ -12,6 +12,7 @@ export type Tile =
 
 export type WallTex =
   | 'concrete'
+  | 'concreteSecret'
   | 'wood'
   | 'steel'
   | 'door'

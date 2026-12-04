@@ -41,7 +41,7 @@ describe('parseLevel', () => {
     expect(at(2, 1)).toEqual({ t: 'door', tex: 'door' });
     expect(at(3, 1)).toEqual({ t: 'brassDoor', tex: 'brassDoor' });
     expect(at(1, 2)).toEqual({ t: 'ironDoor', tex: 'ironDoor' });
-    expect(at(2, 2)).toEqual({ t: 'pushwall', tex: 'concrete' });
+    expect(at(2, 2)).toEqual({ t: 'pushwall', tex: 'concreteSecret' });
     expect(at(3, 2).t).toBe('empty');
   });
 
