@@ -445,12 +445,12 @@ describe('weapon aim (Task 12b)', () => {
     expect(span(hmg.idle)).toBeGreaterThanOrEqual(span(pistol.idle) + 10);
     expect(count(hmg.idle, METAL)).toBeGreaterThanOrEqual(count(lmg.idle, METAL) * 1.4);
     expect(count(lmg.idle, METAL)).toBeGreaterThanOrEqual(count(pistol.idle, METAL) * 1.3);
-    // The LMG's magazine stands above its receiver: metal well above the barrel line at the breech end.
-    const top = (s: Sprite, x: number) => pixelsOf(s, METAL).filter((p) => p.x === x).reduce((v, p) => Math.min(v, p.y), FP_H);
+    // The LMG's magazine hangs below its receiver: metal well below the barrel line just ahead of the breech end.
+    const bottom = (s: Sprite, x: number) => pixelsOf(s, METAL).filter((p) => p.x === x).reduce((v, p) => Math.max(v, p.y), 0);
     const bx = Math.floor(axisOf('lmg').breech.x);
-    let magTop = FP_H;
-    for (let x = bx; x < bx + 12; x++) magTop = Math.min(magTop, top(lmg.idle, x));
-    expect(axisOf('lmg').breech.y - magTop).toBeGreaterThanOrEqual(5);
+    let magBottom = 0;
+    for (let x = bx - 12; x < bx; x++) magBottom = Math.max(magBottom, bottom(lmg.idle, x));
+    expect(magBottom - axisOf('lmg').breech.y).toBeGreaterThanOrEqual(14);
     // Pairwise, the silhouettes differ in many pixels.
     const diff = (a: Sprite, b: Sprite) => a.px.reduce((v, p, i) => v + ((p !== 0) !== (b.px[i] !== 0) ? 1 : 0), 0);
     expect(diff(pistol.idle, lmg.idle)).toBeGreaterThan(200);

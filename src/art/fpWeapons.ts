@@ -7,14 +7,17 @@ import type { Sprite } from './paperdoll';
  * First-person weapon sprites, drawn on the shared palette at FP_W x FP_H and scaled up by the weapon view. The hero
  * has bare hands and wears a brown leather jacket with a knitted cuff.
  *
- * Every firearm is built from boxes in one-point perspective (see Rig and aimedRig), held from the hip: low and to the
- * right of the view centre, with the vanishing point on the crosshair. Every line along the gun therefore converges on
- * the crosshair, so the barrel points at the spot the shot hits, and the muzzle stays right of and below it. The gun
- * shows its left side, its top and its rear face; the light comes from above and a little to the left, so tops are
- * light, sides mid, rear faces and undersides dark. Hands are pixel maps laid over the gun at rig points: the right
- * hand on the grip, and on the long guns the left hand cupped under the forend with its thumb up the near side.
+ * The sprite is as wide as the view (FP_W x FP_SCALE = SCREEN_W). Every firearm is held from the hip, low and to the
+ * right of the view centre, and drawn so that the top line of its barrel passes through the crosshair: the barrel
+ * points at the spot the shot hits, and the muzzle stays right of and below it. The light comes from above and a
+ * little to the left, so tops are light, sides mid, undersides dark.
+ *
+ * The pistol is built from boxes in one-point perspective with the vanishing point on the crosshair (Rig, aimedRig)
+ * and shows its left side, top and rear face. The two long guns are drawn as a left side profile laid along a line
+ * through the crosshair (Profile), from the muzzle to the butt. Hands are pixel maps laid over the gun: the right hand
+ * on the grip, and on the long guns the left hand holding the forend from below.
  */
-export const FP_W = 112;
+export const FP_W = 160;
 export const FP_H = 48;
 
 /**
@@ -199,7 +202,7 @@ interface Drawn {
  * and hands from depth `d0` to `d1`: the axis along the top at `rAxis`, the columns the edge covers, and the muzzle
  * centre at gun-space `muzzle`.
  *
- * Each gun is laid out so that this far top edge has a simple slope (1/3, 2/5 or 1/2, `period` columns per cycle):
+ * The gun is laid out so that this far top edge has a simple slope (1/3 for the pistol, `period` columns per cycle):
  * its staircase then repeats exactly, and over a whole number of cycles a line fitted to it is parallel to the true
  * edge, which passes through the crosshair. An arbitrary slope makes the fit of a dozen pixels wander by a pixel or two.
  */
@@ -278,21 +281,6 @@ const GRIP_HAND = [
 ] as const;
 
 /**
- * Left hand under the forend of a long gun, seen from behind: the palm cups the belly of the barrel jacket, the thumb
- * lies forward along its near side, the curled index finger shows under the belly ahead of it, and the wrist comes
- * back towards the lower left. The cuff and sleeve are drawn by `forearm`.
- */
-const SUPPORT_HAND = [
-  '...ll',
-  '..lssd',
-  '.lssDd',
-  'lsslDsd',
-  'ssDsssd',
-  'dsssssd',
-  '.dsssd',
-] as const;
-
-/**
  * Forearm in the jacket sleeve from the wrist (centre `w`, `w0` wide) to `e` (`w1` wide, normally past the bottom
  * edge): a knitted cuff at the wrist, a lit fold along the upper side and a dark one along the lower.
  */
@@ -325,34 +313,159 @@ function gripHand(g: Rig, r: number, u: number, panel: number = C.woodDark): voi
 }
 
 /**
- * The left hand under a forend whose near side is the plane `r` and whose belly is at height `u`, the base of the
- * thumb at depth `d`; the forearm leaves through the bottom edge to the lower left.
+ * The long guns are not built in the one-point rig: a gun that long, held that close, would taper to nothing. They are
+ * drawn as a left side profile laid along a line through the crosshair, which is the top of the receiver and of the
+ * barrel jacket: `s` runs forward from the rear of the receiver along that line, `v` down from it, at right angles.
+ * Heights shrink a little towards the muzzle (`TAPER`), so the gun still recedes. The line has a simple slope
+ * (`rise`/`run`, see barrelTop), and recoil slides the gun back along it, so every frame points at the crosshair.
  */
-function supportHand(g: Rig, r: number, u: number, d: number): void {
-  const h = g.at(r, u, d);
-  const x = h[0] - 3;
-  const y = h[1] - 1;
-  forearm(g.cv, [x + 2, y + 7], [x - 12, FP_H + 5], 6.5, 10);
-  g.cv.map(x, y, SUPPORT_HAND, HAND_KEY);
+const TAPER = 0.2;
+/** A point of a profile: [forward along the top line, down from it]. */
+type SV = readonly [number, number];
+
+class Profile {
+  readonly slope: number;
+  private readonly cx: number;
+  private readonly sy: number;
+  private readonly ox: number;
+  private readonly oy: number;
+
+  /**
+   * `reach` is the distance in pixels from the crosshair to the muzzle; `len` is the muzzle's `s`, and `unit` the
+   * size of one step of `s` or `v` in pixels at the rear; `kick` pixels of recoil.
+   */
+  constructor(
+    readonly cv: Canvas,
+    rise: number,
+    run: number,
+    reach: number,
+    readonly len: number,
+    private readonly unit: number,
+    kick: number,
+  ) {
+    const h = Math.hypot(rise, run);
+    this.slope = rise / run;
+    this.cx = run / h;
+    this.sy = rise / h;
+    this.ox = AIM_X + (reach + len * unit + kick) * this.cx;
+    this.oy = AIM_Y + (reach + len * unit + kick) * this.sy;
+  }
+
+  p(s: number, v: number): V2 {
+    const a = s * this.unit;
+    const k = v * this.unit * (1 - (TAPER * Math.max(s, 0)) / this.len);
+    return [this.ox - this.cx * a - this.sy * k, this.oy - this.sy * a + this.cx * k];
+  }
+
+  at(s: number, v: number): V2 {
+    const q = this.p(s, v);
+    return [Math.floor(q[0]), Math.floor(q[1])];
+  }
+
+  poly(pts: readonly SV[], col: number): void {
+    poly(this.cv, pts.map((q) => this.p(q[0], q[1])), col);
+  }
+
+  /** The strip between `s0` and `s1`, from `v0` down to `v1`. */
+  band(s0: number, s1: number, v0: number, v1: number, col: number): void {
+    this.poly([[s0, v0], [s1, v0], [s1, v1], [s0, v1]], col);
+  }
+
+  line(a: SV, b: SV, col: number): void {
+    seg(this.cv, this.p(a[0], a[1]), this.p(b[0], b[1]), col);
+  }
+
+  dot(s: number, v: number, col: number): void {
+    const q = this.at(s, v);
+    this.cv.set(q[0], q[1], col);
+  }
+
+  /**
+   * Aim data: the top line is clear of sights and hands from `s0` to `s1`, the bore leaves the muzzle `bore` below it.
+   * The axis points sit in the top row of pixels, so they are on metal and half a pixel under the true line.
+   */
+  aim(s0: number, s1: number, period: number, bore: number): Omit<Drawn, 'sprite'> {
+    const x0 = Math.ceil(this.p(s1, 0)[0]) + 1;
+    const far = Math.floor(this.p(s0, 0)[0]) - 1;
+    const x1 = far - ((far - x0 + 1) % period);
+    const on = (x: number): FpPoint => ({ x: x + 0.5, y: AIM_Y + (x + 0.5 - AIM_X) * this.slope + 0.5 });
+    const m = this.p(this.len, bore);
+    return { axis: { breech: on(x1), muzzle: on(x0 + 2) }, topEdge: { x0, x1 }, muzzle: { x: m[0], y: m[1] } };
+  }
 }
 
 /**
- * The part of a long gun behind the receiver, drawn on screen from three corners of its section on the rear plane
- * (top near, top far, bottom near, as [right, up]): it runs back and drops, leaving through the bottom edge inside
- * the right edge of the sprite. Lit comb, shaded underside.
+ * Left hand holding the forend of a long gun from below and from the near side, its back to the eye: four knuckles in
+ * a row along the underside with the fingers going under the gun, the thumb up the near side at the rear, the back of
+ * the hand narrowing to the wrist. Drawn for a level forend; `supportHand` shears it to the gun's slope.
  */
-function butt(g: Rig, topNear: V2, topFar: V2, bottomNear: V2, body: number, lit: number, shade: number): void {
-  const a = g.p(topNear[0], topNear[1], 0);
-  const b = g.p(topFar[0], topFar[1], 0);
-  const c = g.p(bottomNear[0], bottomNear[1], 0);
-  const right = Math.min(FP_W - 4, b[0] + 6);
-  const out = FP_H + 1;
-  // Comb: back along the top, then down.
-  const k: V2 = [right, a[1] + (right - b[0]) * 1.6 + 2];
-  poly(g.cv, [a, b, k, [right, out], [c[0] + 5, out], c], body);
-  poly(g.cv, [a, b, k, [k[0] - 2.5, k[1] + 1.5], [b[0] - 1.5, b[1] + 1.5], [a[0], a[1] + 1.2]], lit);
-  seg(g.cv, [c[0] + 1, c[1]], [c[0] + 6, out], shade);
-  seg(g.cv, [c[0] + 2, c[1]], [c[0] + 7, out], shade);
+const SUPPORT_HAND = [
+  '...........ll',
+  '..........lssd',
+  '.l..l..l..sssd',
+  'lsDlsDlsDlsssd',
+  'ssDssDssDssssd',
+  'dssdssdssssssd',
+  '.dsssssssssssd',
+  '..dssssssssdd',
+  '...ddssssssd',
+  '....dsssssd',
+] as const;
+
+/**
+ * The left hand under a forend, its first knuckle at profile point (`s`, `v`) on the underside; the wrist runs into
+ * the cuff and the sleeve, which leaves through the bottom edge.
+ */
+function supportHand(g: Profile, s: number, v: number): void {
+  const h = g.at(s, v);
+  const x0 = h[0];
+  const y0 = h[1] - 2;
+  const drop = (i: number): number => Math.floor(i * g.slope);
+  forearm(g.cv, [x0 + 7.5, y0 + 10 + drop(7)], [x0 - 4, FP_H + 6], 7, 10.5);
+  SUPPORT_HAND.forEach((row, j) => {
+    for (let i = 0; i < row.length; i++) {
+      const c = HAND_KEY[row[i] as keyof typeof HAND_KEY];
+      if (c !== undefined) g.cv.set(x0 + i, y0 + j + drop(i), c);
+    }
+  });
+}
+
+/**
+ * Right hand on the pistol grip of a long gun, seen from the left: the thumb lies forward across the near side under
+ * the receiver, three fingertips come round the front strap onto the panel, the tip of the index finger shows in the
+ * guard, and the web and heel of the hand stand behind the backstrap. '.' leaves the grip showing.
+ */
+const TRIGGER_HAND = [
+  '...........sss',
+  '....llllllsssd',
+  'l...ssssssssssd',
+  'sd..DDDDDddsssd',
+  '...llls...dsssd',
+  '...sssd...dsssd',
+  '...llls...dssd',
+  '...sssd...dssd',
+  '....llls..dssd',
+  '....sssd..dssd',
+  '.....ddd.ddssd',
+  '.........dsssd',
+] as const;
+
+/** Where the right wrist sits for a grip whose front strap meets the frame at profile point (`s`, `v`). */
+function rightWrist(g: Profile, s: number, v: number): V2 {
+  const h = g.at(s, v);
+  return [h[0] + 7.5, h[1] + 10.5];
+}
+
+/** The right forearm: back from the wrist and down, under the stock, so it is drawn before the gun. */
+function rightSleeve(g: Profile, s: number, v: number): void {
+  const w = rightWrist(g, s, v);
+  forearm(g.cv, w, [w[0] + 11, FP_H + 7], 6.5, 10);
+}
+
+/** The right hand on a grip whose front strap meets the frame at profile point (`s`, `v`). */
+function triggerHand(g: Profile, s: number, v: number): void {
+  const h = g.at(s, v);
+  g.cv.map(h[0] - 4, h[1] - 1, TRIGGER_HAND, HAND_KEY);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -474,159 +587,209 @@ function pistol(phase: Phase): Drawn {
 }
 
 // ---------------------------------------------------------------------------------------------
-// LMG: slim receiver with a tall box magazine standing on top, a round barrel jacket with rows of cooling holes, a
-// wooden handguard under it, a folded bipod, a flash hider, and a wooden stock running back out of the frame.
+// LMG, after the MP 44: stamped receiver with the rear sight block on top, handguard with vent holes, gas tube over the
+// stepped barrel, hooded front sight, long curved magazine below the receiver ahead of the raked grip, wooden stock.
 // ---------------------------------------------------------------------------------------------
 
 function lmg(phase: Phase): Drawn {
   const cv = new Canvas(FP_W, FP_H);
-  const W = 8;
-  const H = 9;
-  const R = 0.2; // receiver length
-  const J = 0.6; // end of the jacket
-  const L = 0.7; // muzzle
-  const g = aimedRig(cv, 37, 38, phase === 'fire' ? [2, 1] : phase === 'recover' ? [1, 0] : [0, 0]);
-  const JR = 1.4; // near side of the jacket
-  const JF = W - 1.4; // far side
-  const JB = 1.6; // belly
-  const JT = 7.95; // top; gives the far top edge a slope of 1/2
+  const LEN = 54;
+  const g = new Profile(cv, 1, 3, 9, LEN, 0.92, phase === 'fire' ? 2 : phase === 'recover' ? 1 : 0);
 
-  // Barrel beyond the jacket and the flared flash hider.
-  g.box(3, 5, 3.4, 6, J, L - 0.035, MD, MM, MD);
-  g.box(2.2, 5.8, 2.6, 6.8, L - 0.035, L, MD, MM, MD);
-  // Folded bipod: legs lying back under the jacket from the collar, feet turned down.
-  g.line([JR, JB - 1, J - 0.03], [JR, JB - 1.4, J - 0.15], MD);
-  g.line([JR, JB - 1.4, J - 0.15], [JR, JB - 3, J - 0.15], MM);
-  // Jacket: light along the top, dark belly, a row of round cooling holes.
-  g.box(JR, JF, JB, JT, R, J, MM, ML, MD);
-  g.side(JR, JB, JB + 1.6, R, J, MS);
-  for (let d = R + 0.26; d < J - 0.05; d += 2 / (g.ox + JR - g.vx)) g.dot(JR, 5.2, d, INK);
-  g.box(JR, JF, JB, JT + 0.6, J - 0.03, J, MD, MM, MD); // collar
-  g.box(3.5, 4.5, JT + 0.6, JT + 2.6, J - 0.028, J - 0.008, MD, MD, MD); // front sight
-  // Wooden handguard under the jacket.
-  g.box(0.8, W - 0.8, -1.2, 2.4, R + 0.015, R + 0.25, C.wood, C.wood, C.woodDark);
-  g.side(0.8, -1.2, 0.2, R + 0.015, R + 0.25, C.woodDark);
-  // Left hand under the handguard.
-  supportHand(g, 0.8, -1.2, R + 0.13);
+  rightSleeve(g, 9.6, 7.4);
+  // Wooden stock: straight comb, belly running down to the toe of the butt plate; then the receiver's end cap.
+  g.poly([[-3, 0.3], [-17, 1], [-17, 12.6], [-3, 6.4]], C.wood);
+  g.poly([[-3, 0.3], [-17, 1], [-17, 2.3], [-3, 1.6]], C.beltLight);
+  g.poly([[-3, 5], [-17, 10.6], [-17, 12.6], [-3, 6.4]], C.woodDark);
+  g.line([-17, 1], [-17, 12.6], MD);
+  g.band(-3, 0, 0.2, 6.4, MM);
+  g.band(-3, 0, 0.2, 1.2, ML);
+  g.line([-3, 0.2], [-3, 6.4], MD);
+  // Barrel with its muzzle nut, under the gas tube.
+  g.band(37, LEN, 3.3, 5.5, MD);
+  g.line([37, 3.3], [LEN, 3.3], MM);
+  g.band(LEN - 2.2, LEN, 3, 5.8, MM);
+  g.line([LEN - 2.2, 5.8], [LEN, 5.8], MD);
+  // Gas tube and its plug.
+  g.band(40, 50.6, 0, 2.5, MM);
+  g.band(40, 50.6, 0, 1.1, ML);
+  g.line([40, 2.5], [50.6, 2.5], MD);
+  g.band(50.6, 51.4, 0.5, 2.1, MD);
+  // Front sight: a hood on a block.
+  g.band(47.4, 49.6, -3.2, 0, MD);
+  g.line([47.4, -3.2], [49.6, -3.2], MM);
+  g.dot(48.5, -1.6, INK);
+  // Gas block.
+  g.band(37, 40, 0, 6.2, MS);
+  g.band(37, 40, 0, 1.1, ML);
+  g.line([37, 0.4], [37, 6.2], MD);
+  g.line([40, 2.5], [40, 6.2], MD);
+  // Handguard: stamped steel, a pressed groove and a row of vent holes.
+  g.band(24, 37, 0, 6.6, MM);
+  g.band(24, 37, 0, 1.2, ML);
+  g.band(24, 37, 1.2, 2.2, MH);
+  g.band(24, 37, 5, 6.6, MS);
+  g.line([24, 6.6], [37, 6.6], MD);
+  g.line([25, 2.6], [36, 2.6], MD);
+  for (let s = 26.2; s < 36; s += 2.4) g.dot(s, 3.9, INK);
+  // Magazine: long, curved forward, ribbed.
+  const magRear: SV[] = [[15.8, 9], [16.2, 13.5], [17.4, 18.5], [19.4, 23.5]];
+  const magFront: SV[] = [[24.2, 22.4], [22.4, 17.4], [21.2, 13], [20.8, 9]];
+  g.poly([...magRear, ...magFront], MS);
+  for (let i = 0; i + 1 < magRear.length; i++) g.line(magRear[i]!, magRear[i + 1]!, MD);
+  for (let i = 0; i + 1 < magFront.length; i++) g.line(magFront[i]!, magFront[i + 1]!, MM);
+  g.line([18.3, 9.5], [19, 14], MD);
+  g.line([19, 14], [20.2, 18.4], MD);
+  g.line([20.2, 18.4], [21.8, 22.6], MD);
+  g.line(magRear[3]!, magFront[0]!, MM);
+  // Grip, raked back, with its panel.
+  g.poly([[9.6, 7.2], [3.2, 7.2], [0.2, 19], [6, 20], [8.4, 12]], C.woodDark);
+  g.line([8.6, 8], [6.2, 19.5], C.wood);
+  g.line([3.2, 7.2], [0.2, 19], MD);
+  // Trigger guard and trigger.
+  g.line([15, 7.2], [14.4, 10.8], MD);
+  g.line([14.4, 10.8], [10.4, 11.2], MD);
+  g.line([10.4, 11.2], [9.6, 8], MD);
+  g.line([12.4, 7.2], [12, 9.6], MM);
+  // Lower receiver and the magazine well.
+  g.poly([[0, 4.2], [15, 4.2], [15, 7.4], [2, 7.4], [0, 6.4]], MS);
+  g.line([1, 7.4], [15, 7.4], MD);
+  g.band(15, 21.4, 4.2, 9.4, MS);
+  g.line([15, 4.4], [15, 9.4], MD);
+  g.line([16, 5.8], [20.6, 5.8], MD);
+  g.line([16, 7.6], [20.6, 7.6], MD);
+  g.line([15, 9.4], [21.4, 9.4], MD);
+  g.dot(13.6, 5.8, MD); // selector
+  // Upper receiver: lit top, ejection port, cocking slot and handle.
+  g.band(0, 24, 0, 4.2, MM);
+  g.band(0, 24, 0, 1.2, ML);
+  g.band(0, 24, 1.2, 2.1, MH);
+  g.line([0, 4.2], [24, 4.2], MD);
+  g.band(10.5, 15.5, 1.7, 3.1, MD);
+  g.line([16.5, 2.4], [23.4, 2.4], MD);
+  g.dot(21.5, 2.4, ML);
+  g.line([24, 0.4], [24, 6.6], MD);
+  // Rear sight block on top, its ramp falling forward.
+  g.poly([[17, 0], [17, -2.2], [18.4, -3], [20, -3], [22.6, 0]], MD);
+  g.line([18.4, -3], [20, -3], MM);
+  g.line([20, -3], [22.6, -0.4], MM);
 
-  // Pistol grip under the rear of the receiver, with the right hand on it.
-  g.quad([1.4, -2, 0], [W - 1.4, -2, 0], [W - 1.4, -14, -0.07], [1.4, -14, -0.07], MD);
-  g.quad([1.4, -2, 0], [1.4, -2, 0.13], [1.4, -14, 0.06], [1.4, -14, -0.07], C.wood);
-  g.line([1.4, -2, 0.13], [1.4, -14, 0.06], C.woodDark);
-  g.line([1.4, -2, 0.27], [1.4, -6, 0.25], MD);
-  g.line([1.4, -6, 0.25], [1.4, -6.5, 0.15], MD);
-  gripHand(g, 1.4, -2);
-  // Receiver.
-  g.box(0.5, W - 0.5, -2, 0, 0, R, MS, MD, MD);
-  g.box(0, W, 0, H, 0, R, MM, ML, MS);
-  g.side(0, 0, 1.6, 0, R, MS);
-  g.line([0, 0, 0], [0, 0, R], INK);
-  g.line([0, 4.6, 0.03], [0, 4.6, R - 0.04], MD); // cocking slot
-  g.dot(0, 4.6, R - 0.05, ML); // cocking handle
-  // Stock: it leaves the back of the receiver and drops towards the shoulder, out through the bottom edge and over
-  // the wrist of the right hand.
-  butt(g, [1.2, H - 1.6], [W - 1.2, H - 1.6], [1.2, 0.6], C.wood, C.beltLight, C.woodDark);
-  // Box magazine standing on top, leaning a little forward.
-  const m0 = 0.045;
-  const m1 = 0.16;
-  const mh = H + 9.5;
-  g.quad([2, H, m0], [2, H, m1], [2, mh, m1 + 0.03], [2, mh, m0 + 0.03], MM);
-  g.quad([2, H, m0], [6, H, m0], [6, mh, m0 + 0.03], [2, mh, m0 + 0.03], MS);
-  g.quad([2, mh, m0 + 0.03], [6, mh, m0 + 0.03], [6, mh, m1 + 0.03], [2, mh, m1 + 0.03], ML);
-  g.line([2, H + 0.5, m1 - 0.03], [2, mh - 0.5, m1], MH);
+  supportHand(g, 40, 6.4);
+  triggerHand(g, 9.6, 7.4);
 
   cv.outline(INK);
   if (phase === 'fire') {
-    const m = g.p(W / 2, 4.7, L + 0.07);
+    const m = g.p(LEN + 4, 4.4);
     flash(cv, m[0], m[1], 4);
   }
-  // The jacket top is clear from ahead of the magazine to the collar.
-  return { sprite: done(cv), ...barrelTop(g, JF, 5.6, JT, R + 0.03, J - 0.05, 2, [W / 2, 4.7, L]) };
+  // The top line is clear from ahead of the rear sight to the front sight.
+  return { sprite: done(cv), ...g.aim(23.4, 46.8, 3, 4.4) };
 }
 
 // ---------------------------------------------------------------------------------------------
-// HMG: belt-fed, all metal, after the MG 42: angular stamped receiver with a raised hinged feed cover, a long square
-// barrel jacket with a row of oval cooling slots, a ringed muzzle booster with a cone, a bipod folded back under the
-// jacket, a steeply raked grip, and the brass belt hanging from the feed on the left.
+// HMG, after the MG 42: long square barrel jacket with a row of oval cooling slots and a round hole in front, ringed
+// muzzle booster with its cone, front sight post, rear sight on the jacket, raised hinged feed cover, the brass belt
+// hanging from the feed on the near side, bipod folded back under the jacket, raked grip, black stock. All metal.
 // ---------------------------------------------------------------------------------------------
 
 function hmg(phase: Phase): Drawn {
   const cv = new Canvas(FP_W, FP_H);
-  const W = 9;
-  const H = 14;
-  const R = 0.2; // receiver length
-  const J = 0.64; // end of the jacket
-  const L = 0.72; // muzzle
-  const g = aimedRig(cv, 39, 39.85, phase === 'fire' ? [1, 1] : phase === 'recover' ? [1, 0] : [0, 0]);
-  const JR = 1.5; // near side of the jacket
-  const JF = W - 1.5; // far side
-  const JB = 2.5; // belly
-  const JT = 13; // top; gives the far top edge a slope of 2/5
+  const LEN = 61;
+  const JR = 24; // the jacket starts here
+  const JF = 54.5; // and ends at the booster
+  const JH = 8.4; // its height
+  const RH = 8.8; // height of the receiver
+  const g = new Profile(cv, 1, 3, 8.5, LEN, 1, phase === 'fire' ? 2 : phase === 'recover' ? 1 : 0);
 
-  // Muzzle: cone, then the ringed booster.
-  g.box(3.6, 5.4, 6, 9, J + 0.045, L, MD, MM, MD);
-  g.box(2.4, 6.6, 4.6, 10.6, J, J + 0.05, MM, ML, MD);
-  g.line([2.4, 4.6, J + 0.025], [2.4, 10.6, J + 0.025], MD);
-  // Bipod folded back under the jacket: yoke near the muzzle, legs, feet turned down.
-  g.line([JR, JB, J - 0.03], [JR, JB - 1.6, J - 0.05], MD);
-  g.line([JR, JB - 1.6, J - 0.05], [JR, JB - 1.8, J - 0.2], MD);
-  g.line([JR, JB - 1.8, J - 0.2], [JR, JB - 4, J - 0.2], MM);
-  // Jacket: square section, lit top, dark belly.
-  g.box(JR, JF, JB, JT, R, J, MM, ML, MD);
-  g.side(JR, JB, JB + 2.4, R, J, MS);
-  // Oval cooling slots along the side, three pixels apart: two dark pixels each, over a lit lower lip.
-  const px = 1 / (g.ox + JR - g.vx); // depth of one pixel along the near side
-  for (let d = R + 2.5 * px; d < J - 0.05; d += 3 * px) {
-    const q = g.at(JR, 8.4, d);
-    cv.rect(q[0] - 1, q[1], 2, 1, INK);
-    cv.rect(q[0] - 1, q[1] + 1, 2, 1, MH);
+  rightSleeve(g, 13.8, RH + 2);
+  // Stock: black, flaring down to the butt, behind the buffer housing.
+  g.poly([[-2.5, 1], [-7, 0.8], [-10, -0.6], [-10, 14], [-7, 9], [-2.5, 7.4]], BK);
+  g.line([-2.5, 1], [-7, 0.8], MS);
+  g.line([-7, 0.8], [-10, -0.6], MS);
+  g.line([-10, -0.6], [-10, 14], MS);
+  g.band(-2.5, 0, 0.6, RH - 0.8, MM);
+  g.band(-2.5, 0, 0.6, 1.6, ML);
+  g.line([-2.5, 0.6], [-2.5, RH - 0.8], MD);
+  g.line([-1.2, 1.6], [-1.2, RH - 0.8], MD);
+  // Muzzle: the flared cone, then the ringed booster.
+  g.poly([[57.5, 3.2], [LEN, 2.2], [LEN, 6.4], [57.5, 5.4]], MD);
+  g.line([57.5, 3.2], [LEN, 2.2], MM);
+  g.band(JF, 57.5, 0.3, JH - 0.3, MM);
+  g.band(JF, 57.5, 0.3, 1.4, ML);
+  for (const s of [JF + 0.2, JF + 1.4, JF + 2.6]) g.line([s, 1.4], [s, JH - 0.3], MD);
+  // Bipod folded back under the jacket: yoke at the front, two legs, feet.
+  g.band(50.6, 53, JH, JH + 1.8, MD);
+  g.band(42, 52, JH + 0.6, JH + 2.4, MD);
+  g.line([42, JH + 0.8], [52, JH + 0.8], MM);
+  g.band(40.6, 42.2, JH + 0.2, JH + 4, MM);
+  g.line([40.6, JH + 4], [42.2, JH + 4], MD);
+  // Jacket: lit top, dark belly.
+  g.band(JR, JF, 0, JH, MM);
+  g.band(JR, JF, 0, 1.3, ML);
+  g.band(JR, JF, JH - 1.8, JH, MD);
+  g.line([JR, JH], [JF, JH], MD);
+  // Six oval slots and the round hole in front of them, each over a lit lower lip.
+  for (let i = 0; i < 6; i++) {
+    const q = g.at(32 + i * 3.8, 3.2);
+    cv.rect(q[0], q[1], 3, 2, INK);
+    cv.rect(q[0], q[1] + 2, 3, 1, MH);
   }
-  g.box(4, 5, JT, JT + 2, R + 0.02, R + 0.04, MD, MD, MD); // sight post at the receiver end of the jacket
-  // Left hand under the jacket.
-  supportHand(g, JR, JB, 0.33);
-
-  // Pistol grip, steeply raked, the rounded trigger guard, and the right hand.
-  g.quad([1.6, -1.5, 0], [W - 1.6, -1.5, 0], [W - 1.6, -14, -0.09], [1.6, -14, -0.09], BK);
-  g.quad([1.6, -1.5, 0], [1.6, -1.5, 0.11], [1.6, -14, 0.02], [1.6, -14, -0.09], MS);
-  g.line([1.6, -1.5, 0.11], [1.6, -14, 0.02], BK);
-  g.line([1.6, -1.5, 0.25], [1.6, -5, 0.24], MD);
-  g.line([1.6, -5, 0.24], [1.6, -6.2, 0.2], MD);
-  g.line([1.6, -6.2, 0.2], [1.6, -6.2, 0.13], MD);
-  gripHand(g, 1.6, -1.5, BK);
-  // Receiver: flat stamped sides, lower body stepping in.
-  g.box(1, W - 1, -1.5, 0, 0, R, MS, MD, MD);
-  g.box(0, W, 0, H, 0, R, MM, ML, MS);
-  g.side(0, 0, 2, 0, R, MS);
-  g.line([0, 0, 0], [0, 0, R], INK);
-  // The buffer housing running back out of the frame towards the stock.
-  butt(g, [2, H - 4], [W - 2, H - 4], [2, 1.5], MM, MH, MD);
-  // Rear sight leaf on the receiver top.
-  g.box(3.6, 5.4, H, H + 2, 0.015, 0.035, MD, MM, MD);
-  // Feed cover: raised, hinged at the front.
-  g.box(0, W, H, H + 2.6, 0.06, R + 0.015, MH, ML, MD);
-  g.line([0, H, 0.06], [0, H, R + 0.015], MD);
-  // Feed opening on the left under the cover.
-  g.side(0, H - 5.4, H - 1.2, 0.06, 0.16, INK);
-  // Belt: out of the feed and straight down past the trigger guard, one cartridge per link. Each round lies along
-  // the gun, bullet forward: lit brass on top, a shaded underside, a dark gap to the next.
-  for (let i = 0; i < 10; i++) {
-    const b = g.at(-Math.min(1.5, 0.5 + i * 0.5), H - 2.6, 0.07);
+  const hole = g.at(53.6, 3.4);
+  cv.rect(hole[0], hole[1], 2, 2, INK);
+  // Front sight post and the rear sight: a base on the jacket and the raised leaf.
+  g.band(52.6, 53.7, -3, 0, MD);
+  g.band(24.6, 28.6, -1, 0, MD);
+  g.band(25, 26.2, -3.4, -1, MD);
+  g.line([26.2, -2.2], [28.6, -1], MM);
+  // Grip, steeply raked, and the rounded trigger guard.
+  g.poly([[8, RH + 1.8], [13.8, RH + 1.8], [11.6, RH + 13.6], [5.2, RH + 13], [7, RH + 6]], BK);
+  g.line([13, RH + 2.6], [10.8, RH + 13.2], MS);
+  g.line([17.4, RH + 1.8], [16.8, RH + 5.2], MD);
+  g.line([16.8, RH + 5.2], [13.6, RH + 5.6], MD);
+  g.line([15, RH + 1.8], [14.6, RH + 4.2], MM);
+  g.poly([[7, RH - 0.2], [18.4, RH - 0.2], [17.6, RH + 2], [7.4, RH + 2]], MM);
+  g.line([7.4, RH + 2], [17.6, RH + 2], MD);
+  // Receiver: flat stamped sides.
+  g.band(0, JR, 0, RH, MM);
+  g.band(0, 14, 0, 1.2, ML);
+  g.band(0, JR, RH - 1.8, RH, MD);
+  g.line([0, RH], [JR, RH], MD);
+  g.line([JR, 0.4], [JR, RH], MD);
+  for (const s of [3, 8, 13]) g.dot(s, 4.4, MD);
+  // Top cover sloping up to the raised feed cover, hinged at the front.
+  g.poly([[2.5, 0], [14, -1.6], [14, 0]], MM);
+  g.line([2.5, 0], [14, -1.6], ML);
+  g.poly([[14, 0.8], [14.4, -2.4], [23.6, -2.4], [24.4, 0.8]], MM);
+  g.line([14.4, -2.4], [23.6, -2.4], ML);
+  g.line([14, 0.8], [24.4, 0.8], MD);
+  // Feed opening on the near side under the cover.
+  g.band(17.4, 23.4, 1.4, 4.4, INK);
+  g.line([17.4, 4.6], [23.4, 4.6], ML);
+  // Belt: out of the feed and down past the guard. Every round lies along the gun, bullet forward: lit brass on top,
+  // a shaded underside, a dark gap to the next.
+  const b = g.at(20.6, 3.2);
+  for (let i = 0; b[1] + i * 3 < FP_H + 2; i++) {
+    const x = b[0] - Math.min(i, 2);
     const y = b[1] + i * 3;
-    cv.rect(b[0] - 3, y, 4, 1, C.buckle);
-    cv.rect(b[0] - 3, y + 1, 4, 1, C.brassDark);
-    cv.set(b[0] - 4, y - 1, C.buckle);
-    cv.set(b[0] - 4, y, C.brassDark);
-    cv.set(b[0] - 5, y - 1, MM);
-    cv.rect(b[0] - 3, y + 2, 4, 1, INK);
+    cv.rect(x - 3, y - 1, 6, 4, INK);
+    cv.rect(x - 2, y - 1, 2, 1, C.buckle);
+    cv.rect(x - 2, y, 2, 1, C.brassDark);
+    cv.rect(x, y, 3, 1, C.buckle);
+    cv.rect(x, y + 1, 3, 1, C.brassDark);
+    cv.set(x - 3, y - 1, MM);
+    cv.set(x - 4, y - 2, MM);
   }
+
+  supportHand(g, 40.5, JH);
+  triggerHand(g, 13.8, RH + 2);
 
   cv.outline(INK);
   if (phase === 'fire') {
-    const m = g.p(W / 2, 7.5, L + 0.07);
+    const m = g.p(LEN + 4, 4.2);
     flash(cv, m[0], m[1], 5);
   }
-  // The jacket top is clear from the sight post to the booster.
-  return { sprite: done(cv), ...barrelTop(g, JF, 6, JT, R + 0.14, J - 0.02, 5, [W / 2, 7.5, L]) };
+  // The jacket top is clear from the rear sight to the front sight.
+  return { sprite: done(cv), ...g.aim(29.4, 51.8, 3, 4.2) };
 }
 
 function firearm(draw: (phase: Phase) => Drawn): FpWeaponFrames {

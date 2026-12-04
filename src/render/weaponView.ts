@@ -79,8 +79,8 @@ export function fireWindowFrame(frames: FpWeaponArt[WeaponId], since: number): S
 }
 
 /**
- * Draws the current weapon bottom-centred in the view rows, scaled by FP_SCALE, after fog and glows so it is never
- * fogged. All frames share the placement, so recoil is drawn in the sprite; the firearm art relies on this
+ * Draws the current weapon bottom-centred in the view rows, scaled by FP_SCALE (the sprite is as wide as the view),
+ * after fog and glows so it is never fogged. All frames share the placement, so recoil is drawn in the sprite; the firearm art relies on this
  * placement to point its barrel at the crosshair (see AIM_X/AIM_Y in art/fpWeapons.ts). Lit by `light` (the floor
  * light at the player, kept within NOIR.minSprite..WEAPON_LIGHT_MAX, a bit brighter on a firearm's flash frame);
  * muzzle-flash colours are unlit and emitted at FLASH_GAIN.
