@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../../src/level/parse';
 import type { LevelObject } from '../../../src/level/types';
 import { damageEnemy, enemyAttack, hitChance } from '../../../src/sim/ai/combat';
+import { hashWorld } from '../../../src/sim/hash';
 import {
   AIM_TIME,
   DOG_BITE_COOLDOWN,
@@ -444,5 +445,81 @@ describe('enemy combat fix round 1', () => {
     const died = ev.findIndex((x) => x.t === 'playerDied');
     expect(died).toBeGreaterThanOrEqual(0);
     expect(ev.slice(died).some((x) => x.t === 'shot')).toBe(false);
+  });
+});
+
+describe('enemy animation ticks (R12j)', () => {
+  it('lastShotTick and deathTick start far in the past', () => {
+    const w = mk([at('guard', 6.5)]);
+    expect(w.enemies[0]!.lastShotTick).toBeLessThan(-1000);
+    expect(w.enemies[0]!.deathTick).toBeLessThan(-1000);
+  });
+
+  it('an enemy shot sets lastShotTick to the tick of the shot', () => {
+    const w = mk([at('guard', 6.5)]);
+    const e = w.enemies[0]!;
+    chasing(w, e);
+    w.player.health = 1000;
+    run(w, 5);
+    e.state = 'attack';
+    e.stateTime = AIM_TIME;
+    e.shots = 0;
+    const tick = w.tick;
+    const ev = run(w, 1);
+    expect(shotsBy(ev, e.id)).toHaveLength(1);
+    expect(e.lastShotTick).toBe(tick);
+    run(w, 3);
+    expect(e.lastShotTick).toBe(tick);
+  });
+
+  it('a dog bite sets lastShotTick to the tick of the bite', () => {
+    const w = mk([at('dog', 2.3)]);
+    const e = w.enemies[0]!;
+    chasing(w, e);
+    w.player.health = 1000;
+    let biteTick = -1;
+    for (let i = 0; i < 120 && biteTick < 0; i++) {
+      const tick = w.tick;
+      if (playerHits(run(w, 1)).length > 0) biteTick = tick;
+    }
+    expect(biteTick).toBeGreaterThanOrEqual(0);
+    expect(e.lastShotTick).toBe(biteTick);
+  });
+
+  it('the killing hit sets deathTick once; damage to the corpse does not move it', () => {
+    const w = mk([at('guard', 6.5)]);
+    const e = w.enemies[0]!;
+    run(w, 7);
+    damageEnemy(w, e.id, 5);
+    expect(e.state).not.toBe('dead');
+    expect(e.deathTick).toBeLessThan(-1000);
+    damageEnemy(w, e.id, 1000);
+    expect(e.state).toBe('dead');
+    expect(e.deathTick).toBe(7);
+    w.tick += 20;
+    damageEnemy(w, e.id, 1000);
+    expect(e.deathTick).toBe(7);
+  });
+
+  it('determinism: same seed and fight give the same hash, and the new fields are hashed', () => {
+    const fight = () => {
+      const w = mk([at('guard', 6.5), at('soldier', 8.5), at('dog', 10.5)], 11);
+      for (const e of w.enemies) chasing(w, e);
+      w.player.health = 100000;
+      run(w, 600);
+      damageEnemy(w, 0, 1000);
+      run(w, 30);
+      return w;
+    };
+    const a = fight();
+    const b = fight();
+    expect(a.enemies.some((e) => e.lastShotTick >= 0)).toBe(true);
+    expect(a.enemies[0]!.deathTick).toBeGreaterThan(0);
+    expect(hashWorld(a)).toBe(hashWorld(b));
+    b.enemies[1]!.lastShotTick++;
+    expect(hashWorld(a)).not.toBe(hashWorld(b));
+    b.enemies[1]!.lastShotTick--;
+    b.enemies[0]!.deathTick++;
+    expect(hashWorld(a)).not.toBe(hashWorld(b));
   });
 });

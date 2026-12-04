@@ -81,6 +81,7 @@ Things that are easy to break:
   - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.
   - Drawn far to near, depth-tested per column.
   - `pickView` picks the front, side or back view from the enemy angle versus the camera.
+  - `enemySpriteDraws` frame priority (R12j): dead → death stage every `DEATH_FRAME_TICKS` = 8 ticks from `Enemy.deathTick` (last held), shot or bite within `ENEMY_FIRE_FRAME_TICKS` = 6 ticks of `Enemy.lastShotTick` → fire, `attack` → aim, `pain` → pain, else walk/stand; shoot, pain and death frames are front-drawn and never mirrored.
 - **Crosshair and weapon aim** (`render/crosshair.ts`, `render/weaponView.ts`, `art/fpWeapons.ts`).
   - Shots are hitscans along the centre column, so the crosshair sits at (`SCREEN_W / 2`, `VIEW_H / 2`). Its gap is the weapon's projected half-spread (`crosshairGap`: pistol 3 px, lmg 6, hmg 10); the knife gets a dot.
   - `HitConfirm` is fed the tick's drained events like `FlashTracker` and shows four diagonal ticks for 0.15 s of render time after a hit on an enemy, 0.3 s and longer, thicker, brighter ticks for a kill. A hit that lands on a fading kill mark re-flashes it at full strength and keeps it a kill.

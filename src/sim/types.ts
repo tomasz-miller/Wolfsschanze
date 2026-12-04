@@ -125,6 +125,10 @@ export interface Enemy {
   walk: number;
   /** True if the enemy moved this tick. */
   moved: boolean;
+  /** Tick of the last shot or bite; drives the renderer's fire frame (R12j). */
+  lastShotTick: number;
+  /** Tick of the killing hit; drives the renderer's death stages (R12j). */
+  deathTick: number;
 }
 
 export interface LightState {

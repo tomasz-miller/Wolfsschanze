@@ -50,8 +50,8 @@ export function damagePlayer(world: World, dmg: number): void {
 
 /**
  * Damages enemy `id` (R12a, R12e). A lethal hit kills it once: `death`, one counted kill and, from a guard or a
- * soldier, an ammo pickup of ENEMY_AMMO_DROP rounds where it fell (Task 14 hands them out). A non-lethal hit puts
- * it in pain with PAIN_CHANCE (interrupting an attack); otherwise an enemy that was not yet fighting (stand, patrol, search, alerted) starts chasing the player at once.
+ * soldier, an ammo pickup of ENEMY_AMMO_DROP rounds where it fell (Task 14 hands them out); `deathTick` records the
+ * tick. A non-lethal hit puts it in pain with PAIN_CHANCE (interrupting an attack); otherwise an enemy that was not yet fighting (stand, patrol, search, alerted) starts chasing the player at once.
  * Either way it learns where the player is. Dead enemies are ignored.
  */
 export function damageEnemy(world: World, id: number, dmg: number): void {
@@ -62,6 +62,7 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
   if (e.health <= 0) {
     e.health = 0;
     setState(e, 'dead');
+    e.deathTick = world.tick;
     e.path = [];
     world.events.push({ t: 'death', enemy: e.id });
     world.stats.kills++;
@@ -86,11 +87,13 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
 /**
  * One attack of `e` on the player, with no range or sight checks (the callers make them). A guard or a soldier fires
  * one shot (a `shot` event, then a hit roll with hitChance); a dog bites, which always hits. Damage per ENEMY_DAMAGE.
+ * Either way `lastShotTick` records the tick for the renderer's fire frame.
  */
 export function enemyAttack(world: World, e: Enemy): void {
   // The boss fights in Task 16; nobody attacks a player who died earlier this tick.
   if (e.kind === 'boss' || world.status !== 'playing') return;
   const p = world.player;
+  e.lastShotTick = world.tick;
   if (e.kind === 'dog') {
     damagePlayer(world, rollDamage(world, ENEMY_DAMAGE.dog));
     return;

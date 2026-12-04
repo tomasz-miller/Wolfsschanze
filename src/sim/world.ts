@@ -16,7 +16,7 @@ export const IDLE: Command = { forward: 0, strafe: 0, turn: 0, fire: false, use:
 
 export const DEFAULT_LOADOUT: Loadout = { health: 100, ammo: 16, weapons: ['knife', 'pistol'], current: 'pistol' };
 
-/** `lastShotTick` before the first attack: far enough back that no animation is running. */
+/** `lastShotTick` (player and enemies) and `deathTick` before the event: far enough back that no animation is running. */
 const NEVER_SHOT = -1e9;
 
 const FACING_ANGLE: Record<Facing, number> = { N: -Math.PI / 2, E: 0, S: Math.PI / 2, W: Math.PI };
@@ -53,6 +53,8 @@ function newEnemy(
     stall: 0,
     walk: 0,
     moved: false,
+    lastShotTick: NEVER_SHOT,
+    deathTick: NEVER_SHOT,
   };
 }
 

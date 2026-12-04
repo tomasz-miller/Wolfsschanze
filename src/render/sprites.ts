@@ -143,21 +143,47 @@ export function drawSprites(
 /** Tiles walked per walk-cycle frame. */
 export const WALK_FRAME_DIST = 0.35;
 
+/** Ticks the fire frame shows after an enemy shot or bite (R12j). */
+export const ENEMY_FIRE_FRAME_TICKS = 6;
+
+/** Ticks per death stage (about 0.13 s); the last stage is held (R12j). */
+export const DEATH_FRAME_TICKS = 8;
+
 /**
- * Sprites for all enemies: the last death frame when dead (R9b); while alive, a walk frame chosen by the distance
- * walked when the enemy moved this tick (frames 1..n-1 of the view), otherwise the standing frame 0.
+ * Sprites for all enemies (R12j), first match wins:
+ * 1. dead: death stage `floor((tick - deathTick) / DEATH_FRAME_TICKS)`, the last stage held;
+ * 2. a shot or bite at most ENEMY_FIRE_FRAME_TICKS ticks ago: the fire frame, also after the enemy returned to chase;
+ * 3. attack: the aim frame;
+ * 4. pain: the pain frame;
+ * 5. otherwise a walk frame chosen by the distance walked when the enemy moved this tick (frames 1..n-1 of the view),
+ *    or the standing frame 0.
+ * Shoot, pain and death frames are drawn from the front and never mirrored.
  */
 export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
   const set = art.guard;
   const out: SpriteDraw[] = [];
   for (const e of world.enemies) {
-    const { view, mirror } = pickView(e.angle, angleTo(e.pos, cam.pos));
-    const frames = set.views[view];
-    const walking = e.moved && frames.length > 1;
-    const frame = walking ? 1 + (Math.floor(e.walk / WALK_FRAME_DIST) % (frames.length - 1)) : 0;
-    const sprite = e.state === 'dead' ? set.death[set.death.length - 1] : frames[frame];
+    let sprite: Sprite | undefined;
+    let mirror = false;
+    const sinceShot = world.tick - e.lastShotTick;
+    if (e.state === 'dead') {
+      const stage = Math.floor(Math.max(0, world.tick - e.deathTick) / DEATH_FRAME_TICKS);
+      sprite = set.death[Math.min(set.death.length - 1, stage)];
+    } else if (sinceShot >= 0 && sinceShot <= ENEMY_FIRE_FRAME_TICKS) {
+      sprite = set.shoot[1];
+    } else if (e.state === 'attack') {
+      sprite = set.shoot[0];
+    } else if (e.state === 'pain') {
+      sprite = set.pain;
+    } else {
+      const v = pickView(e.angle, angleTo(e.pos, cam.pos));
+      const frames = set.views[v.view];
+      const walking = e.moved && frames.length > 1;
+      sprite = frames[walking ? 1 + (Math.floor(e.walk / WALK_FRAME_DIST) % (frames.length - 1)) : 0];
+      mirror = v.mirror;
+    }
     if (!sprite) continue;
-    out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror: e.state === 'dead' ? false : mirror, scale: GUARD_SCALE });
+    out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror, scale: GUARD_SCALE });
   }
   return out;
 }
