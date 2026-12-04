@@ -17,22 +17,27 @@ export const SCRAPE_REACH = REACH_TEXELS / TEX;
 
 /**
  * Marks for a wall on the north side, as [along the wall, first texel from the wall, last texel, darkest factor]:
- * two drag lines square to the wall, where the block's edges ran, each with a soft edge, and a short stray one. Each
- * fades away from the wall.
+ * two drag lines square to the wall, where the block's edges ran, each two texels wide with a softer inner line, and
+ * short stray ones. Each fades away from the wall.
  */
 const MARKS: readonly (readonly [number, number, number, number])[] = [
-  [6, 0, REACH_TEXELS - 1, 0.62],
-  [25, 0, REACH_TEXELS - 3, 0.66],
-  [5, 1, 6, 0.86],
-  [26, 0, 4, 0.86],
-  [8, 4, 7, 0.8],
+  [6, 0, REACH_TEXELS - 1, 0.6],
+  [7, 0, REACH_TEXELS - 2, 0.72],
+  [25, 0, REACH_TEXELS - 3, 0.6],
+  [24, 0, REACH_TEXELS - 4, 0.72],
+  [5, 1, 6, 0.78],
+  [26, 0, 4, 0.78],
+  [8, 4, 7, 0.7],
 ];
+
+/** How much of a mark's darkness is gone at its far end. */
+const FADE = 0.45;
 
 function sideMask(bit: number): Float32Array {
   const m = new Float32Array(TEX * TEX).fill(1);
   for (const [along, from, to, dark] of MARKS) {
     for (let d = from; d <= to; d++) {
-      const k = dark + ((1 - dark) * 0.7 * (d - from)) / Math.max(1, to - from);
+      const k = dark + ((1 - dark) * FADE * (d - from)) / Math.max(1, to - from);
       // Turn the north-side drawing to the side the wall is on.
       let x = along;
       let y = d;

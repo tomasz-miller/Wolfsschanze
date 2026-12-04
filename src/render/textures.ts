@@ -167,11 +167,13 @@ function paintSwitch(t: Texture, rows: readonly string[]): void {
 
 /**
  * The tell of a secret wall, as marks on a copy of the concrete: a hairline gap down both edges of the block, and a
- * thin crack across two brick rows. Each entry darkens one texel; rows 0 and TEX - 1 stay untouched so the wall tiles
- * with its neighbours. Wear and construction only: nothing here may read as a door, a sign or a symbol.
+ * thin crack with a soft edge across two brick rows. Each entry darkens one texel; rows 0 and TEX - 1 stay untouched so
+ * the wall tiles with its neighbours. Wear and construction only: nothing here may read as a door, a sign or a symbol.
  */
-const SECRET_SEAM = 0.8;
-const SECRET_CRACK = 0.72;
+const SECRET_SEAM = 0.68;
+const SECRET_CRACK = 0.67;
+/** The crack's soft right edge, one texel wide. */
+const SECRET_CRACK_EDGE = 0.86;
 /** Crack texels, top to bottom: [x, y]. */
 const SECRET_CRACK_PATH: readonly (readonly [number, number])[] = [
   [20, 9], [20, 10], [21, 11], [21, 12], [21, 13], [22, 14], [22, 16], [22, 17], [23, 18], [23, 19], [24, 20], [24, 21],
@@ -191,7 +193,10 @@ function secretFrom(concrete: Texture): Texture {
     darken(0, y, SECRET_SEAM);
     darken(TEX - 1, y, SECRET_SEAM);
   }
-  for (const [x, y] of SECRET_CRACK_PATH) darken(x, y, SECRET_CRACK);
+  for (const [x, y] of SECRET_CRACK_PATH) {
+    darken(x, y, SECRET_CRACK);
+    darken(x + 1, y, SECRET_CRACK_EDGE);
+  }
   return t;
 }
 
