@@ -340,24 +340,72 @@ describe('enemies on switch-off', () => {
   });
 });
 
+// A 1-wide corridor (1..30, 1) and below it a sealed pocket (1,3) with an alarm switch at (2,3).
+const CORRIDOR = ['################################', '#..............................#', '################################', '#.A#############################', '################################'];
+
+describe('two enemies walking home towards each other in a 1-wide corridor', () => {
+  it('the loser stops after a bounded detour instead of being pushed back the whole way; both end standing', () => {
+    const home0 = { x: 3.5, y: 1.5 };
+    const home1 = { x: 28.5, y: 1.5 };
+    const w = mk(CORRIDOR, [enemy(home0.x, home0.y, 'E'), enemy(home1.x, home1.y, 'W')], { x: 1, y: 3 });
+    const [a, b] = [w.enemies[0]!, w.enemies[1]!];
+    triggerAlarm(w);
+    takeEvents(w);
+    expect(offs(run(w, 1, USE))).toHaveLength(1);
+    // Each starts its walk home on the far side of the other.
+    a.pos = { x: 20.5, y: 1.5 };
+    b.pos = { x: 11.5, y: 1.5 };
+    run(w, Math.round(SEARCH_TIME * 60) + 3);
+    expect([a.state, b.state]).toEqual(['return', 'return']);
+    let met = Infinity;
+    for (let i = 0; i < 30 * 60 && (a.state === 'return' || b.state === 'return'); i++) {
+      run(w, 1);
+      met = Math.min(met, Math.abs(a.pos.x - b.pos.x));
+    }
+    expect(met).toBeLessThan(1); // they did meet head-on
+    expect([a.state, b.state]).toEqual(['stand', 'stand']);
+    // Neither was pushed far back from where they met (the corridor centre, x = 16): at most two give-ways.
+    expect(Math.abs(a.pos.x - 16)).toBeLessThan(3);
+    expect(Math.abs(b.pos.x - 16)).toBeLessThan(3);
+    expect(a.angle).toBeCloseTo(0, 9);
+    expect(b.angle).toBeCloseTo(Math.PI, 9);
+  });
+});
+
 describe('determinism with a switch-off', () => {
-  function play(seed: number): { w: World; ev: SimEvent[] } {
-    const w = mk(SWITCH_HALL, [enemy(8.5, 1.5, 'E'), enemy(5.5, 3.5, 'E')], { x: 10, y: 3 }, seed);
+  function play(seed: number): { w: World; ev: SimEvent[]; seen: Set<AiState> } {
+    // The player switches the alarm off from the sealed pocket, out of sight: a stander and a patroller wander
+    // through the alarm, then look around, walk home and resume the patrol.
+    const w = mk(
+      ROOM,
+      [
+        enemy(15.5, 7.5, 'N'),
+        enemy(5.5, 3.5, 'E', [
+          { x: 5, y: 3 },
+          { x: 12, y: 3 },
+        ]),
+      ],
+      ROOM_SWITCH,
+      seed,
+    );
     triggerAlarm(w);
     const ev: SimEvent[] = takeEvents(w);
-    for (let i = 0; i < 12 * 60; i++) {
-      const cmd: Command =
-        i === 150 ? USE : i > 150 && i % 40 === 0 ? { ...FIRE, turn: 0.002 } : i > 150 ? { ...IDLE, strafe: i % 120 < 60 ? -1 : 1 } : IDLE;
-      ev.push(...run(w, 1, cmd));
+    const seen = new Set<AiState>();
+    for (let i = 0; i < 26 * 60; i++) {
+      ev.push(...run(w, 1, i === 6 * 60 ? USE : IDLE));
+      if (i > 6 * 60) for (const e of w.enemies) seen.add(e.state);
     }
-    return { w, ev };
+    return { w, ev, seen };
   }
 
-  it('same seed gives the same hash', () => {
+  it('same seed gives the same hash, through the alarm, the switch-off, the return home and the resumed patrol', () => {
     const a = play(21);
     const b = play(21);
     expect(offs(a.ev)).toHaveLength(1);
+    expect(a.seen.has('return')).toBe(true);
+    expect(a.seen.has('patrol')).toBe(true);
     expect(hashWorld(a.w)).toBe(hashWorld(b.w));
     expect(a.ev).toEqual(b.ev);
+    expect(hashWorld(play(22).w)).not.toBe(hashWorld(a.w));
   });
 });

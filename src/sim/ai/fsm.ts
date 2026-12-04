@@ -18,6 +18,7 @@ import {
   PARTNER_DIST,
   PLAYER_RADIUS,
   REPATH_INTERVAL,
+  RETURN_MAX_GIVE_WAYS,
   SEARCH_PAUSE,
   SEARCH_TIME,
   SEARCH_TURN_SPEED,
@@ -26,7 +27,7 @@ import type { Enemy, World } from '../types';
 import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
 import { findPath, isWalkable } from './pathfind';
 import { canSee, lineOfSight } from './perception';
-import { becomeAlerted, setState, startChase } from './state';
+import { becomeAlerted, isOnDuty, setState, startChase } from './state';
 
 /** Distance at which a path node counts as reached (the enemy is then snapped onto it). */
 const ARRIVE_EPS = 1e-6;
@@ -108,7 +109,10 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
     }
     // Mutual jam: the higher id backs off; the lower id waits for it and stays marked as held up, so the other
     // side still sees an active jam on its own turn.
-    if (e.id > b.id) e.giveWay = GIVE_WAY_TIME;
+    if (e.id > b.id) {
+      e.giveWay = GIVE_WAY_TIME;
+      if (e.state === 'return') e.yields++;
+    }
     else e.blocked = DT;
     return false;
   }
@@ -148,7 +152,11 @@ function turnRound(e: Enemy): void {
  */
 function isPushing(b: Enemy): boolean {
   const moving =
-    b.state === 'chase' || b.state === 'patrol' || b.state === 'runToAlarm' || b.state === 'search' || b.state === 'return';
+    b.state === 'chase' ||
+    b.state === 'patrol' ||
+    b.state === 'runToAlarm' ||
+    b.state === 'search' ||
+    b.state === 'return';
   return moving && (b.blocked > 0 || b.giveWay > 0);
 }
 
@@ -518,11 +526,16 @@ function standAtPost(e: Enemy): void {
 /**
  * `return` tick (Task 13b): walk to the spawn position like a patrol walks to a waypoint (findPath, unlocked doors
  * opened on the way, path searches at most one per REPATH_INTERVAL), then stand facing the spawn facing. If the post
- * cannot be reached (no path) or the enemy is stuck behind another one, it stands where it is, with the spawn facing.
+ * cannot be reached (no path), the enemy is stuck behind another one, or it has given way RETURN_MAX_GIVE_WAYS times
+ * (a head-on jam in a 1-wide corridor), it stands where it is, with the spawn facing.
  * Sight and noise are handled as for stand and patrol (see updateEnemies and sim/noise.ts).
  */
-function returnHome(world: World, e: Enemy): void {
+function walkHome(world: World, e: Enemy): void {
   const home = e.home.pos;
+  if (e.yields >= RETURN_MAX_GIVE_WAYS && e.giveWay === 0) {
+    standAtPost(e);
+    return;
+  }
   if (e.path.length === 0 && e.giveWay === 0) {
     if (dist(e.pos, home) <= ARRIVE_EPS) {
       standAtPost(e);
@@ -593,7 +606,7 @@ export function updateEnemies(world: World): void {
         } else if (e.state === 'patrol') {
           patrol(world, e);
         } else if (e.state === 'return') {
-          returnHome(world, e);
+          walkHome(world, e);
         }
         break;
       case 'alerted':
@@ -637,6 +650,6 @@ export function updateEnemies(world: World): void {
     }
   }
   for (const p of alarmed) {
-    if (p.state === 'stand' || p.state === 'patrol' || p.state === 'return' || p.state === 'search') becomeAlerted(world, p);
+    if (isOnDuty(p) || p.state === 'search') becomeAlerted(world, p);
   }
 }

@@ -137,13 +137,15 @@ export interface Enemy {
   wander?: Vec2;
   /** Alarm-mode search: seconds left pausing at the current spot. */
   pause: number;
-  /** Where the enemy's duty is, as created by createWorld and never changed: spawn position, facing and patrol route. */
+  /** The enemy's duty as createWorld set it, never changed: spawn position, facing and patrol route. */
   home: { pos: Vec2; angle: number; patrol: Vec2[] };
   /**
    * Set on the enemies that were searching when the player switched the alarm off: their search ends in a return to
    * duty (see `home`) instead of stand. Only search keeps it (see setState).
    */
   returnHome: boolean;
+  /** Times the enemy has given way in the current state (counted only in `return`, see RETURN_MAX_GIVE_WAYS). */
+  yields: number;
 }
 
 export interface LightState {
@@ -189,8 +191,8 @@ export interface World {
   pickups: Pickup[];
   lights: LightState[];
   /**
-   * `tick` is the tick of the latest trigger. `locked` (unset = false) means the player cannot switch the alarm off; the
-   * boss task sets it, nothing does yet.
+   * `tick` is the tick of the latest trigger. `locked` (unset = false) means the player cannot switch the alarm off;
+   * the boss task sets it, nothing does yet.
    */
   alarm: { active: boolean; tick: number; locked?: boolean };
   /** Player firearm shots of the last BURST_WINDOW seconds and whether an enemy heard each (R13d). */

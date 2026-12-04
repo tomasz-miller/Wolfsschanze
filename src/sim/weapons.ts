@@ -1,6 +1,7 @@
 import { DT } from '../core/fixedStep';
 import type { Vec2 } from '../core/math';
 import { damageEnemy } from './ai/combat';
+import { isOnDuty } from './ai/state';
 import { doorAt } from './doors';
 import { DAMAGE_FALLOFF_DIST, DAMAGE_FALLOFF_MAX, ENEMY_RADIUS, LAMP_HIT_RADIUS, WEAPON_STATS } from './tuning';
 import type { Command, Enemy, Player, WeaponId, World } from './types';
@@ -220,12 +221,9 @@ function rollDamage(world: World, spec: WeaponSpec, dist: number): number {
   return Math.max(1, Math.round(base * (1 - Math.min(DAMAGE_FALLOFF_MAX, dist / DAMAGE_FALLOFF_DIST))));
 }
 
-/**
- * Unalerted enemy (standing, patrolling, or returning to its post after an alarm switch-off, like a patroller that
- * resumes its route) with the player behind it.
- */
+/** Unalerted enemy (on duty, see isOnDuty) with the player behind it. */
 function isBackstab(p: Player, e: Enemy): boolean {
-  if (e.state !== 'stand' && e.state !== 'patrol' && e.state !== 'return') return false;
+  if (!isOnDuty(e)) return false;
   return Math.cos(e.angle) * (p.pos.x - e.pos.x) + Math.sin(e.angle) * (p.pos.y - e.pos.y) < 0;
 }
 

@@ -66,6 +66,11 @@ export const CHASE_HOLD_DIST = 1.5;
 export const BLOCKED_REPATH_TIME = 1.0;
 /** Seconds an enemy backs away to clear a jam with an enemy of lower id (see sim/ai/fsm.ts). */
 export const GIVE_WAY_TIME = 0.5;
+/**
+ * An enemy walking home after an alarm switch-off gives way at most this many times; then it stands where it is, so a
+ * head-on jam in a 1-wide corridor cannot push it back all the way (Task 13b).
+ */
+export const RETURN_MAX_GIVE_WAYS = 2;
 
 /** Guards and soldiers in chase open fire on a player they see within this many tiles (R12b). */
 export const ENEMY_ATTACK_RANGE = 10;

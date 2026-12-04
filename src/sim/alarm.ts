@@ -3,7 +3,7 @@ import type { Vec2 } from '../core/math';
 import type { ParsedLevel } from '../level/parse';
 import { findPath } from './ai/pathfind';
 import { lineOfSight } from './ai/perception';
-import { setState } from './ai/state';
+import { isOnDuty, setState } from './ai/state';
 import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW, ENEMY_SWITCH_REACH, USE_RANGE } from './tuning';
 import type { Enemy, World } from './types';
 
@@ -128,13 +128,7 @@ export function triggerAlarm(world: World): void {
   world.alarm.tick = world.tick;
   world.events.push({ t: 'alarm' });
   for (const e of world.enemies) {
-    if (
-      e.state === 'stand' ||
-      e.state === 'patrol' ||
-      e.state === 'return' ||
-      e.state === 'alerted' ||
-      e.state === 'runToAlarm'
-    ) {
+    if (isOnDuty(e) || e.state === 'alerted' || e.state === 'runToAlarm') {
       setState(e, 'search');
       e.path = [];
       e.repath = 0;

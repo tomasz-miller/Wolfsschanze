@@ -4,15 +4,17 @@ import { REACTION } from '../tuning';
 import type { AiState, Enemy, World } from '../types';
 
 /**
- * Enters a state; any jam or stall bookkeeping from the previous state is dropped, and so are the wander spot and pause
- * (outside search). The alarm run target `runTo` survives only runToAlarm and pain: a runner put in pain keeps its goal
- * and holds the runner slot until the pain ends (see updatePain); every other state, death included, clears it.
+ * Enters a state; any jam or stall bookkeeping (the give-way count `yields` included) from the previous state is
+ * dropped, and so are the wander spot and pause (outside search). The alarm run target `runTo` survives only
+ * runToAlarm and pain: a runner put in pain keeps its goal and holds the runner slot until the pain ends (see
+ * updatePain); every other state, death included, clears it.
  * `returnHome` survives only search: any other state (chase on sight, alerted on a shot, the return itself) ends the
  * pending return to duty, so an enemy that later loses the player searches and stands as before (Task 13b).
  */
 export function setState(e: Enemy, s: AiState): void {
   e.state = s;
   e.stateTime = 0;
+  e.yields = 0;
   e.blocked = 0;
   e.blockedBy = undefined;
   e.giveWay = 0;
@@ -23,6 +25,14 @@ export function setState(e: Enemy, s: AiState): void {
     e.pause = 0;
     e.returnHome = false;
   }
+}
+
+/**
+ * True if the enemy is at its duty and not yet fighting: standing, patrolling, or returning to its post after an alarm
+ * switch-off (Task 13b). These states react alike to sight, noise, hits, the knife backstab and the alarm.
+ */
+export function isOnDuty(e: Enemy): boolean {
+  return e.state === 'stand' || e.state === 'patrol' || e.state === 'return';
 }
 
 /** Enters chase with no path, so the next chase tick plans one at once. */
