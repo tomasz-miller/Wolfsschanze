@@ -6,6 +6,7 @@ import { HitConfirm } from './render/crosshair';
 import { FlashTracker } from './render/lighting';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
+import { devLevelsFromSearch } from './dev/level';
 import { loadoutFromSearch } from './dev/loadout';
 import { loadSave } from './game/save';
 import { createSession } from './game/session';
@@ -17,8 +18,10 @@ const overlay = document.getElementById('overlay');
 if (!canvas || !overlay) throw new Error('#game canvas or #overlay not found');
 
 const SENSITIVITY = 1;
+/** `?level=boss` plays the boss arena alone (Task 16); it can be combined with `?give=all`. */
+const DEV_LEVELS = devLevelsFromSearch(window.location.search);
 /** Levels in play order. M1 plays TEST_LEVEL alone until level 1 joins CAMPAIGN (a later task). */
-const LEVELS = [TEST_LEVEL];
+const LEVELS = DEV_LEVELS ?? [TEST_LEVEL];
 /** `?give=all` starts (and restarts) with every weapon and full ammo. */
 const requested = loadoutFromSearch(window.location.search);
 const DEV_LOADOUT = requested === DEFAULT_LOADOUT ? undefined : requested;
@@ -37,12 +40,18 @@ window.addEventListener('resize', resize);
 resize();
 
 // Boots from the autosave if it is valid (the menu with Continue / New game comes in a later task). The session parses
-// each level once, so the renderer's light bake, cached per level object, survives restarts. A `?give=all` session
-// saves to memory only, so the dev loadout never reaches the player's autosave.
+// each level once, so the renderer's light bake, cached per level object, survives restarts. A `?give=all` or
+// `?level=boss` session saves to memory only, so neither the dev loadout nor the dev level reaches the player's
+// autosave; a dev level also ignores the autosave and starts fresh.
 const store = browserStore();
-const session = createSession(LEVELS, DEV_LOADOUT ? memoryStore() : store, loadSave(store, LEVELS.length), 1, {
-  devLoadout: DEV_LOADOUT,
-});
+const dev = DEV_LOADOUT !== undefined || DEV_LEVELS !== undefined;
+const session = createSession(
+  LEVELS,
+  dev ? memoryStore() : store,
+  DEV_LEVELS ? null : loadSave(store, LEVELS.length),
+  1,
+  { devLoadout: DEV_LOADOUT },
+);
 const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
 let flashes = new FlashTracker();

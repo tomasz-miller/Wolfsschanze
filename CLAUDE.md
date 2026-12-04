@@ -27,6 +27,8 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
+`?level=boss` (`http://localhost:5173/?level=boss`, combinable: `?level=boss&give=all`) plays the dev arena `BOSS_ARENA_LEVEL` (`src/level/levels/bossArena.ts`, picked by `src/dev/level.ts`) alone: start room with medkit and ammo, a door, Ratzenhuber's 8×7 arena with two pillars and the elevator behind him. It ignores the autosave and saves to a memory store only.
+
 ## Architecture
 
 **Entry and loop.**
@@ -68,6 +70,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 **Levels.**
 - A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups, decor. `P` is a secret pushwall (tile `pushwall`, tex `concreteSecret`). TEST_LEVEL has an alarm switch `A` in the left room's west wall, about 4.4 tiles from the left-room guard.
+- `BOSS_ARENA_LEVEL` is a dev level (not in `CAMPAIGN`) for boss 1; the real level 1 comes in Task 19.
 - `Grid` copies the tiles, so the parsed level is never mutated. A restart can reuse the same `ParsedLevel`, and the renderer's bake cache is keyed by that object.
 - `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`, `LIGHT_NOT_ON_WALL`, `DECOR_INVALID`. Its reachability floods treat a tile with solid decor as blocked, like A*; since every solid footprint stays inside its tile, that is conservative (movement collides only with the footprint). `DECOR_INVALID`: decor off an empty tile, solid decor on the tile of the player start, an enemy or boss, a pickup, a patrol waypoint or the tile in front of an alarm switch, or a solid footprint reaching out of its own tile (edges on the border allowed within `FOOTPRINT_EPS`).
 - Every lamp is wall-mounted: a light sits in an empty tile `LIGHT_MOUNT_MIN` = 0.05 to `LIGHT_MOUNT_MAX` = 0.2 tiles from the face of a fixed solid tile (wall, elevator, alarmSwitch; never a door or a pushwall, which would leave the lamp hanging). `level/lightMount.ts` finds that face; TEST_LEVEL lamps hang 0.12 off their wall.
