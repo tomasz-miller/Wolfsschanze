@@ -37,22 +37,29 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 **Simulation (`src/sim`, `src/level`) is deterministic and pure.**
 - No DOM, `Math.random`, `Date.now` or `performance.now`. All randomness comes from the world's seeded `Rng` (mulberry32).
-- `step(world, cmd)` runs one command per tick: move → weapon (`updatePlayerWeapon`) → enemies (`updateEnemies`) → use → doors → pushwalls.
+- `step(world, cmd)` runs one command per tick: move → weapon (`updatePlayerWeapon`) → noise (`hearPlayerShots`, on this tick's player `shot` events) → enemies (`updateEnemies`) → alarm (`updateAlarm`) → use → doors → pushwalls.
 - Side effects leave the sim only as `world.events`. Drain them **once per tick** with `takeEvents(world)` and pass the same array to every consumer (audio `routeEvents`, `FlashTracker`, `HitConfirm`).
 - `hashWorld` (FNV-1a) supports the determinism tests.
-- Enemy AI lives in `sim/ai`: `canSee` (cone ±60°, range 20, grid LOS that closed doors and moving pushwalls block), `findPath` (A*, 8 directions, no corner cutting, capped at 2000 expanded nodes) and `updateEnemies` (stand/patrol → alerted → chase → search → stand; alert partners paired at load). Enemies open unlocked doors on their path and repath at most every 0.5 s. `setState`/`startChase` live in `sim/ai/state.ts` so `fsm.ts` and `combat.ts` share them without an import cycle.
+- Enemy AI lives in `sim/ai`: `canSee` (cone ±60°, range 20, grid LOS that closed doors and moving pushwalls block), `findPath` (A*, 8 directions, no corner cutting, capped at 2000 expanded nodes) and `updateEnemies` (stand/patrol → alerted → chase → search → stand; alert partners paired at load). Enemies open unlocked doors on their path and repath at most every 0.5 s. `setState`/`startChase`/`becomeAlerted` live in `sim/ai/state.ts` so `fsm.ts`, `combat.ts` and `noise.ts` share them without an import cycle. `setState` also clears `runTo` outside runToAlarm and `wander`/`pause` outside search.
 - Enemy combat lives in `sim/ai/combat.ts`.
   - A guard or soldier in chase that `canSee` the player within 10 tiles, with its cooldown ready, enters `attack`: it stops, faces the player, and fires after 0.3 s (a soldier fires 3 shots 0.12 s apart). With no line of sight when a shot is due it does not fire; either way it returns to chase. The cooldown is set when the attack starts (guard 1.0–1.6 s from the rng, soldier 1.8 s).
   - Hit chance is `clamp(0.85 - 0.04·d - (player.moved ? 0.15 : 0), 0.15, 0.85)`. `Player.moved` is set by the movement step when the player actually moved this tick.
   - Dogs close to 0.9 instead of `CHASE_HOLD_DIST`, bite every 0.8 s with no miss roll, never shoot, and emit `bark` with `alert`.
   - `damageEnemy` (also used by `weapons.ts`): a kill counts once and a guard or soldier drops an `ammo` pickup; a non-lethal hit gives `pain` (0.25 s, no move or attack) with 50% chance, otherwise an unalerted, searching or alerted enemy chases at once.
   - `damagePlayer`: god mode takes no damage and emits no `hit`; at 0 health `status = 'dead'` and one `playerDied`.
+- Noise and alarm (`sim/noise.ts`, `sim/alarm.ts`, `sim/flood.ts`, Task 13 rulings R13a–R13i).
+  - Only player firearm `shot` events make noise (the knife emits none; enemy shots are ignored). `propagateNoise` is a 4-neighbour BFS of at most 20 steps over `isPassable` tiles; closed or closing doors block it, decor does not. It runs once per player shot, about 30 µs on an open 64×64 level.
+  - A heard enemy in stand, patrol or search becomes alerted in the same tick, facing the shot, with `lastSeen` = shot position, and alarms its partner. Any other living enemy only takes the shot as `lastSeen`, and only while it cannot see the player.
+  - When an alerted guard or soldier's reaction ends, the alarm is off and nobody is running, it may enter `runToAlarm` if a tile in front of an `A` is within 12 tiles of path. One runner at a time: shortest route, ties to the lower id. It does not attack, opens doors, and on arrival calls `triggerAlarm` and chases. Dying, an impossible path, a jam, or the player blocking it bodily ends the run (the slot is derived from states, so a dead runner frees it).
+  - Burst: `world.playerShots` keeps the last 3 s of player shots; 6 or more with at least one heard trigger the alarm.
+  - `triggerAlarm` works once per world: `alarm.active`, `alarm.tick`, one `alarm` event; stand, patrol, alerted and runToAlarm enemies switch to search and patrols end. Chase, attack and pain keep their state.
+  - Search with the alarm off: turn in place for `SEARCH_TIME`, then stand. With the alarm on: walk to `lastSeen`, then wander for good around that spot (`Enemy.wander`): random empty tiles within 8 BFS steps of it from the world rng, a 0.5–1.5 s look-around pause after each leg, path requests still rate-limited by `REPATH_INTERVAL`.
 - All gameplay numbers live in `sim/tuning.ts`. Distances are in tiles: player radius 0.25, enemy radius 0.3, use range 1.0.
 - Against walls the player and enemies are square bodies (half-size = radius) that clamp only against tiles newly entered. Against each other, living actors are circles (`sim/actorCollision.ts`); a move that does not deepen an existing overlap is allowed, and dead bodies never block.
 - Doors open in 0.5 s, stay open 4 s, and never close on an occupied tile. Pushwalls move 2 tiles at 1 tile/s. The elevator sets `status = 'complete'`.
 
 **Levels.**
-- A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups and so on.
+- A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups and so on. TEST_LEVEL has an alarm switch `A` in the left room's west wall, about 4.4 tiles from the left-room guard.
 - `Grid` copies the tiles, so the parsed level is never mutated. A restart can reuse the same `ParsedLevel`, and the renderer's bake cache is keyed by that object.
 - `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`.
 

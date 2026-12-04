@@ -90,3 +90,15 @@ export const PAIN_CHANCE = 0.5;
 export const PAIN_TIME = 0.25;
 /** Rounds in the ammo pickup a dead guard or soldier drops (Task 14 hands them out). */
 export const ENEMY_AMMO_DROP = 4;
+
+/** A player firearm shot is heard by enemies at most this many tiles away along passable tiles (R13a). */
+export const NOISE_MAX_DIST = 20;
+/** An alerted guard or soldier runs for an alarm switch only if the tile in front of it is at most this far (R13c). */
+export const ALARM_SWITCH_MAX_PATH = 12;
+/** BURST_SHOTS player firearm shots within BURST_WINDOW seconds, one of them heard, trigger the alarm (R13d). */
+export const BURST_SHOTS = 6;
+export const BURST_WINDOW = 3;
+/** During the alarm a searching enemy wanders over tiles at most this many steps from where it began (R13f). */
+export const ALARM_SEARCH_RADIUS = 8;
+/** Seconds a wandering enemy pauses at each spot, drawn uniformly from [min, max) with the world rng. */
+export const SEARCH_PAUSE = [0.5, 1.5] as const;

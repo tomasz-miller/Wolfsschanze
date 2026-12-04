@@ -1,0 +1,75 @@
+import type { Vec2 } from '../core/math';
+import { canSee } from './ai/perception';
+import { becomeAlerted } from './ai/state';
+import { doorAt, isPassable } from './doors';
+import { flood } from './flood';
+import { NOISE_MAX_DIST } from './tuning';
+import type { Enemy, World } from './types';
+
+/**
+ * Sound passes a tile that is passable (isPassable: not solid, not under a moving pushwall, a door open at least
+ * DOOR_PASSABLE_OPEN) unless it is a door that is closed or closing.
+ */
+function carriesSound(world: World, x: number, y: number): boolean {
+  if (!isPassable(world, x, y)) return false;
+  if (world.grid.tile(x, y) === 'empty') return true;
+  const d = doorAt(world, x, y);
+  return d !== undefined && d.state !== 'closed' && d.state !== 'closing';
+}
+
+/**
+ * Ids (in id order) of the living enemies that hear a noise at `at` (R13a): a 4-neighbour flood over tiles that
+ * carry sound (see carriesSound), at most `maxDist` steps from the tile of `at`. Solid decor does not block sound.
+ */
+export function propagateNoise(world: World, at: Vec2, maxDist: number = NOISE_MAX_DIST): number[] {
+  const dist = flood(world, at, maxDist, (x, y) => carriesSound(world, x, y));
+  const { width, height } = world.grid;
+  const ids: number[] = [];
+  for (const e of world.enemies) {
+    if (e.state === 'dead') continue;
+    const x = Math.floor(e.pos.x);
+    const y = Math.floor(e.pos.y);
+    if (x < 0 || y < 0 || x >= width || y >= height) continue;
+    if (dist[y * width + x]! >= 0) ids.push(e.id);
+  }
+  return ids;
+}
+
+/**
+ * Enemies react to a player shot fired at `at` (R13a), before the AI tick so the reaction shows in the same tick.
+ * A standing, patrolling or searching enemy that hears it turns to the shot, takes it as `lastSeen` and becomes
+ * alerted (normal reaction delay, `alert`, a dog's `bark`); its partner is alarmed the same way afterwards, as with
+ * sight. Any other living enemy only takes the shot as `lastSeen`, and only while it cannot see the player.
+ * Every shot is recorded in `playerShots` for the burst alarm.
+ */
+function hearShot(world: World, at: Vec2): void {
+  const ids = propagateNoise(world, at);
+  world.playerShots.push({ tick: world.tick, heard: ids.length > 0 });
+  const partners: Enemy[] = [];
+  for (const id of ids) {
+    const e = world.enemies.find((x) => x.id === id);
+    if (!e) continue;
+    if (e.state === 'stand' || e.state === 'patrol' || e.state === 'search') {
+      becomeAlerted(world, e, at);
+      const p = e.partner === undefined ? undefined : world.enemies.find((x) => x.id === e.partner);
+      if (p) partners.push(p);
+    } else if (!canSee(world, e)) {
+      e.lastSeen = { x: at.x, y: at.y };
+    }
+  }
+  for (const p of partners) {
+    if (p.state === 'stand' || p.state === 'patrol' || p.state === 'search') becomeAlerted(world, p, at);
+  }
+}
+
+/**
+ * Processes the player firearm shots among `world.events` from index `from` on (the events of this tick's weapon
+ * step). The knife is silent and emits no `shot`; enemy shots (`by` an enemy id) make no noise.
+ */
+export function hearPlayerShots(world: World, from: number): void {
+  const end = world.events.length;
+  for (let i = from; i < end; i++) {
+    const ev = world.events[i]!;
+    if (ev.t === 'shot' && ev.by === 'player') hearShot(world, ev.pos);
+  }
+}

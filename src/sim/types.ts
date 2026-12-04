@@ -129,6 +129,12 @@ export interface Enemy {
   lastShotTick: number;
   /** Tick of the killing hit; drives the renderer's death stages (R12j). */
   deathTick: number;
+  /** runToAlarm: centre of the tile in front of the alarm switch the enemy runs to (R13c). */
+  runTo?: Vec2;
+  /** Alarm-mode search: centre of the tile the enemy wanders around; unset while it still heads for `lastSeen` (R13f). */
+  wander?: Vec2;
+  /** Alarm-mode search: seconds left pausing at the current spot. */
+  pause: number;
 }
 
 export interface LightState {
@@ -173,6 +179,8 @@ export interface World {
   pickups: Pickup[];
   lights: LightState[];
   alarm: { active: boolean; tick: number };
+  /** Player firearm shots of the last BURST_WINDOW seconds and whether an enemy heard each (R13d). */
+  playerShots: { tick: number; heard: boolean }[];
   events: SimEvent[];
   status: 'playing' | 'dead' | 'complete';
   stats: { kills: number; enemies: number; secrets: number; secretsTotal: number };

@@ -1,0 +1,112 @@
+import { DT } from '../core/fixedStep';
+import type { Vec2 } from '../core/math';
+import type { ParsedLevel } from '../level/parse';
+import { findPath } from './ai/pathfind';
+import { setState } from './ai/state';
+import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW } from './tuning';
+import type { Enemy, World } from './types';
+
+/** Absorbs float drift in summed path lengths. */
+const LEN_EPS = 1e-9;
+const BURST_TICKS = Math.round(BURST_WINDOW / DT);
+
+/** Centres of the tiles in front of alarm switches, per level (the level is immutable, so the cache never goes stale). */
+const frontCache = new WeakMap<ParsedLevel, Vec2[]>();
+
+/** Empty level tiles 4-adjacent to an alarmSwitch tile, as tile centres in row-major order, without duplicates. */
+function switchFronts(level: ParsedLevel): Vec2[] {
+  let fronts = frontCache.get(level);
+  if (fronts) return fronts;
+  const { width, height, tiles } = level;
+  const front = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (tiles[y * width + x] !== 'alarmSwitch') continue;
+      for (const [nx, ny] of [
+        [x + 1, y],
+        [x, y + 1],
+        [x - 1, y],
+        [x, y - 1],
+      ] as const) {
+        if (nx >= 0 && ny >= 0 && nx < width && ny < height && tiles[ny * width + nx] === 'empty') front[ny * width + nx] = 1;
+      }
+    }
+  }
+  fronts = [];
+  for (let i = 0; i < front.length; i++) {
+    if (front[i]) fronts.push({ x: (i % width) + 0.5, y: Math.floor(i / width) + 0.5 });
+  }
+  frontCache.set(level, fronts);
+  return fronts;
+}
+
+export interface AlarmRoute {
+  /** Centre of the tile in front of the switch. */
+  goal: Vec2;
+  /** findPath result from the enemy to `goal`. */
+  path: Vec2[];
+  /** Path length in tiles from the centre of the enemy's tile (orthogonal steps 1, diagonal steps sqrt 2). */
+  length: number;
+}
+
+/**
+ * Shortest route (R13c) from `e` to a tile in front of an alarm switch with a path length of at most
+ * ALARM_SWITCH_MAX_PATH, or null when there is none. Ties go to the first front tile in row-major order.
+ */
+export function alarmRoute(world: World, e: Enemy): AlarmRoute | null {
+  let best: AlarmRoute | null = null;
+  const sx = Math.floor(e.pos.x) + 0.5;
+  const sy = Math.floor(e.pos.y) + 0.5;
+  for (const goal of switchFronts(world.level)) {
+    // A path is never shorter than the straight line between the tile centres.
+    if (Math.hypot(goal.x - sx, goal.y - sy) > ALARM_SWITCH_MAX_PATH + LEN_EPS) continue;
+    const path = findPath(world, e.pos, goal);
+    if (path === null) continue;
+    let length = 0;
+    let px = sx;
+    let py = sy;
+    for (const n of path) {
+      length += Math.hypot(n.x - px, n.y - py);
+      px = n.x;
+      py = n.y;
+    }
+    if (length > ALARM_SWITCH_MAX_PATH + LEN_EPS) continue;
+    if (best === null || length < best.length - LEN_EPS) best = { goal, path, length };
+  }
+  return best;
+}
+
+/**
+ * Turns the level alarm on (R13e). Only the first call per world does anything: `alarm.active`, `alarm.tick` and one
+ * `alarm` event. Enemies standing, patrolling, alerted or running for the alarm switch to search (patrols end; the
+ * search wanders while the alarm is on, see sim/ai/fsm.ts). Deviation from the plan's "all non-dead → search":
+ * enemies in chase, attack or pain keep their state, so a fight already under way is not interrupted, and enemies
+ * already searching simply go on searching in alarm mode.
+ */
+export function triggerAlarm(world: World): void {
+  if (world.alarm.active) return;
+  world.alarm.active = true;
+  world.alarm.tick = world.tick;
+  world.events.push({ t: 'alarm' });
+  for (const e of world.enemies) {
+    if (e.state === 'stand' || e.state === 'patrol' || e.state === 'alerted' || e.state === 'runToAlarm') {
+      setState(e, 'search');
+      e.path = [];
+      e.repath = 0;
+      e.patrol = [];
+      e.patrolIdx = 0;
+    }
+  }
+}
+
+/**
+ * Alarm step, after the AI (R13d): forgets player shots older than BURST_WINDOW and triggers the alarm when at least
+ * BURST_SHOTS remain and an enemy heard one of them.
+ */
+export function updateAlarm(world: World): void {
+  const shots = world.playerShots;
+  let old = 0;
+  while (old < shots.length && world.tick - shots[old]!.tick >= BURST_TICKS) old++;
+  if (old > 0) shots.splice(0, old);
+  if (!world.alarm.active && shots.length >= BURST_SHOTS && shots.some((s) => s.heard)) triggerAlarm(world);
+}

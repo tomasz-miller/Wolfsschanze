@@ -51,6 +51,12 @@ function walkableTile(world: World, decor: Uint8Array, x: number, y: number): bo
   return false;
 }
 
+/** Walkable for planning (see walkableTile); anything outside the grid is not. */
+export function isWalkable(world: World, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= world.grid.width || y >= world.grid.height) return false;
+  return walkableTile(world, solidDecor(world.level), x, y);
+}
+
 /** Binary min-heap of node indices ordered by (f, h, insertion order): ties resolve the same way on every run. */
 class OpenList {
   private nodes: number[] = [];
