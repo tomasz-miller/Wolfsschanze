@@ -95,6 +95,11 @@ export const ENEMY_AMMO_DROP = 4;
 export const NOISE_MAX_DIST = 20;
 /** An alerted guard or soldier runs for an alarm switch only if the tile in front of it is at most this far (R13c). */
 export const ALARM_SWITCH_MAX_PATH = 12;
+/**
+ * A runner works the switch within USE_RANGE of its face, or within this many tiles while another actor occupies the
+ * tile in front of it: held 0.6 off an enemy parked there (1.1 head-on, about 1.02 on the diagonal), it still reaches.
+ */
+export const ENEMY_SWITCH_REACH = 1.2;
 /** BURST_SHOTS player firearm shots within BURST_WINDOW seconds, one of them heard, trigger the alarm (R13d). */
 export const BURST_SHOTS = 6;
 export const BURST_WINDOW = 3;

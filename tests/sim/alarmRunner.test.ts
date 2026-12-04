@@ -4,7 +4,7 @@ import { parseLevel } from '../../src/level/parse';
 import type { LevelObject } from '../../src/level/types';
 import { alarmRoute, reachesAlarmSwitch, triggerAlarm } from '../../src/sim/alarm';
 import { damageEnemy } from '../../src/sim/ai/combat';
-import { PAIN_TIME, USE_RANGE } from '../../src/sim/tuning';
+import { ENEMY_SWITCH_REACH, PAIN_TIME, USE_RANGE } from '../../src/sim/tuning';
 import type { SimEvent, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../src/sim/world';
 
@@ -91,23 +91,56 @@ describe('runner tie-break (M1)', () => {
 });
 
 describe('runner reach (M2)', () => {
+  /** Runs `runner` from alerted until the alarm goes on or it leaves runToAlarm; returns its closest face distance. */
+  function runFor(w: World, runner: number): { closest: number; ev: SimEvent[] } {
+    const e = w.enemies[runner]!;
+    alertNow(w, runner);
+    run(w, 1);
+    expect(e.state).toBe('runToAlarm');
+    const ev: SimEvent[] = [];
+    let closest = dist(e.pos, FACE);
+    for (let i = 0; i < 600 && !w.alarm.active && e.state === 'runToAlarm'; i++) {
+      ev.push(...run(w, 1));
+      closest = Math.min(closest, dist(e.pos, FACE));
+    }
+    return { closest, ev };
+  }
+
   it('a runner reaches the switch past a guard parked on the tile in front of it', () => {
+    expect(ENEMY_SWITCH_REACH).toBe(1.2);
     // Guard 0 stands on the goal tile; runner 1 comes down along the wall.
     const w = mk(SWITCH_HALL, [guard(10.5, 3.5, 'N'), guard(10.5, 1.5, 'S')]);
     const runner = w.enemies[1]!;
-    alertNow(w, 1);
-    run(w, 1);
-    expect(runner.state).toBe('runToAlarm');
-    const ev: SimEvent[] = [];
-    for (let i = 0; i < 600 && !w.alarm.active && runner.state === 'runToAlarm'; i++) ev.push(...run(w, 1));
+    const { ev } = runFor(w, 1);
     expect(w.alarm.active).toBe(true);
     expect(alarms(ev)).toHaveLength(1);
     expect(runner.state).toBe('chase');
-    expect(dist(runner.pos, FACE)).toBeLessThanOrEqual(USE_RANGE);
+    expect(dist(runner.pos, FACE)).toBeLessThanOrEqual(ENEMY_SWITCH_REACH);
     expect(Math.floor(runner.pos.y)).toBe(2); // it never got onto the goal tile
   });
 
-  it('the alarm goes on the first tick the runner is within USE_RANGE of the switch face, not before', () => {
+  it('head-on, a runner held 1.1 tiles off by a guard parked on the goal tile still reaches the switch', () => {
+    const w = mk(SWITCH_HALL, [guard(10.5, 3.5, 'W'), guard(6.5, 3.5, 'E')]);
+    const runner = w.enemies[1]!;
+    const { ev } = runFor(w, 1);
+    expect(alarms(ev)).toHaveLength(1);
+    expect(runner.state).toBe('chase');
+    const d = dist(runner.pos, FACE);
+    expect(d).toBeLessThanOrEqual(ENEMY_SWITCH_REACH);
+    expect(d).toBeGreaterThan(USE_RANGE); // only the longer reach gets it there: contact is at 1.1
+  });
+
+  it('on the diagonal, a runner held about 1.02 tiles off by a parked guard still reaches the switch', () => {
+    const w = mk(SWITCH_HALL, [guard(10.5, 3.5, 'W'), guard(8.5, 1.5, 'E')]);
+    const runner = w.enemies[1]!;
+    const { ev } = runFor(w, 1);
+    expect(alarms(ev)).toHaveLength(1);
+    expect(runner.state).toBe('chase');
+    expect(dist(runner.pos, FACE)).toBeLessThanOrEqual(ENEMY_SWITCH_REACH);
+    expect(dist(runner.pos, w.enemies[0]!.pos)).toBeGreaterThanOrEqual(0.6 - 1e-9);
+  });
+
+  it('with a free goal tile the reach is USE_RANGE: the alarm goes on the first tick within it, not before', () => {
     expect(USE_RANGE).toBe(1);
     const w = mk(SWITCH_HALL, [guard(4.5, 3.5, 'E')]);
     const e = w.enemies[0]!;
@@ -121,39 +154,60 @@ describe('runner reach (M2)', () => {
       if (!w.alarm.active) expect(dist(e.pos, FACE)).toBeGreaterThan(USE_RANGE);
     }
     expect(w.alarm.active).toBe(true);
-    expect(prev).toBeGreaterThan(USE_RANGE);
+    expect(prev).toBeGreaterThan(USE_RANGE); // it passed 1.2 tiles without triggering
     expect(dist(e.pos, FACE)).toBeLessThanOrEqual(USE_RANGE);
     expect(e.pos.x).toBeLessThan(GOAL.x); // short of the goal tile centre
   });
 
-  it('a runner held farther than USE_RANGE from the switch face does not trigger the alarm', () => {
-    // Coming straight at the switch along row 3, the runner touches the parked guard 1.1 tiles from the face.
-    const w = mk(SWITCH_HALL, [guard(10.5, 3.5, 'W'), guard(6.5, 3.5, 'E')]);
-    const runner = w.enemies[1]!;
-    alertNow(w, 1);
+  it('a runner held farther than ENEMY_SWITCH_REACH from the switch face does not trigger the alarm', () => {
+    // A dead-end corridor: switch (8,1), goal tile (7,1). Guards parked on (7,1) and (6,1) hold the runner 2.1 tiles off.
+    const grid = ['#########', '#.......A', '#########', '#.#######', '#########'];
+    const w = createWorld(
+      parseLevel({
+        id: 't',
+        name: 'T',
+        grid,
+        objects: [guard(7.5, 1.5, 'W'), guard(6.5, 1.5, 'W'), guard(2.5, 1.5, 'E')],
+        player: { x: 1.5, y: 3.5, facing: 'E' },
+      }),
+      9,
+      DEFAULT_LOADOUT,
+    );
+    w.player.god = true;
+    const runner = w.enemies[2]!;
+    alertNow(w, 2);
     run(w, 1);
     expect(runner.state).toBe('runToAlarm');
     let closest = Infinity;
     for (let i = 0; i < 600 && runner.state === 'runToAlarm'; i++) {
       run(w, 1);
-      closest = Math.min(closest, dist(runner.pos, FACE));
+      closest = Math.min(closest, dist(runner.pos, { x: 8, y: 1.5 }));
     }
-    expect(closest).toBeGreaterThan(USE_RANGE);
-    expect(runner.state).toBe('chase'); // stuck behind the parked guard: it gives up the run
+    expect(closest).toBeGreaterThan(ENEMY_SWITCH_REACH);
+    expect(runner.state).toBe('chase'); // stuck behind the parked guards: it gives up the run
     expect(w.alarm.active).toBe(false);
   });
 
-  it('the switch is not reached through a wall corner', () => {
+  it('reachesAlarmSwitch: USE_RANGE on a free goal tile, ENEMY_SWITCH_REACH on an occupied one, never through a wall', () => {
     // Switch (3,2) with two fronts: (2,2) to the west and (3,3) to the south, in different rooms.
     const grid = ['######', '#..###', '#..A##', '###.##', '###..#', '######'];
-    const w = mk(grid, [], { x: 1.5, y: 1.5 });
     const west = { x: 2.5, y: 2.5 };
-    // Within USE_RANGE of the west face midpoint (3,2.5), but behind the corner of the wall at (2,3).
+    const free = mk(grid, [], { x: 1.5, y: 1.5 });
+    // Within reach of the west face midpoint (3,2.5), but behind the corner of the wall at (2,3).
     expect(dist({ x: 3.25, y: 3.3 }, { x: 3, y: 2.5 })).toBeLessThanOrEqual(USE_RANGE);
-    expect(reachesAlarmSwitch(w, { x: 3.25, y: 3.3 }, west)).toBe(false);
-    expect(reachesAlarmSwitch(w, { x: 2.3, y: 2.5 }, west)).toBe(true);
-    expect(reachesAlarmSwitch(w, { x: 1.9, y: 2.5 }, west)).toBe(false); // 1.1 tiles away
-    expect(reachesAlarmSwitch(w, { x: 3.25, y: 3.3 }, { x: 3.5, y: 3.5 })).toBe(true); // its own front
+    expect(reachesAlarmSwitch(free, { x: 3.25, y: 3.3 }, west)).toBe(false);
+    expect(reachesAlarmSwitch(free, { x: 3.25, y: 3.3 }, { x: 3.5, y: 3.5 })).toBe(true); // its own front
+    expect(reachesAlarmSwitch(free, { x: 2.3, y: 2.5 }, west)).toBe(true);
+    expect(reachesAlarmSwitch(free, { x: 1.9, y: 2.5 }, west)).toBe(false); // 1.1: free tile, USE_RANGE applies
+    // A guard on the goal tile: the reach grows to ENEMY_SWITCH_REACH, and only that far.
+    const taken = mk(grid, [guard(2.5, 2.5)], { x: 1.5, y: 1.5 });
+    expect(reachesAlarmSwitch(taken, { x: 1.9, y: 2.5 }, west)).toBe(true);
+    expect(reachesAlarmSwitch(taken, { x: 1.81, y: 2.5 }, west)).toBe(true); // 1.19
+    expect(reachesAlarmSwitch(taken, { x: 1.79, y: 2.5 }, west)).toBe(false); // 1.21
+    // The runner itself on the goal tile does not count; the player there does.
+    expect(reachesAlarmSwitch(taken, { x: 1.9, y: 2.5 }, west, taken.enemies[0])).toBe(false);
+    free.player.pos = { x: 2.5, y: 2.5 };
+    expect(reachesAlarmSwitch(free, { x: 1.9, y: 2.5 }, west)).toBe(true);
   });
 });
 

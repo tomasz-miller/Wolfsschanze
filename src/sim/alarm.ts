@@ -4,7 +4,7 @@ import type { ParsedLevel } from '../level/parse';
 import { findPath } from './ai/pathfind';
 import { lineOfSight } from './ai/perception';
 import { setState } from './ai/state';
-import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW, USE_RANGE } from './tuning';
+import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW, ENEMY_SWITCH_REACH, USE_RANGE } from './tuning';
 import type { Enemy, World } from './types';
 
 /**
@@ -80,16 +80,26 @@ export function alarmRoute(world: World, e: Enemy): AlarmRoute | null {
   return best;
 }
 
+/** True if the player or a living enemy other than `self` has its centre in tile (tx, ty). */
+function tileTaken(world: World, tx: number, ty: number, self: Enemy | undefined): boolean {
+  const p = world.player.pos;
+  if (Math.floor(p.x) === tx && Math.floor(p.y) === ty) return true;
+  return world.enemies.some(
+    (x) => x !== self && x.state !== 'dead' && Math.floor(x.pos.x) === tx && Math.floor(x.pos.y) === ty,
+  );
+}
+
 /**
- * True if an enemy at `pos`, running to `goal` (the centre of a tile in front of an alarm switch), can work the switch:
- * it is within USE_RANGE (the player's reach) of the midpoint of the face between `goal`'s tile and a 4-adjacent
- * alarmSwitch tile, and has grid line of sight to `goal`, so no reach through a wall corner. The enemy need not stand on
- * the goal tile, so another enemy parked there does not make the switch useless.
+ * True if enemy `self` at `pos`, running to `goal` (the centre of a tile in front of an alarm switch), can work the
+ * switch: it is close enough to the midpoint of the face between `goal`'s tile and a 4-adjacent alarmSwitch tile, and
+ * has grid line of sight to `goal`, so no reach through a wall corner. Close enough is USE_RANGE (the player's reach),
+ * or ENEMY_SWITCH_REACH while another actor (the player or a living enemy other than `self`) has its centre on the goal
+ * tile, so an enemy parked there does not make the switch useless.
  */
-export function reachesAlarmSwitch(world: World, pos: Vec2, goal: Vec2): boolean {
+export function reachesAlarmSwitch(world: World, pos: Vec2, goal: Vec2, self?: Enemy): boolean {
   const gx = Math.floor(goal.x);
   const gy = Math.floor(goal.y);
-  let near = false;
+  let d = Infinity;
   for (const [sx, sy] of [
     [gx + 1, gy],
     [gx, gy + 1],
@@ -97,14 +107,11 @@ export function reachesAlarmSwitch(world: World, pos: Vec2, goal: Vec2): boolean
     [gx, gy - 1],
   ] as const) {
     if (world.grid.tile(sx, sy) !== 'alarmSwitch') continue;
-    const mx = (gx + sx) / 2 + 0.5;
-    const my = (gy + sy) / 2 + 0.5;
-    if (Math.hypot(pos.x - mx, pos.y - my) <= USE_RANGE) {
-      near = true;
-      break;
-    }
+    d = Math.min(d, Math.hypot(pos.x - ((gx + sx) / 2 + 0.5), pos.y - ((gy + sy) / 2 + 0.5)));
   }
-  return near && lineOfSight(world, pos, goal);
+  if (d > ENEMY_SWITCH_REACH) return false;
+  if (d > USE_RANGE && !tileTaken(world, gx, gy, self)) return false;
+  return lineOfSight(world, pos, goal);
 }
 
 /**
