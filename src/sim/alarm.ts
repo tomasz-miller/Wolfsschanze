@@ -4,7 +4,14 @@ import type { ParsedLevel } from '../level/parse';
 import { findPath } from './ai/pathfind';
 import { lineOfSight } from './ai/perception';
 import { isOnDuty, setState } from './ai/state';
-import { ALARM_SWITCH_MAX_PATH, BURST_SHOTS, BURST_WINDOW, ENEMY_SWITCH_REACH, USE_RANGE } from './tuning';
+import {
+  ALARM_SWITCH_MAX_PATH,
+  ALARM_TOUCH_DIST,
+  ALARM_TOUCH_REACH,
+  BURST_SHOTS,
+  BURST_WINDOW,
+  ENEMY_SWITCH_REACH,
+} from './tuning';
 import type { Enemy, World } from './types';
 
 /**
@@ -89,29 +96,66 @@ function tileTaken(world: World, tx: number, ty: number, self: Enemy | undefined
   );
 }
 
-/**
- * True if enemy `self` at `pos`, running to `goal` (the centre of a tile in front of an alarm switch), can work the
- * switch: it is close enough to the midpoint of the face between `goal`'s tile and a 4-adjacent alarmSwitch tile, and
- * has grid line of sight to `goal`, so no reach through a wall corner. Close enough is USE_RANGE (the player's reach),
- * or ENEMY_SWITCH_REACH while another actor (the player or a living enemy other than `self`) has its centre on the goal
- * tile, so an enemy parked there does not make the switch useless.
- */
-export function reachesAlarmSwitch(world: World, pos: Vec2, goal: Vec2, self?: Enemy): boolean {
+/** The 4-neighbours of a tile, in the fixed order east, south, west, north. */
+const SIDES = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+] as const;
+
+/** Distance from `pos` to the nearest midpoint of a face between `goal`'s tile and a 4-adjacent alarmSwitch tile. */
+function switchFaceDist(world: World, pos: Vec2, goal: Vec2): number {
   const gx = Math.floor(goal.x);
   const gy = Math.floor(goal.y);
   let d = Infinity;
-  for (const [sx, sy] of [
-    [gx + 1, gy],
-    [gx, gy + 1],
-    [gx - 1, gy],
-    [gx, gy - 1],
-  ] as const) {
-    if (world.grid.tile(sx, sy) !== 'alarmSwitch') continue;
-    d = Math.min(d, Math.hypot(pos.x - ((gx + sx) / 2 + 0.5), pos.y - ((gy + sy) / 2 + 0.5)));
+  for (const [nx, ny] of SIDES) {
+    if (world.grid.tile(gx + nx, gy + ny) !== 'alarmSwitch') continue;
+    d = Math.min(d, Math.hypot(pos.x - (gx + 0.5 + nx / 2), pos.y - (gy + 0.5 + ny / 2)));
   }
+  return d;
+}
+
+export interface AlarmTouch {
+  /** Point on the switch face's centre line, ALARM_TOUCH_DIST in front of the face. */
+  pos: Vec2;
+  /** Facing into the switch tile (the face normal pointing away from the goal tile). */
+  angle: number;
+}
+
+/**
+ * Where a runner bound for `goal` (the centre of a tile in front of an alarm switch) stands to work the switch: on the
+ * centre line of the face towards the first alarmSwitch neighbour (east, south, west, north), ALARM_TOUCH_DIST from it.
+ * Undefined when no 4-neighbour of `goal`'s tile is an alarm switch.
+ */
+export function alarmTouch(world: World, goal: Vec2): AlarmTouch | undefined {
+  const gx = Math.floor(goal.x);
+  const gy = Math.floor(goal.y);
+  for (const [nx, ny] of SIDES) {
+    if (world.grid.tile(gx + nx, gy + ny) !== 'alarmSwitch') continue;
+    const k = 0.5 - ALARM_TOUCH_DIST;
+    return { pos: { x: gx + 0.5 + nx * k, y: gy + 0.5 + ny * k }, angle: Math.atan2(ny, nx) };
+  }
+  return undefined;
+}
+
+/**
+ * True if enemy `self` at `pos`, running to `goal` (the centre of a tile in front of an alarm switch), can work the
+ * switch: it is close enough to the midpoint of the face between `goal`'s tile and a 4-adjacent alarmSwitch tile, and
+ * has grid line of sight to `goal`, so no reach through a wall corner. Close enough is ALARM_TOUCH_REACH (the runner
+ * walks right up to the switch, see alarmTouch), or ENEMY_SWITCH_REACH while another actor (the player or a living
+ * enemy other than `self`) has its centre on the goal tile, so an enemy parked there does not make the switch useless.
+ */
+export function reachesAlarmSwitch(world: World, pos: Vec2, goal: Vec2, self?: Enemy): boolean {
+  const d = switchFaceDist(world, pos, goal);
   if (d > ENEMY_SWITCH_REACH) return false;
-  if (d > USE_RANGE && !tileTaken(world, gx, gy, self)) return false;
+  if (d > ALARM_TOUCH_REACH && !tileTaken(world, Math.floor(goal.x), Math.floor(goal.y), self)) return false;
   return lineOfSight(world, pos, goal);
+}
+
+/** True if `pos` is within ALARM_TOUCH_REACH of a face of the alarm switch in front of `goal` (no other checks). */
+export function touchesAlarmSwitch(world: World, pos: Vec2, goal: Vec2): boolean {
+  return switchFaceDist(world, pos, goal) <= ALARM_TOUCH_REACH;
 }
 
 /**

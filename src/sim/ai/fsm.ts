@@ -1,7 +1,7 @@
 import { DT } from '../../core/fixedStep';
 import { angleTo, normAngle } from '../../core/math';
 import type { Vec2 } from '../../core/math';
-import { LEN_EPS, alarmRoute, reachesAlarmSwitch, triggerAlarm } from '../alarm';
+import { LEN_EPS, alarmRoute, alarmTouch, reachesAlarmSwitch, touchesAlarmSwitch, triggerAlarm } from '../alarm';
 import type { AlarmRoute } from '../alarm';
 import { doorAt, isPassable, openDoor } from '../doors';
 import { flood } from '../flood';
@@ -369,19 +369,25 @@ function chase(world: World, e: Enemy): void {
   if (advance(world, e, goal) && !sees) setState(e, 'search');
 }
 
-/** The runner works the switch: the alarm goes on and it chases. */
-function arriveAtSwitch(world: World, e: Enemy): void {
+/**
+ * The runner works the switch: the alarm goes on and it chases. A runner that walked right up to the switch (within
+ * ALARM_TOUCH_REACH of the face) faces it first, so it is seen turned to the switch on the tick the alarm goes on.
+ */
+function arriveAtSwitch(world: World, e: Enemy, goal: Vec2): void {
+  const touch = alarmTouch(world, goal);
+  if (touch && touchesAlarmSwitch(world, e.pos, goal)) e.angle = touch.angle;
   triggerAlarm(world);
   startChase(e);
 }
 
 /**
  * runToAlarm tick (R13c): follow the path to the tile in front of the switch (`runTo`) without attacking, opening
- * unlocked doors on the way. It arrives as soon as it can reach the switch (reachesAlarmSwitch: within USE_RANGE of the
- * switch face, ENEMY_SWITCH_REACH while another actor stands on the goal tile), checked before and after this tick's
- * move and before any give-up, so an enemy parked on the goal tile does not stop it. On arrival the alarm goes on and
- * the runner chases. A runner whose path is gone and cannot be planned again, that is stuck behind another enemy, or
- * that the player blocks bodily, gives up and chases.
+ * unlocked doors on the way. Once on that tile with its path walked out, it goes on straight to the touch point
+ * (alarmTouch: on the switch face's centre line, ALARM_TOUCH_DIST from it). It arrives as soon as it can reach the
+ * switch (reachesAlarmSwitch: within ALARM_TOUCH_REACH of the switch face, ENEMY_SWITCH_REACH while another actor
+ * stands on the goal tile), checked before and after this tick's move and before any give-up, so an enemy parked on
+ * the goal tile does not stop it. On arrival the alarm goes on and the runner chases. A runner whose path is gone and
+ * cannot be planned again, that is stuck behind another enemy, or that the player blocks bodily, gives up and chases.
  */
 function runToAlarm(world: World, e: Enemy): void {
   const goal = e.runTo;
@@ -390,10 +396,14 @@ function runToAlarm(world: World, e: Enemy): void {
     return;
   }
   if (reachesAlarmSwitch(world, e.pos, goal, e)) {
-    arriveAtSwitch(world, e);
+    arriveAtSwitch(world, e, goal);
     return;
   }
-  if (e.path.length === 0 && e.giveWay === 0) {
+  const touch = e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, goal) ? alarmTouch(world, goal) : undefined;
+  if (touch) {
+    // On the goal tile: walk past its centre straight up to the switch.
+    e.path = [{ ...touch.pos }];
+  } else if (e.path.length === 0 && e.giveWay === 0) {
     if (e.repath > 0) return;
     e.repath = REPATH_INTERVAL;
     const path = findPath(world, e.pos, goal);
@@ -405,7 +415,7 @@ function runToAlarm(world: World, e: Enemy): void {
   }
   const stuck = advance(world, e, goal);
   if (reachesAlarmSwitch(world, e.pos, goal, e)) {
-    arriveAtSwitch(world, e);
+    arriveAtSwitch(world, e, goal);
     return;
   }
   if (stuck) {
