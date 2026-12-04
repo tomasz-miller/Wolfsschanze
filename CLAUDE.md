@@ -61,16 +61,18 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 **Levels.**
 - A level is a text grid (legend in `level/parse.ts`: `# W S D B I P E A .`) plus an object list: lights, enemies, pickups and so on. TEST_LEVEL has an alarm switch `A` in the left room's west wall, about 4.4 tiles from the left-room guard.
 - `Grid` copies the tiles, so the parsed level is never mutated. A restart can reuse the same `ParsedLevel`, and the renderer's bake cache is keyed by that object.
-- `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`.
+- `level/validate.ts` enforces: `NO_EXIT`, `EXIT_UNREACHABLE`, `KEY_BEHIND_OWN_DOOR`, `SECRET_UNREACHABLE`, `BOSS_ARENA_INVALID`, `PATROL_UNREACHABLE`, `DOOR_NOT_FRAMED`, `LIGHT_NOT_ON_WALL`.
+- Every lamp is wall-mounted: a light sits in an empty tile at most `LIGHT_MOUNT_MAX` = 0.2 tiles from the face of a solid tile (wall, elevator, alarmSwitch, pushwall; never a door). `level/lightMount.ts` finds that face; TEST_LEVEL lamps hang 0.12 off their wall.
 
 **Renderer (`src/render`).** A CPU raycaster into a 320×200 float framebuffer: 160 view rows plus 40 HUD rows. `renderView` runs in this fixed order:
 
 1. `drawWorldGeometry`: walls, floor and ceiling, shaded by `makeShade`.
 2. `drawSprites`.
-3. `applyFogPass`: fog plus light scatter.
-4. `drawLampGlows`.
-5. `postProcess`: tonemap → gamma LUT → Bayer 4×4 → quantise to 20 levels → pack ABGR. There is **no sRGB encode**, by decision R8f.
-6. `drawCrosshair` (only when `renderView` gets a `crosshair` input; `CanvasRenderer.crosshair` toggles it): blended straight into the packed `fb.out`, so it is never fogged, tonemapped or dithered and sits over the weapon.
+3. `drawLampFixtures`: the hardware of every wall-mounted lamp.
+4. `applyFogPass`: fog plus light scatter.
+5. `drawLampGlows`.
+6. `postProcess`: tonemap → gamma LUT → Bayer 4×4 → quantise to 20 levels → pack ABGR. There is **no sRGB encode**, by decision R8f.
+7. `drawCrosshair` (only when `renderView` gets a `crosshair` input; `CanvasRenderer.crosshair` toggles it): blended straight into the packed `fb.out`, so it is never fogged, tonemapped or dithered and sits over the weapon.
 
 Things that are easy to break:
 
@@ -81,8 +83,15 @@ Things that are easy to break:
 - **Lighting** (`bake.ts`, `lighting.ts`).
   - Per-lamp visibility is baked at load: floor at SUB = 4, walls at 8 samples per face, indexed by `lightsByTile`.
   - Door jambs see only lamps on their own side of the door plane. A solid face with no bake entry gets ambient only.
+  - Wall Lambert uses the full 3D direction to the lamp, so a lamp 0.12 off its own wall makes a pool of light around itself, not a floor-to-ceiling stripe.
   - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps go off and the red alarm-only lamps pulse at 0.5 Hz.
   - `NOIR` holds the look constants.
+- **Lamp fixtures** (`render/fixtures.ts`).
+  - Warm lamp (z 0.9): wall plate, arm, bare bulb under a stepped shade. Red lamp (z 0.6): base plate, collar, glass dome with guard bars (bars only within about 2.5 tiles).
+  - Built from flat quads with vertical edges: world-space ones for the plate and arm, so the arm visibly leaves the wall from the side, and camera-facing boards for bulb, shade and guard, sized in wall heights on screen (a tile is 1.5 times wider than high in the framebuffer).
+  - The bulb glass sits exactly at the light position, where `drawLampGlows` draws the core and halo. Glass is emissive when on and dim when off or broken; metal takes the floor light at the lamp, capped so it stays a dark shape.
+  - Depth-tested per column against `fb.depth` and per pixel against `fb.spriteDepth`; writes `fb.pixDist` and `fb.spriteDepth`. Shade and guard report a depth `FIXTURE_COVER` nearer than the bulb, which hides the glow behind them; glass reports a depth just behind it.
+  - A lamp with no mount (possible only in an unvalidated level) gets no fixture, only the glow.
 - **Sprites** (`render/sprites.ts`).
   - Projection uses exactly the wall maths, so feet sit on the floor line (there is a test for this).
   - Lit by the floor light at the feet, clamped to at least `NOIR.minSprite`.

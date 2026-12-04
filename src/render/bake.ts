@@ -1,3 +1,5 @@
+import { lightMount } from '../level/lightMount';
+import type { LightMount } from '../level/lightMount';
 import type { ParsedLevel } from '../level/parse';
 
 /** Lights further than this (in tiles) never contribute to a pixel. */
@@ -17,6 +19,10 @@ export interface BakedLight {
   alarmOnly: boolean;
   mode: 'steady' | 'flicker' | 'broken';
   power: number;
+  /** A red emergency lamp (glass dome) rather than a warm bulb under a shade. */
+  red?: boolean;
+  /** The wall face the lamp hangs on; null or absent for a free-standing lamp, which gets no fixture. */
+  mount?: LightMount | null;
 }
 
 export interface Baked {
@@ -82,6 +88,8 @@ export function bakeLighting(level: ParsedLevel): Baked {
       alarmOnly: o.alarmOnly === true,
       mode: o.mode,
       power: p.power,
+      red: o.color === 'red',
+      mount: lightMount(level, o.x, o.y),
     });
   }
   const nL = lights.length;

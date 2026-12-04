@@ -94,8 +94,10 @@ const NO_LIGHTS = new Uint16Array(0);
 
 /**
  * Per-frame shader: ambient + baked-visibility lamps (+ unshadowed dynamic lights).
- * Walls get Lambert and a per-face visibility sample, floor/ceiling the SUB-cell map.
- * The returned function caches per-column wall light contributions (calls of one wall column share wx, wy, n).
+ * Walls get Lambert against the full 3D direction to the lamp (so a lamp hanging close to its own wall makes a
+ * pool of light around itself, not a floor-to-ceiling stripe) and a per-face visibility sample; floor/ceiling use
+ * the SUB-cell map.
+ * The returned function caches the per-column part of the wall light (calls of one wall column share wx, wy, n).
  */
 export function makeShade(world: World, baked: Baked, dyn: readonly DynLight[], timeSec: number): ShadeFn {
   const { lights, floorVis, wallVis, lightsByTile } = baked;
@@ -188,14 +190,12 @@ export function makeShade(world: World, baked: Baked, dyn: readonly DynLight[], 
             if (wv !== undefined && ((wv[k]! >> s) & 1) === 0) continue;
             const ldx = lx[k]! - px;
             const ldy = ly[k]! - py;
-            const d = Math.sqrt(ldx * ldx + ldy * ldy) || 1e-3;
-            const lam = (ldx * nx + ldy * ny) / d;
-            if (lam <= 0) continue;
-            const ex = lx[k]! - wx;
-            const ey = ly[k]! - wy;
+            // Distance of the lamp in front of the face: the Lambert numerator (the height difference is added per pixel).
+            const front = ldx * nx + ldy * ny;
+            if (front <= 0) continue;
             cK[cN] = k;
-            cW[cN] = lam;
-            cD2[cN] = ex * ex + ey * ey;
+            cW[cN] = front;
+            cD2[cN] = ldx * ldx + ldy * ldy;
             cN++;
           }
         }
@@ -203,7 +203,8 @@ export function makeShade(world: World, baked: Baked, dyn: readonly DynLight[], 
       for (let j = 0; j < cN; j++) {
         const k = cK[j]!;
         const dz = lz[k]! - wz;
-        const a = cW[j]! / (1 + K * (cD2[j]! + dz * dz));
+        const d2 = cD2[j]! + dz * dz;
+        const a = cW[j]! / (Math.sqrt(d2) * (1 + K * d2));
         r += lr[k]! * a;
         g += lg[k]! * a;
         b += lb[k]! * a;

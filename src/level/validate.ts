@@ -1,3 +1,4 @@
+import { LIGHT_MOUNT_MAX, lightMount } from './lightMount';
 import type { ParsedLevel } from './parse';
 import type { Tile } from './types';
 
@@ -9,7 +10,8 @@ export interface ValidationIssue {
     | 'NO_EXIT'
     | 'BOSS_ARENA_INVALID'
     | 'PATROL_UNREACHABLE'
-    | 'DOOR_NOT_FRAMED';
+    | 'DOOR_NOT_FRAMED'
+    | 'LIGHT_NOT_ON_WALL';
   message: string;
   x?: number;
   y?: number;
@@ -203,6 +205,17 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
         y,
       });
     }
+  }
+
+  // Every lamp hangs on a wall: no free-standing lights.
+  for (const o of source.objects) {
+    if (o.type !== 'light' || lightMount(level, o.x, o.y)) continue;
+    issues.push({
+      code: 'LIGHT_NOT_ON_WALL',
+      message: `Light must sit in an empty tile within ${LIGHT_MOUNT_MAX} tiles of a solid wall face`,
+      x: tileOf(o.x),
+      y: tileOf(o.y),
+    });
   }
 
   return issues;

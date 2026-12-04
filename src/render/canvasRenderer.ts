@@ -7,6 +7,7 @@ import { bakeLighting } from './bake';
 import type { Baked } from './bake';
 import { drawCrosshair } from './crosshair';
 import type { HitMark } from './crosshair';
+import { drawLampFixtures } from './fixtures';
 import { HUD_H, SCREEN_H, SCREEN_W, VIEW_H, createFramebuffer } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { applyFogPass, drawLampGlows, frameLights, makeShade, scatterLights } from './lighting';
@@ -34,7 +35,7 @@ export interface CrosshairInput {
 }
 
 /**
- * The world part of a frame: geometry+shading -> sprites -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
+ * The world part of a frame: geometry+shading -> sprites -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
  * -> crosshair (view rows only). Without `weapon` no weapon is drawn; without `crosshair` no crosshair.
  */
 export function renderView(
@@ -55,6 +56,7 @@ export function renderView(
   const sampleLight = floorLightSampler(shade);
   drawSprites(fb, enemySpriteDraws(world, cam, art), cam, sampleLight);
   const frame = frameLights(world, baked, timeSec);
+  drawLampFixtures(fb, cam, baked.lights, frame, sampleLight);
   applyFogPass(fb, cam, scatterLights(cam, baked, frame, world.level.width));
   drawLampGlows(fb, cam, frame);
   if (weapon) {

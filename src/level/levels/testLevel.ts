@@ -31,19 +31,20 @@ export const TEST_LEVEL: LevelSource = {
       ],
     },
     { type: 'enemy', kind: 'guard', x: 14.5, y: 6.5, facing: 'N' },
-    // Left room.
-    { type: 'light', x: 2.5, y: 1.5, color: 'warm', mode: 'steady' },
-    { type: 'light', x: 5.5, y: 3.5, color: 'warm', mode: 'steady' },
-    { type: 'light', x: 6.5, y: 1.5, color: 'red', mode: 'steady', alarmOnly: true },
-    // Corridor.
-    { type: 'light', x: 9.5, y: 2.5, color: 'warm', mode: 'flicker' },
-    { type: 'light', x: 11.5, y: 2.5, color: 'red', mode: 'steady', alarmOnly: true },
-    // Right room.
-    { type: 'light', x: 14.5, y: 1.5, color: 'warm', mode: 'steady' },
-    { type: 'light', x: 17.5, y: 3.5, color: 'warm', mode: 'steady' },
-    { type: 'light', x: 13.5, y: 3.5, color: 'red', mode: 'steady', alarmOnly: true },
-    // Secret room: a shot-out lamp.
-    { type: 'light', x: 15.5, y: 5.5, color: 'warm', mode: 'broken' },
+    // Every lamp hangs 0.12 off a wall face (LIGHT_NOT_ON_WALL).
+    // Left room: north wall, south wall, and a red lamp on the east wall beside the door.
+    { type: 'light', x: 2.5, y: 1.12, color: 'warm', mode: 'steady' },
+    { type: 'light', x: 5.5, y: 3.88, color: 'warm', mode: 'steady' },
+    { type: 'light', x: 6.88, y: 1.5, color: 'red', mode: 'steady', alarmOnly: true },
+    // Corridor: warm on the north wall, red on the south wall.
+    { type: 'light', x: 9.5, y: 2.12, color: 'warm', mode: 'flicker' },
+    { type: 'light', x: 11.5, y: 2.88, color: 'red', mode: 'steady', alarmOnly: true },
+    // Right room: north wall, south wall, and a red lamp on the west wall beside the door.
+    { type: 'light', x: 14.5, y: 1.12, color: 'warm', mode: 'steady' },
+    { type: 'light', x: 17.5, y: 3.88, color: 'warm', mode: 'steady' },
+    { type: 'light', x: 13.12, y: 3.5, color: 'red', mode: 'steady', alarmOnly: true },
+    // Secret room: a shot-out lamp on the east wall.
+    { type: 'light', x: 16.88, y: 5.5, color: 'warm', mode: 'broken' },
   ],
   player: { x: 3.5, y: 2.5, facing: 'E' },
 };
