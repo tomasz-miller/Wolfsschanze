@@ -2,7 +2,7 @@ import { FP_FULLBRIGHT } from '../art/fpWeapons';
 import type { FpWeaponArt } from '../art/fpWeapons';
 import { PALETTE } from '../art/palette';
 import type { Sprite } from '../art/paperdoll';
-import type { World } from '../sim/types';
+import type { WeaponId, World } from '../sim/types';
 import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { NOIR } from './lighting';
@@ -71,10 +71,18 @@ export function isFireFrame(world: World): boolean {
 }
 
 /**
+ * The frame of a weapon to show `since` ticks after its last attack: the fire frame (flash and full recoil) for the
+ * first half of the fire window, then the recovery frame if the weapon has one, otherwise the fire frame throughout.
+ */
+export function fireWindowFrame(frames: FpWeaponArt[WeaponId], since: number): Sprite {
+  return since > FIRE_FRAME_TICKS / 2 && frames.recover ? frames.recover : frames.fire;
+}
+
+/**
  * Draws the current weapon bottom-centred in the view rows, scaled by FP_SCALE, after fog and glows so it is never
- * fogged. Idle and fire frames share the placement, so recoil is drawn in the sprite; the firearm art relies on this
+ * fogged. All frames share the placement, so recoil is drawn in the sprite; the firearm art relies on this
  * placement to point its barrel at the crosshair (see AIM_X/AIM_Y in art/fpWeapons.ts). Lit by `light` (the floor
- * light at the player, kept within NOIR.minSprite..WEAPON_LIGHT_MAX, a bit brighter on firearm fire frames);
+ * light at the player, kept within NOIR.minSprite..WEAPON_LIGHT_MAX, a bit brighter on a firearm's flash frame);
  * muzzle-flash colours are unlit and emitted at FLASH_GAIN.
  */
 export function drawWeaponView(
@@ -85,10 +93,11 @@ export function drawWeaponView(
   bob: { dx: number; dy: number },
 ): void {
   const fire = isFireFrame(world);
-  // During the fire frame show the weapon that attacked (the last bullet already switched `current` to the knife).
+  // During the fire window show the weapon that attacked (the last bullet already switched `current` to the knife).
   const id = fire ? world.player.lastShotWeapon : world.player.current;
-  const sprite: Sprite = fire ? art[id].fire : art[id].idle;
-  const boost = fire && id !== 'knife';
+  const sprite: Sprite = fire ? fireWindowFrame(art[id], world.tick - world.player.lastShotTick) : art[id].idle;
+  // Only the flash frame is lit by the flash.
+  const boost = fire && sprite === art[id].fire && id !== 'knife';
   const peak = Math.max(light[0], light[1], light[2]);
   const k = peak > WEAPON_LIGHT_MAX ? WEAPON_LIGHT_MAX / peak : 1;
   const lit = light.map((l) => {

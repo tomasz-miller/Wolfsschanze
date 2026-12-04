@@ -173,10 +173,12 @@ export function showSpriteSheet(): void {
 
   const fp = buildFpWeapons();
   const fpFrames = (): HTMLElement[] =>
-    (['knife', 'pistol', 'lmg', 'hmg'] as const).flatMap((id) => [
-      figure(fp[id].idle, `${id} idle`),
-      figure(fp[id].fire, `${id} ${id === 'knife' ? 'stab' : 'fire'}`),
-    ]);
+    (['knife', 'pistol', 'lmg', 'hmg'] as const).flatMap((id) => {
+      const { idle, fire, recover } = fp[id];
+      const frames = [figure(idle, `${id} idle`), figure(fire, `${id} ${id === 'knife' ? 'stab' : 'fire'}`)];
+      if (recover) frames.push(figure(recover, `${id} recover`));
+      return frames;
+    });
   const size = `${fp.pistol.idle.w}x${fp.pistol.idle.h}`;
   root.append(heading(`First-person weapons, ${size}, x${ZOOM}`));
   for (const bg of BACKGROUNDS) root.append(row(bg.name, bg.css, fpFrames()));
