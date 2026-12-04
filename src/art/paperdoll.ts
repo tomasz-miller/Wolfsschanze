@@ -49,7 +49,7 @@ export type ExtraColorKey =
 
 /**
  * What the figure carries, which also decides its poses:
- * - `guard`: a pistol in one hand, held up at the shoulder, and a holster on the belt;
+ * - `guard`: a pistol in one hand at the low ready, and a holster on the belt;
  * - `soldier`: a heavier man with a long machine gun across the body in both hands, ammunition belts round the neck,
  *   a pack with a bedroll, and a band round the helmet cover.
  */
@@ -561,14 +561,17 @@ function holster(u: Canvas, t: Tones, x: number, y: number): void {
 }
 
 /**
- * Pistol held upright in a fist whose top left corner is (hx, hy): a short, thick slide pointing up, blunt at the
- * muzzle, the trigger guard on the side given by `guard` (+1 = screen-right). Dark metal with one glint, so it does
- * not read as a blade.
+ * Pistol at the low ready, seen from the front or back: it hangs from a fist whose top left corner is (hx, hy), angled
+ * down and out to the side given by `dir` (-1 = screen-left). The top of the slide carries a light row so the gun
+ * still reads in the dark.
  */
-function pistolUp(g: Canvas, t: Tones, hx: number, hy: number, guard: 1 | -1): void {
-  const key = { m: t.m, L: t.mL, D: t.mD, S: t.mD };
-  if (guard === 1) g.map(hx - 1, hy - 7, PISTOL_ROWS, key);
-  else g.map(hx - 2, hy - 7, PISTOL_ROWS.map((r) => [...r.padEnd(6)].reverse().join('')), key);
+function pistolLow(g: Canvas, t: Tones, hx: number, hy: number, dir: 1 | -1): void {
+  const x0 = dir === -1 ? hx - 1 : hx + 3;
+  g.limb(x0, hy + 3, x0 + 4 * dir, hy + 6, 2, t.m);
+  g.line(x0, hy + 2, x0 + 4 * dir, hy + 5, t.mL);
+  g.set(x0 + 5 * dir, hy + 6, t.mD); // muzzle
+  g.set(x0 + 4 * dir - (dir === -1 ? 1 : 0), hy + 6, t.mD);
+  g.set(x0 + dir, hy + 5, t.mD); // trigger guard
 }
 
 const PISTOL_ROWS: readonly string[] = ['  SS ', ' mmD ', ' LmD ', ' mmD ', ' mmDD', ' mmD D', ' DDDD'];
@@ -658,12 +661,12 @@ function frontUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
       f.limb(8 - b, 28, 13, 27, 3, t.uL);
       hand(f, t, 12, 26);
       f.rect(6 - b, 22, 1, 7, t.uL);
-      f.limb(24 + b, 22, 27 + b, 25, 4, t.u);
+      f.limb(24 + b, 22, 26 + b, 25, 4, t.u);
       f.rect(24 + b, 21, 4, 1, t.uL);
-      hand(f, t, 27 + b, 23);
-      f.rect(30 + b, 24, 2, 14, t.m); // dropped gun, barrel down
-      f.rect(30 + b, 24, 1, 14, t.mL);
-      f.rect(30 + b, 24, 2, 5, t.woodD);
+      hand(f, t, 26 + b, 23);
+      f.rect(29 + b, 25, 2, 13, t.m); // dropped gun, barrel down
+      f.rect(29 + b, 25, 1, 13, t.mL);
+      f.rect(29 + b, 25, 2, 5, t.woodD);
       putHead(u, t, 'front', true);
     } else {
       // aim / fire: hunched behind the gun, muzzle straight at the viewer
@@ -690,19 +693,19 @@ function frontUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
   };
   if (arms === 'ready') {
     putHead(u, t, 'front', false);
-    upperArms(u, t, 6, 27, 26, 27);
+    upperArms(u, t, 6, 26, 26, 27);
     offArm();
-    f.limb(5, 27, 4, 23, 3, t.uL); // forearm folded up, pistol at the shoulder
-    f.rect(3, 22, 3, 1, t.uD);
-    hand(f, t, 3, 19);
-    pistolUp(f, t, 3, 19, 1);
+    f.limb(6, 27, 8, 27, 3, t.uL); // low ready: forearm forward at the belt, pistol angled down
+    f.rect(7, 25, 1, 3, t.uD);
+    pistolLow(f, t, 8, 26, -1);
+    hand(f, t, 8, 26);
   } else if (arms === 'pain') {
     // the free hand clutches the ribs, the gun arm drops low beside the body
     f.limb(24, 22, 25, 28, 4, t.u);
     f.limb(24, 28, 19, 27, 3, t.u);
     f.rect(26, 22, 1, 7, t.uD);
     hand(f, t, 17, 26);
-    f.limb(8, 22, 5, 28, 4, t.u); // knocked down and out, never raised
+    f.limb(8, 22, 5, 28, 4, t.u); // knocked down and out
     f.rect(3, 23, 1, 6, t.uL);
     hand(f, t, 3, 30);
     pistolDown(f, t, 3, 30);
@@ -713,10 +716,10 @@ function frontUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
     putHead(u, t, 'front', false, -1, 1);
     upperArms(u, t, 7, 25, 26, 27);
     offArm();
-    f.ellipse(9.5, 24, 3.5, 3.5, t.uL); // foreshortened sleeve
-    f.rect(7, 26, 5, 2, t.u);
+    f.ellipse(9.5, 26, 3.5, 3.5, t.uL); // foreshortened sleeve
+    f.rect(7, 28, 5, 2, t.u);
     // muzzle end of the slide with its bore, the fist wrapped round the grip below it
-    f.map(7, 18, ['  D  ', ' LmD ', ' LKD ', ' LKD ', ' mmD ', 'sLLLs', 'LLLLS', 'SdSdS', ' sss '], {
+    f.map(7, 20, ['  D  ', ' LmD ', ' LKD ', ' LKD ', ' mmD ', 'sLLLs', 'LLLLS', 'SdSdS', ' sss '], {
       L: t.mL,
       m: t.m,
       D: t.mD,
@@ -725,7 +728,7 @@ function frontUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
       S: t.s,
       d: t.sK,
     });
-    f.set(7, 22, t.mD); // trigger guard
+    f.set(7, 24, t.mD); // trigger guard
   }
   u.stamp(f, t.edge);
 }
@@ -743,8 +746,7 @@ function backUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
     u.line(8 - b, 29, 4 - b, 33, t.wood);
   }
   if (!soldier && !pain) {
-    hand(u, t, 26, 19); // gun hand in front of the shoulder, pistol showing above it
-    pistolUp(u, t, 26, 19, -1);
+    pistolLow(u, t, 21, 26, 1); // low ready in front of the body: only the muzzle shows past the elbow
   }
   torso(u, t);
   u.line(11, 21, 15, 29, t.belt); // Y-straps
@@ -772,8 +774,8 @@ function backUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
 
   if (pain) {
     const a = u.layer();
-    a.limb(8 - b, 22, 4, 17, 4, t.u);
-    hand(a, t, 2, 13);
+    a.limb(8 - b, 22, 4, 27, 4, t.u);
+    hand(a, t, 2, 29);
     a.limb(23 + b, 22, 27, 26, 4, t.u);
     hand(a, t, 26, 27);
     u.stamp(a, t.edge);
@@ -803,17 +805,17 @@ function gunSide(u: Canvas, t: Tones): void {
   g.rect(16, 28, 8, 3, t.m); // receiver
   g.rect(16, 28, 8, 1, t.mL);
   g.rect(16, 30, 8, 1, t.mD);
-  g.rect(24, 28, 8, 2, t.m); // barrel jacket
-  g.rect(24, 28, 8, 1, t.mL);
+  g.rect(24, 28, 7, 2, t.m); // barrel jacket
+  g.rect(24, 28, 7, 1, t.mL);
   for (let x = 25; x <= 29; x += 2) g.set(x, 29, t.mD);
-  g.rect(31, 27, 2, 4, t.mD); // flash hider
-  g.set(31, 27, t.mL);
+  g.rect(30, 27, 2, 4, t.mD); // flash hider
+  g.set(30, 27, t.mL);
   g.ellipse(20.5, 32.5, 2.6, 2.6, t.mD); // drum
   g.set(19, 31, t.m);
   g.set(20, 31, t.m);
   g.set(19, 32, t.m);
-  g.line(25, 30, 29, 31, t.mD); // folded bipod
-  g.set(29, 27, t.mD); // front sight
+  g.line(25, 30, 28, 31, t.mD); // folded bipod
+  g.set(28, 27, t.mD); // front sight
   u.stamp(g, t.edge);
 }
 
@@ -822,7 +824,7 @@ function sideUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
   const soldier = t.kit === 'soldier';
   const pain = arms === 'pain';
   // far arm (behind the torso)
-  if (pain) u.limb(13, 21, 9, 15, 3, t.uD);
+  if (pain) u.limb(13, 21, 10, 27, 3, t.uD);
   else if (soldier) u.limb(16, 23, 23, 28, 3, t.uD);
   else u.limb(15, 22, 13, 30, 3, t.uD);
   if (soldier) {
@@ -853,8 +855,8 @@ function sideUpper(u: Canvas, t: Tones, arms: Pose['arms']): void {
   const a = u.layer(); // near arm, hands and what they hold
   if (pain) {
     putHead(u, t, 'side', true);
-    a.limb(15, 21, 10, 16, 4, t.uL); // near arm thrown back, hand open
-    hand(a, t, 7, 12);
+    a.limb(15, 21, 10, 26, 4, t.uL); // near arm thrown back and down
+    hand(a, t, 7, 27);
   } else if (soldier) {
     putHead(u, t, 'side', false, 1, 0); // head thrust forward
     gunSide(u, t);
@@ -1062,7 +1064,7 @@ export function drawDoll(spec: DollSpec, pose: Pose, view: DollView): Sprite {
   if (pose.arms === 'fire' && view === 'front') {
     const flash = [t.f1, t.f2, t.f3] as const;
     if (t.kit === 'soldier') muzzleFlash(cv, flash, 14, 24, 1.5);
-    else muzzleFlash(cv, flash, 9.5, 21, 1.2);
+    else muzzleFlash(cv, flash, 9.5, 23, 1.2);
   }
   return { w: cv.w, h: cv.h, px: cv.px };
 }

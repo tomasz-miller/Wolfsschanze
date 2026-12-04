@@ -5,7 +5,7 @@ import type { Sprite, SpriteSet } from './paperdoll';
 /**
  * Ratzenhuber, the bunker commandant: a satirical caricature of a pompous staff officer. A fat man in a grey
  * greatcoat with crimson lapels, an oversized peaked cap, a monocle, a pencil moustache, black gloves and a pistol.
- * The cap badge is fictional: two crossed keys in a ring, drawn at this size as a brass saltire in a brass oval. No real insignia.
+ * The cap badge is fictional: an upright key (bow on top, bit at the bottom right) in a ring, all brass. No real insignia.
  */
 export const BOSS_W = 40;
 export const BOSS_H = 56;
@@ -61,11 +61,11 @@ const CAP_FRONT: readonly string[] = [
   '........GGGGGG',
   '.....GGGGGGGGGGGG',
   '...GGHHGGYYYYGGGGGd',
-  '.GGHHGGGYDDDDYGGGGGGd',
-  'GGHHGGGYDYDDYDYGGGGGdd',
-  'GGHGGGGYDDYYDDYGGGGGdd',
-  'GGGGGGGYDYDDYDYGGGGddd',
-  '.GGGGGGGYDDDDYGGGGGdd',
+  '.GGHHGGGYDYYDYGGGGGGd',
+  'GGHHGGGYDDYYDDYGGGGGdd',
+  'GGHGGGGYDDYDDDYGGGGGdd',
+  'GGGGGGGYDDYYDDYGGGGddd',
+  '.GGGGGGGYDYDDYGGGGGdd',
   '..GGGGGGGYYYYGGGGGdd',
   '...RRRRRRRRRRRRRRRr',
   '...rRRRRRRRRRRRRRrr',
@@ -215,14 +215,21 @@ function boots(cv: Canvas, liftL: number, liftR: number): void {
   boot(21, liftR);
 }
 
-const PISTOL_UP: readonly string[] = ['..oo', '.mmo', '.nmo', '.nmo', '.mmo', '.mmoo', '.mmo.o', '.oooo'];
+/** Pistol hanging muzzle-down (a hit arm). */
+const PISTOL_DOWN: readonly string[] = ['.oooo', '.mmo.o', '.mmoo', '.mmo', '.nmo', '.nmo', '.mmo', '..oo'];
 
-/** Upright pistol over a gloved fist whose top left corner is (hx, hy); `guard` = side of the trigger guard. */
-function pistolUp(cv: Canvas, hx: number, hy: number, guard: 1 | -1): void {
+/**
+ * Pistol at the low ready under a gloved fist whose top left corner is (hx, hy), angled down and out to `dir`
+ * (-1 = screen-left), with a light row along the top of the slide.
+ */
+function pistolLow(cv: Canvas, hx: number, hy: number, dir: 1 | -1): void {
+  const x0 = dir === -1 ? hx - 1 : hx + 4;
+  cv.limb(x0, hy + 4, x0 + 4 * dir, hy + 7, 3, K('m'));
+  cv.line(x0, hy + 2, x0 + 5 * dir, hy + 6, K('n'));
+  cv.rect(dir === -1 ? x0 - 6 : x0 + 5, hy + 7, 2, 2, K('o')); // muzzle
+  cv.set(x0 + dir, hy + 7, K('o')); // trigger guard
   cv.rect(hx, hy, 4, 4, K('K'));
   cv.rect(hx, hy, 4, 1, K('k'));
-  if (guard === 1) cv.map(hx - 1, hy - 8, PISTOL_UP, KEY);
-  else cv.map(hx - 1, hy - 8, PISTOL_UP.map((r) => [...r.padEnd(6)].reverse().join('')), KEY);
 }
 
 type FrontArms = 'ready' | 'aim' | 'pain' | 'hang';
@@ -263,11 +270,9 @@ function frontBody(cv: Canvas, arms: FrontArms): void {
   };
   if (arms === 'ready') {
     akimbo();
-    a.limb(9, 28, 6, 34, 5, K('G')); // pistol arm folded up
-    a.line(7, 27, 4, 33, K('H'));
-    a.limb(6, 34, 5, 30, 4, K('H'));
-    a.rect(3, 29, 5, 1, K('D'));
-    pistolUp(a, 3, 25, 1);
+    a.limb(9, 28, 7, 33, 5, K('G')); // low ready: forearm forward at the belt, pistol angled down
+    a.line(7, 27, 5, 32, K('H'));
+    pistolLow(a, 7, 34, -1);
   } else if (arms === 'aim') {
     akimbo();
     a.ellipse(10.5, 31, 4.5, 4.5, K('H')); // foreshortened sleeve, pistol straight at the viewer
@@ -280,11 +285,11 @@ function frontBody(cv: Canvas, arms: FrontArms): void {
     a.limb(33, 36, 26, 33, 4, K('d'));
     a.rect(22, 31, 4, 4, K('K'));
     a.rect(22, 31, 4, 1, K('k'));
-    a.limb(9, 28, 5, 35, 5, K('G')); // knocked down beside the belly, never raised
+    a.limb(9, 28, 5, 35, 5, K('G')); // knocked down beside the belly
     a.rect(2, 30, 1, 6, K('H'));
     a.rect(3, 38, 4, 4, K('K'));
     a.rect(3, 38, 4, 1, K('k'));
-    a.map(2, 42, [...PISTOL_UP].reverse(), KEY);
+    a.map(2, 42, PISTOL_DOWN, KEY);
   } else {
     a.limb(31, 28, 34, 38, 5, K('G')); // arms hanging
     a.rect(35, 30, 1, 9, K('d'));
@@ -301,7 +306,7 @@ function front(arms: FrontArms, liftL = 0, liftR = 0, sway = 0, pain = false): S
     boots(cv, liftL, liftR);
     const u = new Canvas(BOSS_W, BOSS_H);
     frontBody(u, arms);
-    headFront(u, pain ? 1 : 0, pain ? -1 : 0, pain ? FACE_PAIN : FACE_FRONT, pain ? [3, -2] : [0, 0]);
+    headFront(u, pain ? 1 : 0, pain ? 2 : 0, pain ? FACE_PAIN : FACE_FRONT, pain ? [3, -2] : [0, 0]);
     cv.blit(u, () => sway);
   });
 }
@@ -310,8 +315,8 @@ function back(liftL = 0, liftR = 0, sway = 0): Sprite {
   return sprite((cv) => {
     boots(cv, liftL, liftR);
     const u = new Canvas(BOSS_W, BOSS_H);
-    // the pistol hand shows above his right shoulder (screen-right)
-    pistolUp(u, 33, 25, -1);
+    // low ready in front of the body: only the muzzle shows past his right elbow (screen-right)
+    pistolLow(u, 29, 34, 1);
     coatBody(u);
     u.rect(13, 23, 14, 3, K('d')); // collar
     u.rect(13, 25, 14, 1, K('D'));
@@ -411,9 +416,9 @@ function deathStagger(): Sprite {
     boots(cv, 2, 0);
     const u = new Canvas(BOSS_W, BOSS_H);
     frontBody(u, 'pain');
-    headFront(u, 1, 0, FACE_PAIN, null);
+    headFront(u, 1, 2, FACE_PAIN, null);
     cv.blit(u, (y) => Math.round(Math.max(0, 48 - y) / 12));
-    looseCap(cv, 2, 0);
+    looseCap(cv, 3, 2);
   });
 }
 
@@ -456,7 +461,7 @@ function deathFall(): Sprite {
     cv.rect(13, 34, 4, 1, K('B')); // moustache
     cv.rect(13, 35, 3, 2, K('O')); // mouth open
     cv.rect(8, 35, 5, 2, K('s')); // roll of the neck
-    looseCap(cv, 0, 13);
+    looseCap(cv, 1, 13);
   });
 }
 
@@ -490,7 +495,7 @@ function deathLying(): Sprite {
     cv.rect(27, 53, 5, 2, K('o')); // pistol
     cv.set(27, 53, K('n'));
     const c = new Canvas(BOSS_W, BOSS_H);
-    c.map(0, 50, ['.GGGG', 'GGHGGG', 'RRRRRR', 'KKKKKKK'], KEY); // the cap, come to rest by his head
+    c.map(1, 50, ['.GGGG', 'GGHGGG', 'RRRRRR', 'KKKKKKK'], KEY); // the cap, come to rest by his head
     cv.stamp(c, K('D'));
     cv.rect(0, 0, BOSS_W, BOSS_H / 2, 0);
   });

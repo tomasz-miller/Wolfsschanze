@@ -80,7 +80,7 @@ const LEGS_REACH: Legs = [
   [[8, 14], [6, 17], [3, 19], [3, 21]],
   [[10, 14], [8, 18], [6, 20]],
   [[19, 14], [23, 17], [27, 18]],
-  [[21, 13], [25, 15], [29, 15]],
+  [[21, 13], [25, 15], [28, 15]],
 ];
 /** Gallop, gathered: all four paws under the belly. */
 const LEGS_GATHER: Legs = [
@@ -90,15 +90,25 @@ const LEGS_GATHER: Legs = [
   [[21, 13], [20, 18], [20, 21]],
 ];
 
+/** Going down: the body has dropped and the legs fold under it. */
+const LEGS_FOLD: Legs = [
+  [[8, 19], [11, 21]],
+  [[11, 19], [14, 20]],
+  [[19, 19], [22, 21]],
+  [[22, 18], [25, 20]],
+];
+
+/** `dy` lowers the body; the leg poses are given for a body one pixel left of where it is drawn. */
 function side(legs: Legs, dy = 0): Sprite {
+  const at = (pts: readonly Pt[]): Pt[] => pts.map(([x, y]) => [x + 1, y] as const);
   return sprite((cv) => {
-    leg(cv, legs[1], false);
-    leg(cv, legs[3], false);
-    cv.map(0, 1 + dy, SIDE_BODY, KEY);
-    cv.rect(6, 13 + dy, 5, 3, KEY.T!); // haunch
-    cv.rect(6, 15 + dy, 4, 1, KEY.t!);
-    leg(cv, legs[0], true);
-    leg(cv, legs[2], true);
+    leg(cv, at(legs[1]), false);
+    leg(cv, at(legs[3]), false);
+    cv.map(1, 1 + dy, SIDE_BODY, KEY);
+    cv.rect(7, 13 + dy, 5, 3, KEY.T!); // haunch
+    cv.rect(7, 15 + dy, 4, 1, KEY.t!);
+    leg(cv, at(legs[0]), true);
+    leg(cv, at(legs[2]), true);
   });
 }
 
@@ -231,30 +241,33 @@ function back(lift = 0): Sprite {
 // Bite and death
 // ---------------------------------------------------------------------------------------------
 
-/** The lunge: the head fills the frame, jaws wide open, forepaws thrown up beside it. No muzzle flash (R15a-3). */
+/**
+ * The lunge: head forward, separate fangs round a dark gape, forepaws reaching forward and down.
+ * No muzzle flash (R15a-3).
+ */
 const BITE: readonly string[] = [
-  '..........B..........B',
-  '..........BB........BB',
-  '..........BtB......BtB',
-  '..........BtBBBBBBBBtB',
-  '..........BBBTTTTTTBBB',
-  '..........TEEKTTTTKEET',
-  '.........TTTTBBBBBBTTTT',
-  '.........TBBBBBKKBBBBBT',
-  '........TBBWBBBBBBBBWBBT',
-  '........TBWWRRRRRRRRWWBT',
-  '........TBWRRRRRRRRRRWBT',
-  '.CCC....TBRRRPPPPPPRRRBT....CCC',
-  'CCCCC...TBRRRPPPPPPRRRBT...CCCCC',
-  'CTTTC...TBWRRPPPPPPRRWBT...CTTTC',
-  '.TTT.....BWWRPPPPPPRWWB.....TTT',
-  '.TTTT....BBWWWWWWWWWWBB....TTTT',
-  '..TTTT....BBBBBBBBBBBB....TTTT',
-  '...TTTT..CCCCCCCCCCCCCC..TTTT',
-  '....TTTTCCCCCCCCCCCCCCCCTTTT',
-  '.....TTTTCCCCCCCCCCCCCCTTTT',
-  '..........TTT.tttt.TTT',
-  '.........CCCC.tttt.CCCC',
+  '...........B........B',
+  '...........BB......BB',
+  '...........BtB....BtB',
+  '...........BtBBBBBBtB',
+  '...........BBBBTTBBBB',
+  '...........TEEKBBKEET',
+  '..........TTTBBBBBBTTT',
+  '..........TBBBBKKBBBBT',
+  '..........TBWBBBBBBWBT',
+  '..........TBWKWKKWKWBT',
+  '..........TBWKKKKKKWBT',
+  '...........BKKRRRRKKB',
+  '...........BKRRPPRRKB',
+  '...........BWKRPPRKWB',
+  '...........BWWKWWKWWB',
+  '............BBBBBBBB',
+  '.......TTT..tBBBBBBt..TTT',
+  '......TTTT.CCCCCCCCCC.TTTT',
+  '......TTTCCCCCCCCCCCCCCTTT',
+  '......TTT.TTCCCCCCTT.TTT',
+  '.....CCCC..TT.tt.TT..CCCC',
+  '.....CWCW..CC.tt.CC..WCWC',
 ];
 
 /** Lying on its side, head to screen-right, legs towards the viewer; the top row is row 14 of the frame. */
@@ -286,11 +299,11 @@ export function buildDog(): SpriteSet {
   return {
     views: {
       front: [front(HEAD_FRONT), front(HEAD_FRONT, 3, 0, 1), front(HEAD_FRONT, -3, 0, 1)],
-      side: [side(LEGS_STAND), side(LEGS_REACH, -1), side(LEGS_GATHER)],
+      side: [side(LEGS_STAND), side(LEGS_REACH), side(LEGS_GATHER, 1)],
       back: [back(), back(2), back(-2)],
     },
     shoot: [front(HEAD_SNARL, 0, 0, 0, 2), sprite((cv) => cv.map(0, 1, BITE, KEY))],
     pain: front(HEAD_PAIN, 3, -3, 1),
-    death: [front(HEAD_PAIN, 0, 2, 2, 4), side(LEGS_GATHER, 3), lying(false), lying(true)],
+    death: [front(HEAD_PAIN, 0, 2, 2, 4), side(LEGS_FOLD, 5), lying(false), lying(true)],
   };
 }

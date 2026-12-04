@@ -117,9 +117,9 @@ Things that are easy to break:
 **Art (`src/art`).**
 - Sprites are drawn in code from primitives and pixel maps onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent; the four enemy sets use 35.
 - `buildEnemyArt()` (`enemies.ts`) returns one `SpriteSet` per kind. Every set has the same shape: `views` front/side/back (frame 0 stands, the rest walk), `shoot` [aim, fire], `pain`, `death` (last = lying).
-  - Guard (`guard.ts`, 32×48) and soldier (`soldier.ts`, 36×48) come from the "paper doll" (`paperdoll.ts`), which is designed in a 32×48 box and centred in a wider frame; `DollSpec.kit` picks the kit and its poses. The guard holds a pistol upright at the shoulder and wears a holster. The soldier is broader, in a tan smock and banded helmet cover, with a long machine gun across the body, ammunition belts and a pack.
+  - Guard (`guard.ts`, 32×48) and soldier (`soldier.ts`, 36×48) come from the "paper doll" (`paperdoll.ts`), which is designed in a 32×48 box and centred in a wider frame; `DollSpec.kit` picks the kit and its poses. The guard holds a pistol at the low ready (forearm forward at the belt, pistol angled down, a light row on the slide so it reads in the dark) and wears a holster. The soldier is broader, in a tan smock and banded helmet cover, with a long machine gun across the body, ammunition belts and a pack.
   - Dog (`dog.ts`, 32×24) is drawn from pixel maps plus coded legs. Its `shoot` is [snarl, bite] and no dog frame uses `FLASH_INDICES`.
-  - Ratzenhuber (`ratzenhuber.ts`, 40×56) is drawn from pixel maps and primitives: greatcoat, crimson lapels, oversized cap, monocle. His cap badge is fictional (crossed keys in a ring, at this size a brass saltire in a brass oval). A pale saltire with dark quarters reads as a Balkenkreuz, so keep the badge one colour.
+  - Ratzenhuber (`ratzenhuber.ts`, 40×56) is drawn from pixel maps and primitives: greatcoat, crimson lapels, oversized cap, monocle. His cap badge is fictional: one upright key in a ring, all brass. An X or cross in a ring, or pale quarters round a dark cross, reads as real insignia at this size, so keep it a single key in one colour.
 - Only the fire frames of guard, soldier and boss carry `FLASH_INDICES` pixels, painted after the outline.
 - No image files and no generative-model images.
 

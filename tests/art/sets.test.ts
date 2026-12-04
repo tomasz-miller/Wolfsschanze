@@ -78,6 +78,15 @@ describe('enemy sprite sets', () => {
     }
   });
 
+  it('shoot, pain and the death stages before the last also stand or lie on the bottom row', () => {
+    for (const k of KINDS) {
+      const set = SETS[k];
+      for (const f of [...set.shoot, set.pain, ...set.death.slice(0, -1)]) {
+        expect(opaqueInRow(f, f.h - 1), k).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('walk frames differ from the standing frame', () => {
     for (const k of KINDS) {
       for (const v of VIEWS) {
@@ -112,13 +121,29 @@ describe('enemy sprite sets', () => {
   });
 
   it('the kinds are different drawings, not recoloured guards', () => {
-    const fronts = KINDS.map((k) => SETS[k].views.front[0]!);
-    for (let a = 0; a < fronts.length; a++) {
-      for (let b = a + 1; b < fronts.length; b++) {
-        const [fa, fb] = [fronts[a]!, fronts[b]!];
-        if (fa.w !== fb.w || fa.h !== fb.h) continue;
-        expect(fa.px.some((p, i) => p !== fb.px[i])).toBe(true);
+    // Compare the painted area of each standing frame, cropped to its bounding box, as opaque masks.
+    const mask = (sp: Sprite): string => {
+      let [x0, y0, x1, y1] = [sp.w, sp.h, -1, -1];
+      for (let y = 0; y < sp.h; y++) {
+        for (let x = 0; x < sp.w; x++) {
+          if (sp.px[y * sp.w + x] === 0) continue;
+          x0 = Math.min(x0, x);
+          x1 = Math.max(x1, x);
+          y0 = Math.min(y0, y);
+          y1 = Math.max(y1, y);
+        }
       }
+      const rows: string[] = [];
+      for (let y = y0; y <= y1; y++) {
+        let row = '';
+        for (let x = x0; x <= x1; x++) row += sp.px[y * sp.w + x] === 0 ? '.' : '#';
+        rows.push(row);
+      }
+      return rows.join('/');
+    };
+    for (const v of VIEWS) {
+      const masks = KINDS.map((k) => mask(SETS[k].views[v][0]!));
+      expect(new Set(masks).size, v).toBe(KINDS.length);
     }
     // The soldier's long gun makes its standing silhouette wider than the guard's.
     const width = (s: Sprite): number => {
