@@ -25,7 +25,7 @@ import {
 } from '../tuning';
 import type { Enemy, World } from '../types';
 import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
-import { findPath, isWalkable } from './pathfind';
+import { findPath, isDecorOnlyTile, isWalkable } from './pathfind';
 import { canSee, lineOfSight } from './perception';
 import { becomeAlerted, isOnDuty, setState, startChase } from './state';
 
@@ -172,7 +172,8 @@ function noteMove(e: Enemy, from: Vec2): void {
 /**
  * Walks one tick along `e.path` (or backs away while giving way), opening unlocked doors on the way and keeping track
  * of other enemies holding it up. `goal` is where the path leads, for the repath around a blocker. Returns true when
- * the enemy is stuck behind another enemy (see unblock).
+ * the enemy is stuck behind another enemy (see unblock), or when a decor footprint stops it short of a last node in a
+ * decor tile (the path is then walked out).
  */
 function advance(world: World, e: Enemy, goal: Vec2): boolean {
   const step = ENEMY_SPEED[e.kind] * DT;
@@ -222,6 +223,18 @@ function advance(world: World, e: Enemy, goal: Vec2): boolean {
     e.pos.x = node.x;
     e.pos.y = node.y;
     e.path.shift();
+  } else if (
+    e.path.length === 1 &&
+    blocker === undefined &&
+    dist(e.pos, from) < STALL_EPS &&
+    isDecorOnlyTile(world, nx, ny)
+  ) {
+    // The last node is the centre of a decor tile (a goal beside decor, see findPath) and the footprint has stopped
+    // the enemy: it has come as far as it can. Reported like a stuck walk, so a chase without sight searches and an
+    // alarm search starts wandering here instead of pressing against the decor and planning the same path again.
+    e.path.shift();
+    noteMove(e, from);
+    return true;
   }
   noteMove(e, from);
 

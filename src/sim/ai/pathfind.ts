@@ -51,6 +51,20 @@ function walkableTile(world: World, decor: Uint8Array, x: number, y: number): bo
   return false;
 }
 
+/**
+ * True if the tile is unwalkable for planning only because it holds solid decor: an empty, passable tile flagged in
+ * `decor`. The player can stand in such a tile beside the decor's footprint, so findPath accepts it as a goal.
+ */
+function decorOnlyTile(world: World, decor: Uint8Array, x: number, y: number): boolean {
+  return decor[y * world.grid.width + x] === 1 && world.grid.tile(x, y) === 'empty' && isPassable(world, x, y);
+}
+
+/** decorOnlyTile for a tile in the grid; anything outside the grid is not. */
+export function isDecorOnlyTile(world: World, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= world.grid.width || y >= world.grid.height) return false;
+  return decorOnlyTile(world, solidDecor(world.level), x, y);
+}
+
 /** Walkable for planning (see walkableTile); anything outside the grid is not. */
 export function isWalkable(world: World, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= world.grid.width || y >= world.grid.height) return false;
@@ -139,7 +153,8 @@ function octile(ax: number, ay: number, bx: number, by: number): number {
  *
  * Returns the tile centres to walk through, excluding the start tile and ending with the centre of the goal tile
  * (an empty array when both points share a tile), or null when the goal is not walkable or cannot be reached within
- * `maxNodes` node expansions.
+ * `maxNodes` node expansions. A goal tile blocked only by solid decor (isDecorOnlyTile) counts as walkable, as the
+ * goal only: the path ends at its centre, inside the footprint, so the follower stops at the footprint's face.
  */
 export function findPath(
   world: World,
@@ -172,7 +187,11 @@ export function findPath(
     }
     return v === 1;
   };
-  if (!walkable(gx, gy)) return null;
+  // A goal blocked only by solid decor is accepted (the follower stops at the footprint); it is never crossed on the way
+  // and never counts as walkable for the corner-cutting check.
+  const avoidedGoal = avoid !== undefined && avoid.x === gx && avoid.y === gy;
+  const decorGoal = !avoidedGoal && decorOnlyTile(world, decor, gx, gy);
+  if (!walkable(gx, gy) && !decorGoal) return null;
 
   const g = new Float64Array(n).fill(Infinity);
   const parent = new Int32Array(n).fill(-1);
@@ -195,7 +214,7 @@ export function findPath(
     for (const [ox, oy] of DIRS) {
       const nx = cx + ox;
       const ny = cy + oy;
-      if (!walkable(nx, ny)) continue;
+      if (!walkable(nx, ny) && !(decorGoal && nx === gx && ny === gy)) continue;
       const diagonal = ox !== 0 && oy !== 0;
       if (diagonal && !(walkable(cx + ox, cy) && walkable(cx, cy + oy))) continue;
       const ni = ny * width + nx;
