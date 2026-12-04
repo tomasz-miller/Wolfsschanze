@@ -1,6 +1,9 @@
 import type { LevelSource } from '../types';
 
-/** Development level: two rooms, a corridor with doors, a secret room, an exit, an alarm switch in the left room's west wall. */
+/**
+ * Development level: two rooms, a corridor with doors, a secret room, an exit, an alarm switch in the left room's west
+ * wall, and one pickup of each kind.
+ */
 export const TEST_LEVEL: LevelSource = {
   id: 'test',
   name: 'Test Level',
@@ -46,6 +49,17 @@ export const TEST_LEVEL: LevelSource = {
     { type: 'light', x: 13.12, y: 3.5, color: 'red', mode: 'steady', alarmOnly: true },
     // Secret room: a shot-out lamp on the east wall.
     { type: 'light', x: 16.88, y: 5.5, color: 'warm', mode: 'broken' },
+    // One pickup of each kind (R15b1-4), off the centre row so a straight walk east does not collect them by
+    // accident. Left room: medkit, ration and ammo along the south wall, the brass key in the north-east corner.
+    { type: 'pickup', kind: 'medkit', x: 2.5, y: 3.5 },
+    { type: 'pickup', kind: 'ration', x: 3.5, y: 3.5 },
+    { type: 'pickup', kind: 'ammo', x: 4.5, y: 3.5 },
+    { type: 'pickup', kind: 'brassKey', x: 6.5, y: 1.5 },
+    // Right room: the light machine gun by the door, the iron key near the elevator. No door needs the keys yet.
+    { type: 'pickup', kind: 'lmg', x: 13.5, y: 1.5 },
+    { type: 'pickup', kind: 'ironKey', x: 18.5, y: 3.5 },
+    // Secret room (dark): the heavy machine gun as the reward.
+    { type: 'pickup', kind: 'hmg', x: 15.5, y: 5.5 },
   ],
   player: { x: 3.5, y: 2.5, facing: 'E' },
 };

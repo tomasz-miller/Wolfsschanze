@@ -1,6 +1,9 @@
+import { ITEM_SIZE } from '../art/items';
+import type { ItemArt } from '../art/items';
 import { PALETTE } from '../art/palette';
 import type { Sprite, SpriteSet } from '../art/paperdoll';
 import { angleTo, normAngle } from '../core/math';
+import type { PickupKind } from '../level/types';
 import type { Enemy, World } from '../sim/types';
 import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
@@ -18,17 +21,21 @@ export interface SpriteDraw {
   scale: number;
   /** Skip lighting (muzzle flashes, lit items). */
   fullbright?: boolean;
+  /** Lowest light this sprite is drawn with; defaults to NOIR.minSprite. Pickups use a higher floor (R15b1-2). */
+  minLight?: number;
 }
 
 /**
  * Art used by the world renderer: one sprite set per enemy kind (`boss` is Ratzenhuber).
- * A kind without its own set is drawn with the guard set at guard height.
+ * A kind without its own set is drawn with the guard set at guard height. `items` holds the pickup sprites.
  */
 export interface SpriteArt {
   guard: SpriteSet;
   soldier?: SpriteSet;
   dog?: SpriteSet;
   boss?: SpriteSet;
+  /** Pickup sprites; without them no pickup is drawn. */
+  items?: ItemArt;
 }
 
 /** World height of a guard in wall heights (R9d). */
@@ -129,9 +136,10 @@ export function drawSprites(
     let lb = 1;
     if (!item.fullbright) {
       const l = sampleLight(item.x, item.y);
-      lr = Math.max(l[0], NOIR.minSprite);
-      lg = Math.max(l[1], NOIR.minSprite);
-      lb = Math.max(l[2], NOIR.minSprite);
+      const floor = item.minLight ?? NOIR.minSprite;
+      lr = Math.max(l[0], floor);
+      lg = Math.max(l[1], floor);
+      lb = Math.max(l[2], floor);
     }
 
     for (let x = x0; x <= x1; x++) {
@@ -204,6 +212,61 @@ export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): Spr
     if (!sprite) continue;
     out.push({ x: e.pos.x, y: e.pos.y, sprite, mirror, scale: own ? ENEMY_SCALE[e.kind] : GUARD_SCALE });
   }
+  return out;
+}
+
+/** Wall heights per sprite pixel, the same for enemies and items: a 48 px guard is GUARD_SCALE high. */
+const SPRITE_PIXEL = GUARD_SCALE / 48;
+
+function pickupScale(kind: PickupKind): number {
+  return ITEM_SIZE[kind][1] * SPRITE_PIXEL;
+}
+
+/** World height of each pickup's sprite frame in wall heights: its frame height at the pixel size of the enemies. */
+export const PICKUP_SCALE: Readonly<Record<PickupKind, number>> = {
+  medkit: pickupScale('medkit'),
+  ration: pickupScale('ration'),
+  ammo: pickupScale('ammo'),
+  lmg: pickupScale('lmg'),
+  hmg: pickupScale('hmg'),
+  brassKey: pickupScale('brassKey'),
+  ironKey: pickupScale('ironKey'),
+};
+
+/**
+ * Lowest light a pickup is drawn with (R15b1-2). Above NOIR.minSprite, so an item in an unlit corner is still a
+ * dim, coloured shape the player can find, and far below 1, so it never reads as a light source: it is lit like any
+ * sprite, gets fog like any sprite, and casts no glow.
+ */
+export const PICKUP_MIN_LIGHT = 0.3;
+
+/**
+ * One draw per pickup that is not taken, standing on the floor at the pickup position. An enemy's ammo drop
+ * (`Pickup.amount`) uses the ammo sprite. Items look the same from every side, so the camera does not matter yet.
+ */
+export function pickupSpriteDraws(world: World, _cam: Camera, items: ItemArt): SpriteDraw[] {
+  const out: SpriteDraw[] = [];
+  for (const p of world.pickups) {
+    if (p.taken) continue;
+    out.push({
+      x: p.pos.x,
+      y: p.pos.y,
+      sprite: items[p.kind],
+      mirror: false,
+      scale: PICKUP_SCALE[p.kind],
+      minLight: PICKUP_MIN_LIGHT,
+    });
+  }
+  return out;
+}
+
+/**
+ * Every world sprite of a frame in one list, enemies and pickups together, so drawSprites sorts and depth-tests them
+ * against each other.
+ */
+export function worldSpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
+  const out = enemySpriteDraws(world, cam, art);
+  if (art.items) for (const d of pickupSpriteDraws(world, cam, art.items)) out.push(d);
   return out;
 }
 

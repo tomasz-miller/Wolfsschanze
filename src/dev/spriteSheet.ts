@@ -1,9 +1,12 @@
 import { buildFpWeapons } from '../art/fpWeapons';
 import { buildEnemyArt } from '../art/enemies';
 import type { EnemyArt } from '../art/enemies';
+import { buildItems } from '../art/items';
 import { PALETTE } from '../art/palette';
 import type { Sprite, SpriteSet } from '../art/paperdoll';
+import type { PickupKind } from '../level/types';
 import { NOIR } from '../render/lighting';
+import { PICKUP_MIN_LIGHT } from '../render/sprites';
 
 const ZOOM = 4;
 const BACKGROUNDS: readonly { name: string; css: string }[] = [
@@ -67,6 +70,7 @@ const KINDS: readonly { key: keyof EnemyArt; name: string; shoot: readonly [stri
   { key: 'dog', name: 'Dog', shoot: ['snarl', 'bite'] },
   { key: 'boss', name: 'Ratzenhuber', shoot: ['aim', 'fire'] },
 ];
+const ITEM_KINDS: readonly PickupKind[] = ['medkit', 'ration', 'ammo', 'brassKey', 'ironKey', 'lmg', 'hmg'];
 const DEATH_NAMES = ['stagger', 'down', 'falling', 'lying'];
 
 /** Every frame of a set, labelled, in the order the renderer uses them. */
@@ -91,7 +95,7 @@ function heading(text: string): HTMLElement {
 
 /**
  * Dev page (`?dev=sprites`): for each enemy kind every frame at x4 on two backgrounds and the standing and fire frames
- * at several light levels, then the first-person weapons.
+ * at several light levels, then the pickups at three light levels on both backgrounds, then the first-person weapons.
  */
 export function showSpriteSheet(): void {
   document.body.replaceChildren();
@@ -118,6 +122,25 @@ export function showSpriteSheet(): void {
           `${kind.name} at several light levels (${bg.name})`,
           bg.css,
           lit.flatMap((f) => LIGHT_LEVELS.map((l) => figure(f.sprite, `${f.name}, ${l.label}`, l.light))),
+        ),
+      );
+    }
+  }
+
+  const items = buildItems();
+  const itemLights: readonly { label: string; light: number }[] = [
+    { label: 'light 1.0', light: 1 },
+    { label: 'light 0.5', light: 0.5 },
+    { label: `pickup floor ${PICKUP_MIN_LIGHT}`, light: PICKUP_MIN_LIGHT },
+  ];
+  root.append(heading(`Pickups, x${ZOOM} (same pixel size as the enemies)`));
+  for (const bg of BACKGROUNDS) {
+    for (const l of itemLights) {
+      root.append(
+        row(
+          `${bg.name}, ${l.label}`,
+          bg.css,
+          ITEM_KINDS.map((k) => figure(items[k], `${k} ${items[k].w}x${items[k].h}`, l.light)),
         ),
       );
     }

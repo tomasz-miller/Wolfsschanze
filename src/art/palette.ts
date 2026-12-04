@@ -1,6 +1,6 @@
 /**
  * Shared sprite palette: colours stored 0..255 (the renderer divides by 255 like textures:
- * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the four enemy sets use 35.
+ * no sRGB decode, see ruling R8f). Index 0 is transparent. At most 48 entries; the four enemy sets use 35, the items add 3.
  */
 export const PALETTE: readonly [number, number, number][] = [
   [0, 0, 0], // 0 transparent
@@ -38,6 +38,9 @@ export const PALETTE: readonly [number, number, number][] = [
   [72, 62, 42], // 32 smock dark
   [134, 138, 148], // 33 greatcoat light (boss; mid and dark reuse 17 and 15)
   [148, 40, 36], // 34 crimson (boss lapels and cap band)
+  [200, 155, 45], // 35 brass (brass key; the accent of the brass door texture)
+  [122, 88, 26], // 36 brass shadow
+  [95, 105, 125], // 37 iron (iron key; the accent of the iron door texture)
 ];
 
 /** Named palette indices (keep in sync with PALETTE above). */
@@ -77,6 +80,9 @@ export const C = {
   smockDark: 32,
   coatLight: 33,
   crimson: 34,
+  brass: 35,
+  brassDark: 36,
+  iron: 37,
 } as const;
 
 /** Muzzle flash colours; the renderer may draw these fullbright later. */

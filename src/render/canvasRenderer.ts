@@ -1,6 +1,7 @@
 import { buildFpWeapons } from '../art/fpWeapons';
 import type { FpWeaponArt } from '../art/fpWeapons';
 import { buildEnemyArt } from '../art/enemies';
+import { buildItems } from '../art/items';
 import type { ParsedLevel } from '../level/parse';
 import type { World } from '../sim/types';
 import { bakeLighting } from './bake';
@@ -14,7 +15,7 @@ import { applyFogPass, drawLampGlows, frameLights, makeShade, scatterLights } fr
 import type { DynLight } from './lighting';
 import { postProcess } from './post';
 import { cameraFromPlayer, drawWorldGeometry } from './raycast';
-import { drawSprites, enemySpriteDraws, floorLightSampler } from './sprites';
+import { drawSprites, floorLightSampler, worldSpriteDraws } from './sprites';
 import type { SpriteArt } from './sprites';
 import { buildTextures } from './textures';
 import { WeaponBob, drawWeaponView } from './weaponView';
@@ -35,7 +36,7 @@ export interface CrosshairInput {
 }
 
 /**
- * The world part of a frame: geometry+shading -> sprites -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
+ * The world part of a frame: geometry+shading -> sprites (enemies and pickups in one list) -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
  * -> crosshair (view rows only). Without `weapon` no weapon is drawn; without `crosshair` no crosshair.
  */
 export function renderView(
@@ -54,7 +55,7 @@ export function renderView(
   drawWorldGeometry(fb, world, tex, shade);
   const cam = cameraFromPlayer(world.player);
   const sampleLight = floorLightSampler(shade);
-  drawSprites(fb, enemySpriteDraws(world, cam, art), cam, sampleLight);
+  drawSprites(fb, worldSpriteDraws(world, cam, art), cam, sampleLight);
   const frame = frameLights(world, baked, timeSec);
   drawLampFixtures(fb, cam, baked.lights, frame, sampleLight);
   applyFogPass(fb, cam, scatterLights(cam, baked, frame, world.level.width));
@@ -75,7 +76,7 @@ export class CanvasRenderer implements Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fb: Framebuffer;
   private readonly tex = buildTextures(1);
-  private readonly art: SpriteArt = buildEnemyArt();
+  private readonly art: SpriteArt = { ...buildEnemyArt(), items: buildItems() };
   private readonly weapon: WeaponViewInput = { art: buildFpWeapons(), bob: new WeaponBob() };
   private readonly image: ImageData;
   private bakedFor: { level: ParsedLevel; baked: Baked } | null = null;

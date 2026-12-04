@@ -23,7 +23,7 @@ BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render b
 
 A step is done only when `npm test`, `npm run typecheck` and `npm run build` all exit 0. `npm run test:e2e` (Playwright) needs Chromium, about 150 MB, so ask Tomasz before `npx playwright install chromium`.
 
-`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the first-person weapons.
+`?dev=sprites` (`http://localhost:5173/?dev=sprites`) shows every frame of the four enemy sets (guard, soldier, dog, Ratzenhuber) zoomed, on grey and dark backgrounds, and at several light levels, then the pickups, then the first-person weapons.
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
@@ -108,6 +108,12 @@ Things that are easy to break:
   - `pickView` picks the front, side or back view from the enemy angle versus the camera.
   - `enemySpriteDraws` draws each enemy from the set of its kind (`SpriteArt`: `guard`, `soldier`, `dog`, `boss`; a kind without a set falls back to the guard set at guard height). Frame sizes differ per kind, so the world height comes from `ENEMY_SCALE` (guard 0.9, soldier 0.9, dog 0.45, boss 0.98 wall heights), chosen so a sprite pixel is about the same size for every kind; `drawSprites` anchors every sprite's bottom row on the floor line.
   - Frame priority (R12j): dead → death stage every `DEATH_FRAME_TICKS` = 8 ticks from `Enemy.deathTick` (last held), shot or bite within `ENEMY_FIRE_FRAME_TICKS` = 6 ticks of `Enemy.lastShotTick` → fire, `attack` → aim, `pain` → pain, else walk/stand; shoot, pain and death frames are front-drawn and never mirrored.
+- **Pickups** (`art/items.ts`, `render/sprites.ts`, Task 15b1).
+  - `buildItems()` returns one sprite per `PickupKind` (`ITEM_SIZE` holds the frame sizes); `SpriteArt.items` carries them. `PICKUP_SCALE` is the frame height at the enemies' pixel size (48 px per 0.9 wall heights).
+  - `worldSpriteDraws` puts enemy draws and `pickupSpriteDraws` (every pickup with `taken === false`; an enemy ammo drop uses the `ammo` sprite) into one list for `drawSprites`, so they sort and depth-test together.
+  - Readability: a pickup is lit like any sprite but with `SpriteDraw.minLight` = `PICKUP_MIN_LIGHT` (0.3) instead of `NOIR.minSprite`. No fullbright texels and no glow, so it is findable in the dark without reading as a lamp.
+  - The medkit's mark is a crimson drop, never a cross. Keys use the door accent colours (`C.brass`, `C.iron`). No item uses `FLASH_INDICES`.
+  - TEST_LEVEL has one pickup of each kind: medkit, ration and ammo on the left room's south wall, the brass key in its north-east corner, the lmg and the iron key in the right room, the hmg in the dark secret room.
 - **Crosshair and weapon aim** (`render/crosshair.ts`, `render/weaponView.ts`, `art/fpWeapons.ts`).
   - Shots are hitscans along the centre column, so the crosshair sits at (`SCREEN_W / 2`, `VIEW_H / 2`). Its gap is the weapon's projected half-spread (`crosshairGap`: pistol 3 px, lmg 6, hmg 10); the knife gets a dot.
   - `HitConfirm` is fed the tick's drained events like `FlashTracker` and shows four diagonal ticks for 0.15 s of render time after a hit on an enemy, 0.3 s and longer, thicker, brighter ticks for a kill. A hit that lands on a fading kill mark re-flashes it at full strength and keeps it a kill.
@@ -115,7 +121,7 @@ Things that are easy to break:
 - **Texture colours.** Textures and palette colours are stored 0..1, straight from 0..255, with no sRGB decode.
 
 **Art (`src/art`).**
-- Sprites are drawn in code from primitives and pixel maps onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent; the four enemy sets use 35.
+- Sprites are drawn in code from primitives and pixel maps onto a shared palette (`palette.ts`): at most 48 colours, index 0 transparent; the four enemy sets use 35, the items add 3 (brass, brass shadow, iron).
 - `buildEnemyArt()` (`enemies.ts`) returns one `SpriteSet` per kind. Every set has the same shape: `views` front/side/back (frame 0 stands, the rest walk), `shoot` [aim, fire], `pain`, `death` (last = lying).
   - Guard (`guard.ts`, 32×48) and soldier (`soldier.ts`, 36×48) come from the "paper doll" (`paperdoll.ts`), which is designed in a 32×48 box and centred in a wider frame; `DollSpec.kit` picks the kit and its poses. The guard holds a pistol at the low ready (forearm forward at the belt, pistol angled down, a light row on the slide so it reads in the dark) and wears a holster. The soldier is broader, in a tan smock and banded helmet cover, with a long machine gun across the body, ammunition belts and a pack.
   - Dog (`dog.ts`, 32×24) is drawn from pixel maps plus coded legs. Its `shoot` is [snarl, bite] and no dog frame uses `FLASH_INDICES`.
