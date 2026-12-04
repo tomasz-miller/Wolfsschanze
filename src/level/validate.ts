@@ -250,8 +250,8 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
     });
   }
 
-  // Decor stands on empty floor, and solid decor never on a tile something else needs (a spawn, a pickup, a waypoint)
-  // nor with a footprint reaching out of its own tile.
+  // Decor stands on empty floor, and solid decor never on a tile something else needs (a spawn, a pickup, a waypoint,
+  // the tile in front of an alarm switch, where a runner must stand) nor with a footprint reaching out of its own tile.
   const taken = new Uint8Array(width * height);
   const take = (x: number, y: number): void => {
     const tx = tileOf(x);
@@ -263,6 +263,15 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
     if (o.type === 'enemy' || o.type === 'boss' || o.type === 'pickup') take(o.x, o.y);
     if (o.type === 'enemy' && o.patrol) for (const wp of o.patrol) take(wp.x, wp.y);
   }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (tiles[y * width + x] !== 'alarmSwitch') continue;
+      take(x + 1.5, y + 0.5);
+      take(x + 0.5, y + 1.5);
+      take(x - 0.5, y + 0.5);
+      take(x + 0.5, y - 0.5);
+    }
+  }
   for (const o of source.objects) {
     if (o.type !== 'decor') continue;
     const x = tileOf(o.x);
@@ -273,7 +282,7 @@ export function validateLevel(level: ParsedLevel): ValidationIssue[] {
     } else if (o.solid && taken[y * width + x] === 1) {
       issues.push({
         code: 'DECOR_INVALID',
-        message: `Solid decor '${o.sprite}' shares its tile with the player start, an enemy, a pickup or a patrol waypoint`,
+        message: `Solid decor '${o.sprite}' shares its tile with the player start, an enemy, a pickup, a patrol waypoint or an alarm switch front`,
         x,
         y,
       });

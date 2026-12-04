@@ -193,3 +193,19 @@ describe('validateLevel: DECOR_INVALID for a footprint that leaves its tile (fix
     expect(found([bunk(3.05, 3.5, 'N', false)])).toEqual([]);
   });
 });
+
+describe('validateLevel: DECOR_INVALID on an alarm switch front tile (fix round 2)', () => {
+  // Switch in the west wall of row 1; its front tile is (1, 1).
+  const grid = ['#######', 'A.....#', '#....E#', '#######'];
+  const player = { x: 4.5, y: 1.5 };
+  const found = (objects: LevelObject[]) =>
+    validateLevel(make(grid, player, objects))
+      .filter((i) => i.code === 'DECOR_INVALID')
+      .map((i) => [i.code, i.x, i.y]);
+
+  it('rejects solid decor in front of an alarm switch; non-solid, or one tile further, is fine', () => {
+    expect(found([decor(1.5, 1.5)])).toEqual([['DECOR_INVALID', 1, 1]]);
+    expect(found([decor(1.5, 1.5, false)])).toEqual([]);
+    expect(found([decor(2.5, 1.5)])).toEqual([]);
+  });
+});
