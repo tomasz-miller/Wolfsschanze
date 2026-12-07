@@ -1,12 +1,16 @@
+import { CARTRIDGE_ICON, DROP_ICON, KEY_ICON, SLOT_DIGITS, WEAPON_ICONS } from '../art/hudIcons';
+import type { Icon } from '../art/hudIcons';
 import { C, PALETTE } from '../art/palette';
-import type { Player } from '../sim/types';
-import { TEXT } from '../ui/text';
-import { GLYPH_H, drawText, textWidth } from './font';
-import { SCREEN_H, SCREEN_W, VIEW_H } from './framebuffer';
+import { PORTRAIT_H, PORTRAIT_W, buildPortrait, portraitFrame } from '../art/portrait';
+import type { Player, SimEvent, WeaponId } from '../sim/types';
+import { GLYPH_H, drawText } from './font';
+import { HUD_H, SCREEN_H, VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 
 /** Health below this is drawn in HUD_WARN. */
 export const HEALTH_WARN = 25;
+/** How long the portrait winces after a hit on the player (seconds of render time). */
+export const WINCE_SEC = 0.3;
 
 /** Packed ABGR from 0..255 channels. */
 function abgr(r: number, g: number, b: number): number {
@@ -16,64 +20,84 @@ function pal(i: number): number {
   const [r, g, b] = PALETTE[i]!;
   return abgr(r, g, b);
 }
+/** A darker shade of a packed colour: every channel times `k`. */
+function shade(c: number, k: number): number {
+  return abgr(Math.round((c & 255) * k), Math.round(((c >>> 8) & 255) * k), Math.round(((c >>> 16) & 255) * k));
+}
 
-/** Fixed colours: a dark warm-grey steel plate with recessed panels, pale text, red only for low health. */
-const PLATE = [40, 38, 34] as const;
-const EDGE = abgr(8, 7, 6);
-const BEVEL = abgr(78, 74, 66);
-const PLATE_LOW = abgr(22, 21, 19);
-const WELL = abgr(15, 14, 13);
-const WELL_SHADOW = abgr(5, 5, 5);
-const WELL_LIGHT = abgr(62, 59, 53);
-const LABEL = abgr(122, 116, 104);
-const VALUE = abgr(226, 218, 198);
+/** Fixed colours: a near-black bar under a thin line, pale numbers, grey icons; red only for low health and no ammo. */
+const BAR = abgr(11, 11, 12);
+const TOP_LINE = abgr(46, 44, 40);
+const SEPARATOR = abgr(27, 27, 28);
+const VALUE = abgr(214, 206, 188);
 /** Ammo while the knife is out: the shared pool, dimmed, because the knife uses none. */
-const VALUE_IDLE = abgr(112, 106, 96);
-const CAPTION = abgr(104, 98, 88);
+const VALUE_IDLE = abgr(104, 100, 92);
 export const HUD_WARN = abgr(206, 56, 44);
-const SLOT_EMPTY = abgr(44, 42, 38);
-const KEY_COLOURS = {
-  brass: [pal(C.brass), pal(C.brassDark)],
-  iron: [pal(C.iron), abgr(52, 58, 72)],
-} as const;
+const DROP = pal(C.crimson);
+const SLOT_EMPTY = abgr(38, 37, 36);
+/** Weapon icon colours: in hand, owned, owned without ammo, not owned. */
+export const ICON_SELECTED = abgr(228, 220, 200);
+export const ICON_OWNED = abgr(118, 114, 106);
+export const ICON_EMPTY = abgr(70, 68, 64);
+export const ICON_MISSING = abgr(34, 34, 36);
+/** The slash over an owned firearm when the ammo is out. */
+export const ICON_SLASH = abgr(184, 44, 36);
+/** Grips and stocks are this much darker than the rest of an icon. */
+const ICON_SHADE = 0.68;
 
-/** Panels: left x, width. All share the rows WELL_Y .. WELL_Y + WELL_H - 1. */
-const WELL_Y = VIEW_H + 3;
-const WELL_H = 27;
-const HEALTH_X = 8;
-const AMMO_X = 72;
-const NUM_W = 60;
-const PORTRAIT_X = 140;
-const PORTRAIT_W = 40;
-const WEAPON_X = 188;
-const WEAPON_W = 72;
-const KEYS_X = 264;
-const KEYS_W = 48;
-const LABEL_Y = WELL_Y + 2;
-const VALUE_Y = WELL_Y + 11;
-const CAPTION_Y = WELL_Y + WELL_H + 2;
+export interface HudRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
-const LABELS = {
-  health: TEXT.hudHealth.toUpperCase(),
-  ammo: TEXT.hudAmmo.toUpperCase(),
-  weapon: TEXT.hudWeapon.toUpperCase(),
-  keys: TEXT.hudKeys.toUpperCase(),
-};
-const WEAPON_NAMES = {
-  knife: TEXT.weapons.knife.toUpperCase(),
-  pistol: TEXT.weapons.pistol.toUpperCase(),
-  lmg: TEXT.weapons.lmg.toUpperCase(),
-  hmg: TEXT.weapons.hmg.toUpperCase(),
-};
+const ICON_Y = VIEW_H + 5;
+const DIGIT_Y = VIEW_H + 16;
+const UNDERLINE_Y = SCREEN_H - 2;
+const NUMBER_Y = VIEW_H + 6;
+const NUMBER_SCALE = 2;
+const HEALTH_X = 34;
+const AMMO_X = 94;
+const WEAPONS_X = 140;
+const WEAPON_GAP = 9;
+const KEYS_X = 274;
+const SEPARATORS = [28, 88, 132, 266] as const;
+const SLOT_ORDER: readonly WeaponId[] = ['knife', 'pistol', 'lmg', 'hmg'];
 
-/** The plate: brushed noise from a fixed hash, so it never changes between frames. Built once. */
-const PLATE_ROWS = new Uint32Array(SCREEN_W * (SCREEN_H - VIEW_H));
-for (let y = 0; y < SCREEN_H - VIEW_H; y++) {
-  for (let x = 0; x < SCREEN_W; x++) {
-    let h = Math.imul(x * 374761393 + y * 668265263, 1274126177) >>> 0;
-    h = (h ^ (h >>> 13)) >>> 0;
-    const n = (h % 5) - 2 + ((y & 1) === 0 ? 1 : 0);
-    PLATE_ROWS[y * SCREEN_W + x] = abgr(PLATE[0] + n, PLATE[1] + n, PLATE[2] + n);
+/** Where the portrait is drawn: its feet on the bar's bottom edge. */
+export const HUD_PORTRAIT: HudRect = { x: 4, y: SCREEN_H - PORTRAIT_H, w: PORTRAIT_W, h: PORTRAIT_H };
+
+/** The slot of each weapon icon, in slot order from the left: the icon, its key digit and the selection line. */
+export const HUD_WEAPON_SLOTS: Readonly<Record<WeaponId, HudRect>> = (() => {
+  const slots = {} as Record<WeaponId, HudRect>;
+  let x = WEAPONS_X;
+  for (const id of SLOT_ORDER) {
+    const w = WEAPON_ICONS[id].w;
+    slots[id] = { x, y: ICON_Y, w, h: UNDERLINE_Y + 1 - ICON_Y };
+    x += w + WEAPON_GAP;
+  }
+  return slots;
+})();
+
+const PORTRAIT = buildPortrait();
+/** Palette index to packed colour, for the portrait. */
+const PACKED = PALETTE.map((_, i) => pal(i));
+
+/**
+ * Tells the HUD when the hero's portrait should wince. Feed it each tick's drained sim events with the render time,
+ * like HitConfirm and MessageTracker: a `hit` on the player starts WINCE_SEC of wincing, a new hit starts it again.
+ */
+export class WinceTracker {
+  private end = -Infinity;
+
+  track(events: readonly SimEvent[], timeSec: number): void {
+    for (const e of events) if (e.t === 'hit' && e.target === 'player') this.end = timeSec + WINCE_SEC;
+  }
+
+  /** True while the wince shows at render time `t`. */
+  active(t: number): boolean {
+    return t < this.end;
   }
 }
 
@@ -81,123 +105,72 @@ function rect(fb: Framebuffer, x: number, y: number, w: number, h: number, c: nu
   for (let j = y; j < y + h; j++) fb.out.fill(c, j * fb.w + x, j * fb.w + x + w);
 }
 
-/** A recessed panel: dark inside, shadow on the top and left edges, a faint light on the bottom and right. */
-function well(fb: Framebuffer, x: number, y: number, w: number, h: number): void {
-  rect(fb, x, y, w, h, WELL);
-  rect(fb, x, y, w, 1, WELL_SHADOW);
-  rect(fb, x, y, 1, h, WELL_SHADOW);
-  rect(fb, x, y + h - 1, w, 1, WELL_LIGHT);
-  rect(fb, x + w - 1, y + 1, 1, h - 1, WELL_LIGHT);
-}
-
-function centred(fb: Framebuffer, x: number, w: number, y: number, s: string, c: number, scale = 1): void {
-  drawText(fb, x + Math.floor((w - textWidth(s, scale)) / 2), y, s, c, scale);
-}
-
-/** A panel with a small label on top and a big two-times number under it. */
-function numberPanel(fb: Framebuffer, x: number, label: string, value: number, c: number): void {
-  well(fb, x, WELL_Y, NUM_W, WELL_H);
-  centred(fb, x, NUM_W, LABEL_Y, label, LABEL);
-  centred(fb, x, NUM_W, VALUE_Y, String(Math.max(0, Math.round(value))), c, 2);
-}
-
-/** A key lying on its side, 15 x 7: a ring bow on the left, the shaft, the bits hanging down (drawn in the shade). */
-const KEY = [
-  '..###..........',
-  '.#...#.........',
-  '#.....#........',
-  '#.....#########',
-  '#.....#...bb.b.',
-  '.#...#....bb.b.',
-  '..###..........',
-];
-const KEY_W = KEY[0]!.length;
-
-function drawKey(fb: Framebuffer, x: number, y: number, kind: 'brass' | 'iron', owned: boolean): void {
-  const [lit, dark] = KEY_COLOURS[kind];
-  KEY.forEach((row, j) => {
-    for (let i = 0; i < row.length; i++) {
-      if (row[i] === '.') continue;
-      fb.out[(y + j) * fb.w + x + i] = !owned ? SLOT_EMPTY : row[i] === 'b' ? dark : lit;
+function drawIcon(fb: Framebuffer, icon: Icon, x: number, y: number, c: number, dark = shade(c, ICON_SHADE)): void {
+  for (let j = 0; j < icon.h; j++) {
+    for (let i = 0; i < icon.w; i++) {
+      const v = icon.px[j * icon.w + i]!;
+      if (v !== 0) fb.out[(y + j) * fb.w + x + i] = v === 1 ? c : dark;
     }
+  }
+}
+
+function drawNumber(fb: Framebuffer, x: number, value: number, c: number): void {
+  drawText(fb, x, NUMBER_Y, String(Math.max(0, Math.round(value))), c, NUMBER_SCALE);
+}
+
+function drawWeapons(fb: Framebuffer, p: Player): void {
+  SLOT_ORDER.forEach((id, n) => {
+    const { x, w } = HUD_WEAPON_SLOTS[id];
+    const icon = WEAPON_ICONS[id];
+    const owned = p.weapons.includes(id);
+    const selected = owned && p.current === id;
+    const empty = owned && id !== 'knife' && p.ammo <= 0;
+    // One flat colour for a weapon he does not have: a silhouette, no shading.
+    if (!owned) drawIcon(fb, icon, x, ICON_Y, ICON_MISSING, ICON_MISSING);
+    else if (empty) drawIcon(fb, icon, x, ICON_Y, ICON_EMPTY, ICON_EMPTY);
+    else drawIcon(fb, icon, x, ICON_Y, selected ? ICON_SELECTED : ICON_OWNED);
+    if (empty) {
+      // A short slash from lower left to upper right over the middle of the icon.
+      const cx = x + (w >> 1);
+      for (let k = -3; k <= 3; k++) fb.out[(ICON_Y + 4 - k) * fb.w + cx + k] = ICON_SLASH;
+    }
+    const digit = SLOT_DIGITS[n]!;
+    const dc = selected ? VALUE : owned ? VALUE_IDLE : SLOT_EMPTY;
+    drawIcon(fb, digit, x + ((w - digit.w) >> 1), DIGIT_Y, dc, dc);
+    if (selected) rect(fb, x, UNDERLINE_Y, w, 1, VALUE);
   });
 }
 
 /**
- * Portrait slot: a code-drawn placeholder head of Dąb (flat cap, shadowed face, leather collar) in muted tones, until
- * real portrait art exists. No insignia.
+ * The status bar in rows VIEW_H .. SCREEN_H - 1 (24 rows), drawn straight into the packed output in fixed colours:
+ * never lit, fogged, gamma-corrected or dithered. From the left: the hero's portrait (its frame follows his health,
+ * `wince` shows the wince frame, no health the dead one), health beside a drop, ammo beside a cartridge, the four
+ * weapon icons in slot order, the two keys.
  */
-const PORTRAIT = [
-  '...................',
-  '......#######......',
-  '....###########....',
-  '...#############...',
-  '..###############..',
-  '....sssssssssss....',
-  '....fEEffffEEfs....',
-  '....ffffffffffs....',
-  '....ffffffffffs....',
-  '....ffffffffffs....',
-  '....fffffnfffss....',
-  '....fffffnnffss....',
-  '.....ffffffffs.....',
-  '.....ffmmmmffs.....',
-  '......ffffffs......',
-  '.......sssss.......',
-  '.......sssss.......',
-  '....LLLsssssLLL....',
-  '..LLLLLLsssLLLLLL..',
-  '.LLLLLLLLLLLLLLLLL.',
-  'LLLLLLLLLLLLLLLLLLL',
-  'LLLLLLLLLLLLLLLLLLL',
-];
-const PORTRAIT_INK: Record<string, number> = {
-  '#': abgr(34, 32, 30), // cap
-  f: abgr(150, 124, 104), // face
-  s: abgr(96, 76, 64), // face in shadow
-  n: abgr(118, 96, 80), // nose shadow
-  E: abgr(24, 20, 18), // eyes
-  m: abgr(84, 60, 52), // mouth
-  L: pal(C.belt), // leather jacket
-};
+export function drawHud(fb: Framebuffer, p: Player, wince = false): void {
+  rect(fb, 0, VIEW_H, fb.w, HUD_H, BAR);
+  rect(fb, 0, VIEW_H, fb.w, 1, TOP_LINE);
+  for (const x of SEPARATORS) rect(fb, x, VIEW_H + 6, 1, HUD_H - 11, SEPARATOR);
 
-function drawPortrait(fb: Framebuffer): void {
-  well(fb, PORTRAIT_X, WELL_Y, PORTRAIT_W, WELL_H);
-  const x0 = PORTRAIT_X + Math.floor((PORTRAIT_W - PORTRAIT[0]!.length) / 2);
-  const y0 = WELL_Y + WELL_H - 1 - PORTRAIT.length;
-  PORTRAIT.forEach((row, j) => {
-    for (let i = 0; i < row.length; i++) {
-      const c = PORTRAIT_INK[row[i]!];
-      if (c !== undefined) fb.out[(y0 + j) * fb.w + x0 + i] = c;
+  const face = portraitFrame(PORTRAIT, p.health, wince);
+  for (let j = 0; j < face.h; j++) {
+    for (let i = 0; i < face.w; i++) {
+      const v = face.px[j * face.w + i]!;
+      if (v !== 0) fb.out[(HUD_PORTRAIT.y + j) * fb.w + HUD_PORTRAIT.x + i] = PACKED[v]!;
     }
-  });
-}
+  }
 
-/**
- * The status bar in rows VIEW_H .. SCREEN_H - 1, drawn straight into the packed output in fixed colours: never lit,
- * fogged, gamma-corrected or dithered. Health and ammo as big numbers, the weapon's name, the two key slots, a
- * portrait slot, and the level name as a small caption under the portrait.
- */
-export function drawHud(fb: Framebuffer, p: Player, levelName: string): void {
-  const start = VIEW_H * fb.w;
-  fb.out.set(PLATE_ROWS, start);
-  rect(fb, 0, VIEW_H, fb.w, 1, EDGE);
-  rect(fb, 0, VIEW_H + 1, fb.w, 1, BEVEL);
-  rect(fb, 0, SCREEN_H - 1, fb.w, 1, PLATE_LOW);
+  const iconY = NUMBER_Y + ((GLYPH_H * NUMBER_SCALE - DROP_ICON.h) >> 1);
+  drawIcon(fb, DROP_ICON, HEALTH_X, iconY, DROP);
+  drawNumber(fb, HEALTH_X + DROP_ICON.w + 4, p.health, Math.round(p.health) < HEALTH_WARN ? HUD_WARN : VALUE);
+  drawIcon(fb, CARTRIDGE_ICON, AMMO_X, iconY, pal(C.brassDark), pal(C.brass));
+  drawNumber(fb, AMMO_X + CARTRIDGE_ICON.w + 4, p.ammo, p.current === 'knife' ? VALUE_IDLE : VALUE);
 
-  numberPanel(fb, HEALTH_X, LABELS.health, p.health, p.health < HEALTH_WARN ? HUD_WARN : VALUE);
-  numberPanel(fb, AMMO_X, LABELS.ammo, p.ammo, p.current === 'knife' ? VALUE_IDLE : VALUE);
-  drawPortrait(fb);
+  drawWeapons(fb, p);
 
-  well(fb, WEAPON_X, WELL_Y, WEAPON_W, WELL_H);
-  centred(fb, WEAPON_X, WEAPON_W, LABEL_Y, LABELS.weapon, LABEL);
-  centred(fb, WEAPON_X, WEAPON_W, VALUE_Y + Math.floor(GLYPH_H / 2), WEAPON_NAMES[p.current], VALUE);
-
-  well(fb, KEYS_X, WELL_Y, KEYS_W, WELL_H);
-  centred(fb, KEYS_X, KEYS_W, LABEL_Y, LABELS.keys, LABEL);
-  const keyGap = KEYS_W - 2 * KEY_W - 12;
-  drawKey(fb, KEYS_X + 6, VALUE_Y + 3, 'brass', p.keys.brass);
-  drawKey(fb, KEYS_X + 6 + KEY_W + keyGap, VALUE_Y + 3, 'iron', p.keys.iron);
-
-  centred(fb, PORTRAIT_X - 60, PORTRAIT_W + 120, CAPTION_Y, levelName.toUpperCase(), CAPTION);
+  const keyY = VIEW_H + ((HUD_H - KEY_ICON.h) >> 1) + 1;
+  const brass = p.keys.brass;
+  const iron = p.keys.iron;
+  drawIcon(fb, KEY_ICON, KEYS_X, keyY, brass ? pal(C.brass) : SLOT_EMPTY, brass ? pal(C.brassDark) : SLOT_EMPTY);
+  drawIcon(fb, KEY_ICON, KEYS_X + KEY_ICON.w + 6, keyY, iron ? pal(C.iron) : SLOT_EMPTY, iron ? abgr(52, 58, 72) : SLOT_EMPTY);
 }

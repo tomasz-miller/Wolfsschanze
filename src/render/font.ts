@@ -1,6 +1,6 @@
 import type { Framebuffer } from './framebuffer';
 
-/** Glyph cell: 5 px wide, 7 px from cap height to baseline; g j p q y , ; hang one row below it (GLYPH_H + 1 rows). */
+/** Glyph cell: 5 px wide, 7 px from cap height to baseline; g j p q y and the comma hang one row below it (GLYPH_H + 1 rows). */
 export const GLYPH_W = 5;
 export const GLYPH_H = 7;
 /** Horizontal step per character: the glyph plus 1 px letter spacing. */

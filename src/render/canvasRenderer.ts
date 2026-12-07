@@ -30,6 +30,7 @@ export interface Renderer {
     dyn?: readonly DynLight[],
     hit?: HitMark | null,
     messages?: MessageTracker | null,
+    wince?: boolean,
   ): void;
 }
 
@@ -115,19 +116,23 @@ export class CanvasRenderer implements Renderer {
     return this.bakedFor.baked;
   }
 
-  /** The view, then the HUD and the current message, both in fixed colours straight into the packed output. */
+  /**
+   * The view, then the HUD and the current message, both in fixed colours straight into the packed output. `wince`
+   * shows the portrait's wince frame (the player was just hit).
+   */
   render(
     world: World,
     timeSec: number,
     dyn: readonly DynLight[] = [],
     hit: HitMark | null = null,
     messages: MessageTracker | null = null,
+    wince = false,
   ): void {
     const { fb } = this;
     this.crosshairInput.hit = hit;
     const crosshair = this.crosshair ? this.crosshairInput : undefined;
     renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon, crosshair);
-    drawHud(fb, world.player, world.level.source.name);
+    drawHud(fb, world.player, wince);
     messages?.draw(fb, timeSec);
     this.ctx.putImageData(this.image, 0, 0);
   }

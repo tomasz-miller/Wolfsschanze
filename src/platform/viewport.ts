@@ -7,7 +7,7 @@ export interface Viewport {
 }
 
 /**
- * Largest 16:10 canvas that fits the window. The scale is an integer number of
+ * Largest 320:184 (40:23) canvas that fits the window. The scale is an integer number of
  * DEVICE pixels per game pixel when that is >= 2 (crisp, no blur); below that it
  * falls back to a fractional scale.
  */

@@ -23,11 +23,6 @@ export const TEXT = {
   liftLocked: 'The lift is locked.',
   lockedBrass: 'Locked. You need the brass key.',
   lockedIron: 'Locked. You need the iron key.',
-  hudHealth: 'Health',
-  hudAmmo: 'Ammo',
-  hudWeapon: 'Weapon',
-  hudKeys: 'Keys',
-  weapons: { knife: 'Knife', pistol: 'Pistol', lmg: 'Light MG', hmg: 'Heavy MG' },
   intro: [
     'Summer, 1944.',
     'Roman Mielnik, called Dąb, crosses the forest line in the dark.',

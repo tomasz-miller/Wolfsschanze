@@ -1,7 +1,7 @@
 export const SCREEN_W = 320;
-export const SCREEN_H = 200;
+export const SCREEN_H = 184;
 export const VIEW_H = 160;
-export const HUD_H = 40;
+export const HUD_H = 24;
 /** Texture edge length in texels (all textures are TEX x TEX). */
 export const TEX = 32;
 
