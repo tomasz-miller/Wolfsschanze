@@ -10,10 +10,12 @@ import type { Baked } from './bake';
 import { drawCrosshair } from './crosshair';
 import type { HitMark } from './crosshair';
 import { drawLampFixtures } from './fixtures';
-import { HUD_H, SCREEN_H, SCREEN_W, VIEW_H, createFramebuffer } from './framebuffer';
+import { SCREEN_H, SCREEN_W, createFramebuffer } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { applyFogPass, drawLampGlows, frameLights, makeShade, scatterLights } from './lighting';
 import type { DynLight } from './lighting';
+import { drawHud } from './hud';
+import type { MessageTracker } from './messages';
 import { postProcess } from './post';
 import { cameraFromPlayer, drawWorldGeometry } from './raycast';
 import { drawSprites, floorLightSampler, worldSpriteDraws } from './sprites';
@@ -22,7 +24,13 @@ import { buildTextures } from './textures';
 import { WeaponBob, drawWeaponView } from './weaponView';
 
 export interface Renderer {
-  render(world: World, timeSec: number, dyn?: readonly DynLight[], hit?: HitMark | null): void;
+  render(
+    world: World,
+    timeSec: number,
+    dyn?: readonly DynLight[],
+    hit?: HitMark | null,
+    messages?: MessageTracker | null,
+  ): void;
 }
 
 /** First-person weapon for renderView: its sprites and the renderer-owned bob state. */
@@ -70,9 +78,6 @@ export function renderView(
   if (crosshair) drawCrosshair(fb, world.player.current, crosshair.hit);
 }
 
-const HUD_PLACEHOLDER = 0xff1a1414; // ABGR
-const HUD_START = VIEW_H * SCREEN_W;
-
 export class CanvasRenderer implements Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly fb: Framebuffer;
@@ -110,12 +115,20 @@ export class CanvasRenderer implements Renderer {
     return this.bakedFor.baked;
   }
 
-  render(world: World, timeSec: number, dyn: readonly DynLight[] = [], hit: HitMark | null = null): void {
+  /** The view, then the HUD and the current message, both in fixed colours straight into the packed output. */
+  render(
+    world: World,
+    timeSec: number,
+    dyn: readonly DynLight[] = [],
+    hit: HitMark | null = null,
+    messages: MessageTracker | null = null,
+  ): void {
     const { fb } = this;
     this.crosshairInput.hit = hit;
     const crosshair = this.crosshair ? this.crosshairInput : undefined;
     renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon, crosshair);
-    fb.out.fill(HUD_PLACEHOLDER, HUD_START, HUD_START + HUD_H * SCREEN_W);
+    drawHud(fb, world.player, world.level.source.name);
+    messages?.draw(fb, timeSec);
     this.ctx.putImageData(this.image, 0, 0);
   }
 }

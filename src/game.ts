@@ -4,6 +4,7 @@ import { computeViewport } from './platform/viewport';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HitConfirm } from './render/crosshair';
 import { FlashTracker } from './render/lighting';
+import { MessageTracker } from './render/messages';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
@@ -56,6 +57,9 @@ const input = createInput(canvas);
 const renderer = new CanvasRenderer(canvas);
 let flashes = new FlashTracker();
 let hits = new HitConfirm();
+let messages = new MessageTracker();
+/** Render time of the last frame: the clock messages run on (the sim step has none of its own). */
+let renderTime = 0;
 const sink = createWebAudioSink();
 const footsteps = createFootsteps();
 
@@ -77,6 +81,7 @@ function leaveLevel(how: 'complete' | 'dead'): void {
   else session.restartLevel();
   flashes = new FlashTracker();
   hits = new HitConfirm();
+  messages = new MessageTracker();
   sink.loop('siren', false);
   footsteps.reset();
   ended = null;
@@ -114,6 +119,7 @@ const loop = createGameLoop({
       const events = takeEvents(world);
       flashes.trackFlashes(events, world.tick);
       hits.track(events);
+      messages.track(events, renderTime);
       routeEvents(events, world, sink);
       footsteps.update(world, sink);
     }
@@ -126,7 +132,8 @@ const loop = createGameLoop({
   },
   render: (_alpha, t) => {
     const world = session.world;
-    renderer.render(world, t, flashes.activeDynLights(world.tick), hits.sample(t));
+    renderTime = t;
+    renderer.render(world, t, flashes.activeDynLights(world.tick), hits.sample(t), messages);
   },
   isPaused: () => paused,
 });
