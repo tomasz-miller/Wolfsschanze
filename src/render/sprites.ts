@@ -193,9 +193,12 @@ export const DEATH_FRAME_TICKS = 8;
  * 5. otherwise a walk frame chosen by the distance walked when the enemy moved this tick (frames 1..n-1 of the view),
  *    or the standing frame 0.
  * Shoot, pain and death frames are drawn from the front and never mirrored.
+ * Once the player is dead (`world.status`, the frozen world under the death camera) steps 2 and 3 are skipped: nobody
+ * keeps firing, aiming or biting at a dead hero (18d fix 1).
  */
 export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): SpriteDraw[] {
   const out: SpriteDraw[] = [];
+  const heroDead = world.status === 'dead';
   for (const e of world.enemies) {
     const own = art[e.kind];
     const set = own ?? art.guard;
@@ -205,9 +208,9 @@ export function enemySpriteDraws(world: World, cam: Camera, art: SpriteArt): Spr
     if (e.state === 'dead') {
       const stage = Math.floor(Math.max(0, world.tick - e.deathTick) / DEATH_FRAME_TICKS);
       sprite = set.death[Math.min(set.death.length - 1, stage)];
-    } else if (sinceShot >= 0 && sinceShot <= ENEMY_FIRE_FRAME_TICKS) {
+    } else if (!heroDead && sinceShot >= 0 && sinceShot <= ENEMY_FIRE_FRAME_TICKS) {
       sprite = set.shoot[1];
-    } else if (e.state === 'attack') {
+    } else if (!heroDead && e.state === 'attack') {
       sprite = set.shoot[0];
     } else if (e.state === 'pain') {
       sprite = set.pain;

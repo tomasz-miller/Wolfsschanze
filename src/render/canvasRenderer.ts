@@ -53,12 +53,15 @@ export interface CrosshairInput {
 
 /** Screen pixels the weapon slides down when the death camera's weaponDrop reaches 1: its whole height. */
 const WEAPON_DROP_PX = FP_H * FP_SCALE;
+/** Dynamic lights under the death camera: none. */
+const NO_DYN: readonly DynLight[] = [];
 
 /**
  * The world part of a frame: geometry+shading -> sprites (enemies, pickups and decor in one list) -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
  * -> crosshair (view rows only). Without `weapon` no weapon is drawn; without `crosshair` no crosshair.
- * With `death` (the death camera, Task 18d) the eye is at `death.z`, the weapon slides down by `death.weaponDrop` of
- * its height (none once it is 1), no crosshair is drawn, and the packed view rows are rolled and darkened last.
+ * With `death` (the death camera, Task 18d) the eye is at `death.z`, `dyn` is ignored (no muzzle-flash light on a
+ * frozen tick), the weapon slides down by `death.weaponDrop` of its height (none once it is 1), no crosshair is drawn,
+ * and the packed view rows are rolled and darkened last.
  */
 export function renderView(
   fb: Framebuffer,
@@ -73,7 +76,7 @@ export function renderView(
   crosshair?: CrosshairInput,
   death?: DeathCam,
 ): void {
-  const shade = makeShade(world, baked, dyn, timeSec);
+  const shade = makeShade(world, baked, death ? NO_DYN : dyn, timeSec);
   const cam = cameraFromPlayer(world.player);
   if (death) cam.z = death.z;
   drawWorldGeometry(fb, world, tex, shade, cam);

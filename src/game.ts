@@ -8,7 +8,6 @@ import type { Framebuffer } from './render/framebuffer';
 import { SCREEN_H, SCREEN_W } from './render/framebuffer';
 import { WinceTracker } from './render/hud';
 import { FlashTracker } from './render/lighting';
-import type { DynLight } from './render/lighting';
 import { MessageTracker } from './render/messages';
 import { drawFrameTime, drawScreen, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
@@ -78,8 +77,6 @@ let session: Session | null = null;
 let freezeNext = false;
 /** Clock time (seconds, the render clock) Dąb's death was seen; drives the death camera. Null while alive. */
 let deathAt: number | null = null;
-/** No muzzle flashes while dead: the tick no longer advances, so the last one would stay lit for good. */
-const NO_FLASHES: readonly DynLight[] = [];
 /** Dev (F3): show the frame time, smoothed over the rendered frames. */
 let showFrameTime = false;
 let frameMs = 0;
@@ -274,14 +271,14 @@ const loop = createGameLoop({
     const overFrame = FROZEN_SCREENS.includes(s) || (s === 'options' && ui.optionsFrom === 'paused');
     if (world && s === 'dead' && deathAt !== null) {
       // Death camera: the world as it was at death (the sim no longer steps), drawn every frame from the falling eye,
-      // with lamp flicker and the alarm pulse on render time; no flashes, hit marks or messages. The death screen
-      // draws its text over it once the camera is done.
+      // with lamp flicker and the alarm pulse on render time; no hit marks or messages (renderView drops the muzzle
+      // flashes and every firing frame). The death screen draws its text over it once the camera is done.
       const cam = deathCam(t - deathAt);
       const overlay = (fb: Framebuffer): void => {
         drawScreen(fb, ui, { deathCam: cam });
         drawDev(fb);
       };
-      renderer.render(world, t, NO_FLASHES, null, null, false, overlay, cam);
+      renderer.render(world, t, flashes.activeDynLights(world.tick), null, null, false, overlay, cam);
       freezeNext = false;
     } else if (world && (s === 'playing' || (freezeNext && overFrame))) {
       // Live play; without the lock the same frame with its click-to-play line. Right after play stops, one last world

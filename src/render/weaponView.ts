@@ -83,7 +83,8 @@ export function fireWindowFrame(frames: FpWeaponArt[WeaponId], since: number): S
  * after fog and glows so it is never fogged. All frames share the placement, so recoil is drawn in the sprite; the firearm art relies on this
  * placement to point its barrel at the crosshair (see AIM_X/AIM_Y in art/fpWeapons.ts). Lit by `light` (the floor
  * light at the player, kept within NOIR.minSprite..WEAPON_LIGHT_MAX, a bit brighter on a firearm's flash frame);
- * muzzle-flash colours are unlit and emitted at FLASH_GAIN.
+ * muzzle-flash colours are unlit and emitted at FLASH_GAIN. Once the player is dead the weapon shows its idle frame
+ * (it falls with the death camera; 18d fix 1).
  */
 export function drawWeaponView(
   fb: Framebuffer,
@@ -92,7 +93,7 @@ export function drawWeaponView(
   light: readonly [number, number, number],
   bob: { dx: number; dy: number },
 ): void {
-  const fire = isFireFrame(world);
+  const fire = world.status !== 'dead' && isFireFrame(world);
   // During the fire window show the weapon that attacked (the last bullet already switched `current` to the knife).
   const id = fire ? world.player.lastShotWeapon : world.player.current;
   const sprite: Sprite = fire ? fireWindowFrame(art[id], world.tick - world.player.lastShotTick) : art[id].idle;
