@@ -22,8 +22,8 @@ export type Gaze = -1 | 0 | 1;
 
 /**
  * Where the features are in the frames looking ahead: the top row of the eyes, how many rows high they are and the
- * columns of each (his right eye, on screen-left, first), the row of the mouth, and the rows of the head (the neck and clothes below never turn).
- * In a turned frame every feature is one pixel to that side.
+ * columns of each (his right eye, on screen-left, first), the row of the mouth, and the rows of the head (the neck
+ * and clothes below never turn). In a turned frame every feature is one pixel to that side.
  */
 export const PORTRAIT_FEATURES = {
   eyeY: 9,
@@ -176,9 +176,10 @@ function stageRows(stage: number, expression?: Patch): string[] {
 /**
  * The head turned a little to one side (-1 screen-left, 1 screen-right), from finished rows looking ahead, so
  * wounds stay on their features. In every head row the outline stays and all inside it moves one pixel that way:
- * the far cheek loses its outer column and the near one gains one. The far ear goes behind the cheek, the near ear
- * stands a pixel further out, and both irises go to that side of their eyes and widen to two pixels, so a glance
- * shows a dark, alert eye with one pixel of white behind it. The neck and clothes stay.
+ * the cheek on the side he turns to loses its outer column and the other one gains one. The ear on the side he
+ * turns to goes behind the cheek (the outline is a pixel narrower there), the other ear shows one pixel wider,
+ * inwards, so the outline never grows. Both irises go to that side of their eyes and widen to two pixels, so a
+ * glance shows a dark, alert eye with one pixel of white behind it. The neck and clothes stay.
  */
 function turn(ahead: readonly string[], side: -1 | 1): string[] {
   const rows = ahead.map((row, y) => {
@@ -190,10 +191,11 @@ function turn(ahead: readonly string[], side: -1 | 1): string[] {
     const moved = side < 0 ? inside.slice(1) + inside[inside.length - 1]! : inside[0]! + inside.slice(0, -1);
     return row.slice(0, a + 1) + moved + row.slice(b);
   });
-  const [far, near] = side < 0 ? EAR_X : [EAR_X[1], EAR_X[0]];
+  // `hidden` is the ear on the side he turns to, `shown` the other one, which widens towards the face.
+  const [hidden, shown] = side < 0 ? EAR_X : [EAR_X[1], EAR_X[0]];
   for (const y of EAR_ROWS) {
-    const ear = rows[y]![near]!;
-    put(rows, [[far, y, '.'], [near + side, y, ear]]);
+    const ear = rows[y]![shown]!;
+    put(rows, [[hidden, y, '.'], [shown + side, y, ear]]);
   }
   const { eyeY, eyeRows } = PORTRAIT_FEATURES;
   for (let y = eyeY; y < eyeY + eyeRows; y++) rows[y] = rows[y]!.replaceAll('geg', side < 0 ? 'eeg' : 'gee');

@@ -56,13 +56,22 @@ describe('portrait close-up', () => {
     expect(HUD_PORTRAIT.x + HUD_PORTRAIT.w).toBeLessThan(28);
   });
 
-  it('fills the frame with the head: hair from the first rows, a face 16 to 18 px wide, clothes only at the bottom', () => {
+  it('fills the frame with the head: hair from the first rows, a face 14 px wide between the ears, clothes only at the bottom', () => {
     const face = ART.stages[0]!;
     expect(count(face, [C.woodDark, C.wood, C.hairLight], 0, 2)).toBeGreaterThan(8);
-    const skinX = row(face, eyeY).flatMap((v, x) => (SKIN.includes(v) || v === C.metalLight || v === C.eye ? [x] : []));
-    const width = Math.max(...skinX) - Math.min(...skinX) + 1;
-    expect(width).toBeGreaterThanOrEqual(16);
-    expect(width).toBeLessThanOrEqual(18);
+    // The outline at the eye row is the ears; the face between them is 14 px of skin and eyes, 16 with the ears.
+    const opaque = row(face, eyeY).flatMap((v, x) => (v !== 0 ? [x] : []));
+    const [earL, earR] = [Math.min(...opaque), Math.max(...opaque)];
+    expect(SKIN).toContain(at(face, earL, eyeY));
+    expect(SKIN).toContain(at(face, earR, eyeY));
+    const between = row(face, eyeY).slice(earL + 1, earR);
+    for (const v of between) expect(SKIN.includes(v) || v === C.metalLight || v === C.eye).toBe(true);
+    expect(between).toHaveLength(14);
+    expect(earR - earL + 1).toBe(16);
+    // In the brow row above there are no ears: hair outline, then the same 14 px of face.
+    expect(row(face, eyeY - 1).filter((v) => SKIN.includes(v) || v === C.woodDark).length).toBe(16);
+    expect(at(face, earL, eyeY - 1)).toBe(C.woodDark);
+    expect(at(face, earR, eyeY - 1)).toBe(C.woodDark);
     for (const s of [...ART.stages, ...ART.wince, ART.dead, ...ART.gazeLeft, ...ART.gazeRight]) {
       expect(count(s, CLOTHES, 0, PORTRAIT_H - 4)).toBe(0);
       expect(count(s, CLOTHES, PORTRAIT_H - 2)).toBeGreaterThan(10);
@@ -86,9 +95,14 @@ describe('portrait close-up', () => {
     expect(eyeRows).toBe(2);
     for (const g of [-1, 0, 1] as const) {
       const s = g === 0 ? ART.stages[0]! : turned(0, g);
-      expect(row(s, eyeY + 1).slice(4, PORTRAIT_W - 4)).toEqual(row(s, eyeY).slice(4, PORTRAIT_W - 4).map((v, i) => (
-        v === C.eye || v === C.metalLight ? v : row(s, eyeY + 1)[i + 4]!
-      )));
+      const top = eyePx(s, g);
+      const bottom = eyes.map(([x0, x1]) => row(s, eyeY + 1).slice(x0 + g, x1 + g + 1));
+      expect(bottom, `gaze ${g}`).toEqual(top);
+      for (const eye of top) {
+        expect(eye).toHaveLength(3);
+        expect(eye).toContain(C.eye);
+        expect(eye).toContain(C.metalLight);
+      }
     }
   });
 });
