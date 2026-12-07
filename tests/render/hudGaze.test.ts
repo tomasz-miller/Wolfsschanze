@@ -119,16 +119,15 @@ describe('drawHud gaze', () => {
     for (const h of [100, 70, 50, 10, 0]) expect(changed(frame(h, false, 0), frame(h, false))).toEqual([]);
   });
 
-  it('moves only the eyes, in the portrait\'s eye row, at stages 0 and 1', () => {
-    for (const h of [100, 70]) {
+  it('turns the head inside the portrait\'s slot at stages 0 and 1, left and right differently', () => {
+    const { x: px, y: py, w, h } = HUD_PORTRAIT;
+    for (const health of [100, 70]) {
       for (const g of [-1, 1] as const) {
-        const d = changed(frame(h, false, g), frame(h, false));
-        expect(d.length, `${h} gaze ${g}`).toBe(2);
-        for (const [x, y] of d) {
-          expect(y).toBe(HUD_PORTRAIT.y + 8);
-          expect([6, 7, 12, 13]).toContain(x - HUD_PORTRAIT.x);
-        }
+        const d = changed(frame(health, false, g), frame(health, false));
+        expect(d.length, `${health} gaze ${g}`).toBeGreaterThan(30);
+        for (const [x, y] of d) expect(x >= px && x < px + w && y >= py && y < py + h, `${x},${y}`).toBe(true);
       }
+      expect(changed(frame(health, false, -1), frame(health, false, 1)).length).toBeGreaterThan(60);
     }
   });
 

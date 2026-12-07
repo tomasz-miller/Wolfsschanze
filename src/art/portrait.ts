@@ -2,16 +2,17 @@ import { C } from './palette';
 import type { Sprite } from './paperdoll';
 
 /**
- * The HUD portrait of Roman Mielnik "Dąb": a young, strong man seen from the front, bare-headed, chestnut hair cut
- * short with a side part, low straight brows, a square jaw with a day's stubble, a roll-neck sweater under a dark
- * work jacket. No insignia. Lit from the upper left, so his left side (our right) is in shadow.
+ * The HUD portrait of Roman Mielnik "Dąb": a head close-up seen from the front, filling the frame from the hair to
+ * the chin. Bare-headed, chestnut hair cut short with a side part, low straight brows right over the eyes, a square
+ * jaw with a day's stubble; the roll-neck sweater and the collar of the dark work jacket show only in the last rows.
+ * No insignia. Lit from the upper left, so his left side (our right) is in shadow.
  *
  * Five damage stages by health, a wince for each (eyes shut, teeth bared) and a dead frame, all drawn from one pixel
- * map plus small patches, on the shared palette. While he is unhurt or nearly so (stages 0 to GAZE_MAX_STAGE) he
- * also has a frame glancing to each side.
+ * map plus small patches, on the shared palette. Every stage also has the head turned a little to each side
+ * (`turn`); the HUD shows those as glances while he is unhurt or nearly so (stages 0 to GAZE_MAX_STAGE).
  */
-export const PORTRAIT_W = 20;
-export const PORTRAIT_H = 22;
+export const PORTRAIT_W = 22;
+export const PORTRAIT_H = 23;
 export const PORTRAIT_STAGES = 5;
 /** The last damage stage that still glances about (health 100-60); a hurt man looks at what is in front of him. */
 export const GAZE_MAX_STAGE = 1;
@@ -19,13 +20,25 @@ export const GAZE_MAX_STAGE = 1;
 /** Where he looks: -1 screen-left (his right), 0 ahead at the player, 1 screen-right. */
 export type Gaze = -1 | 0 | 1;
 
+/**
+ * Where the features are in the frames looking ahead: the row of the eyes and the columns of each (his right eye,
+ * on screen-left, first), the row of the mouth, and the rows of the head (the neck and clothes below never turn).
+ * In a turned frame every feature is one pixel to that side.
+ */
+export const PORTRAIT_FEATURES = {
+  eyeY: 9,
+  eyes: [[6, 8], [13, 15]],
+  mouthY: 15,
+  headRows: 19,
+} as const;
+
 export interface PortraitArt {
   /** One frame per damage stage: 0 clean .. 4 heavily bloodied. */
   stages: Sprite[];
   /** The same stages, wincing. */
   wince: Sprite[];
   dead: Sprite;
-  /** Stages 0 .. GAZE_MAX_STAGE glancing to screen-left and to screen-right. */
+  /** Every stage with the head turned to screen-left and to screen-right. */
   gazeLeft: Sprite[];
   gazeRight: Sprite[];
 }
@@ -55,91 +68,78 @@ const KEY: Readonly<Record<string, number>> = {
 };
 
 const BASE: readonly string[] = [
-  '.......ddddd........',
-  '.....ddhhHhhdd......',
-  '....dhhhHHhhhdd.....',
-  '....dhhHHhhhdhdd....',
-  '....dhhhhhhsdhdd....',
-  '....dhhhsSSSSsxd....',
-  '....dshSSSSSSsxd....',
-  '....dsdddssdddxd....',
-  '....ssgesSSsegxx....',
-  '....ssSSSSxSSsxx....',
-  '.....sSSSSxSSsx.....',
-  '.....sSsxSsxsxx.....',
-  '.....sStSSSStxX.....',
-  '.....xtSXXXXSxX.....',
-  '.....xtsSSSSstX.....',
-  '......xttsstxX......',
-  '.......xsSsxX.......',
-  '.....oXxxssxxXo.....',
-  '...jjjKkxxxxkKjjj...',
-  '.jjjjJjKkkkkKjJjjjj.',
-  'jjjjjjJjKkkKjJjjjjjj',
-  'jjjjjjjJjKKjJjjjjjjj',
+  '......dddddddddd......',
+  '....ddhhhHHHhhhhdd....',
+  '...dhhhHHHHhhhhhhhd...',
+  '..dhhhHHHhhhhhdhhhhd..',
+  '..dhhHHhhhhhhsdhhhhd..',
+  '..dhhhhhhhsSSSsdhhhd..',
+  '..dhhhhsSSSSSSSsxhhd..',
+  '..dhsSSSSSSSSSSssxhd..',
+  '..dsSdddddSSdddddsxd..',
+  '..ssSxgegxSSxgegxxxx..',
+  '..sSSSsssSSxSSsssxxx..',
+  '..ssSSSSSSSxSSSSssxX..',
+  '...sSSSSSsSSxSSSssx...',
+  '...ssSSSxSSSSXSSsxX...',
+  '...sstSSSSxxSSSstxX...',
+  '...xstSsXXXXXXsStxX...',
+  '...xttSSsSSSSsSttxX...',
+  '....xttsSSSSSSsttX....',
+  '.....xtttssssttxX.....',
+  '......oXxxssxxXo......',
+  '...jjjKkkkkkkkkKjjj...',
+  '.jjjjJjKkkkkkkKjJjjjj.',
+  'jjjjjjJjKkkkkKjJjjjjjj',
 ];
 
-/** A patch: whole rows replaced, then single pixels as [x, y, key]. */
+/** A run of pixels: the keys of `run` from (x, y) rightwards. */
+type Span = readonly [x: number, y: number, run: string];
+
+/** A patch: a change of expression (`face`), then marks on top of it (`px`). */
 interface Patch {
-  rows?: Readonly<Record<number, string>>;
-  px?: readonly (readonly [number, number, string])[];
+  face?: readonly Span[];
+  px?: readonly Span[];
 }
 
-/** Wounds add up: each stage keeps the ones before it. */
+/** Wounds add up: each stage keeps the ones before it. None touches the outermost column of the face. */
 const WOUNDS: readonly Patch[] = [
   {},
   // 79-60: a scratch across his right cheek.
-  { px: [[5, 9, 'b'], [6, 10, 'B'], [7, 11, 'B']] },
+  { px: [[5, 11, 'b'], [6, 12, 'B'], [7, 13, 'B']] },
   // 59-40: a cut over his left brow, and a bruise under that eye.
-  { px: [[12, 5, 'B'], [12, 6, 'B'], [13, 6, 'b'], [12, 9, 'p'], [13, 9, 'p'], [13, 10, 'p']] },
+  { px: [[14, 6, 'B'], [14, 7, 'B'], [15, 7, 'b'], [13, 10, 'ppp'], [15, 11, 'p']] },
   // 39-20: the cut runs down the face, the eye swells shut, the nose bleeds.
-  {
-    px: [
-      [11, 8, 'p'], [12, 8, 'e'], [13, 8, 'e'], [14, 8, 'p'], [14, 9, 'B'], [14, 10, 'B'], [13, 11, 'b'],
-      [9, 12, 'B'], [9, 13, 'b'],
-    ],
-  },
+  { px: [[12, 9, 'peeep'], [16, 10, 'B'], [16, 11, 'B'], [15, 12, 'b'], [10, 14, 'B'], [10, 15, 'b']] },
   // 19-1: blood from the hairline down the other side and over the chin, teeth gritted.
   {
-    rows: { 13: '.....xtewwwwetX.....' },
+    face: [[7, 15, 'ewwwwwwe']],
     px: [
-      [7, 4, 'b'], [7, 5, 'B'], [6, 6, 'B'], [6, 7, 'B'], [5, 8, 'B'], [5, 9, 'B'], [5, 10, 'b'],
-      [9, 14, 'B'], [9, 15, 'B'], [8, 16, 'b'], [12, 12, 'B'], [12, 13, 'b'],
+      [8, 5, 'b'], [8, 6, 'B'], [7, 7, 'B'], [6, 8, 'B'], [5, 9, 'B'], [5, 10, 'B'], [4, 11, 'b'],
+      [11, 16, 'B'], [11, 17, 'B'], [10, 18, 'b'], [14, 14, 'B'], [14, 15, 'b'],
     ],
   },
 ];
 
 /** Eyes screwed shut under lowered brows, teeth bared, mouth corners down. Applied over a stage, under its blood. */
 const WINCE: Patch = {
-  rows: {
-    8: '....sxeedSSdeexx....',
-    13: '.....xtewwwwetX.....',
-    14: '.....xesSSSSseX.....',
-  },
+  face: [[5, 9, 'xeeed'], [12, 9, 'deeex'], [9, 8, 'd'], [12, 8, 'd'], [7, 15, 'ewwwwwwe'], [6, 16, 'e'], [15, 16, 'e']],
 };
-
-/**
- * Glances. Ahead (the base map) each iris is the inner pixel of its eye, the white the outer one. Looking to a side
- * puts both irises on that side, which moves one eye only: his right eye (x 6, 7) for screen-left, his left eye
- * (x 12, 13) for screen-right.
- */
-const GAZE_LEFT: Patch = { px: [[6, 8, 'e'], [7, 8, 'g']] };
-const GAZE_RIGHT: Patch = { px: [[12, 8, 'g'], [13, 8, 'e']] };
 
 /** Lids closed, mouth slack; the skin is drained by DRAIN below. */
 const DEAD: Patch = {
-  rows: {
-    8: '....ssXXsSSsXXxx....',
-    13: '.....xtsMMMMsxX.....',
-  },
+  face: [[5, 9, 'sXXXs'], [12, 9, 'sXXXs'], [7, 15, 'SsMMMMsS']],
 };
 
 /** The colour of the dead: every skin tone one step down. */
 const DRAIN: Readonly<Record<string, string>> = { S: 's', s: 'x', x: 'X', t: 'x' };
 
-function apply(rows: string[], patch: Patch, pixelsOnly = false): void {
-  if (patch.rows && !pixelsOnly) for (const [y, row] of Object.entries(patch.rows)) rows[Number(y)] = row;
-  for (const [x, y, k] of patch.px ?? []) rows[y] = rows[y]!.slice(0, x) + k + rows[y]!.slice(x + 1);
+/** The ears, rows and columns in the frame looking ahead: his right ear on screen-left, his left on screen-right. */
+const EAR_ROWS = [9, 10, 11] as const;
+const EAR_X = [2, PORTRAIT_W - 3] as const;
+
+function put(rows: string[], spans: readonly Span[] | undefined): void {
+  for (const [x, y, run] of spans ?? []) rows[y] = rows[y]!.slice(0, x) + run + rows[y]!.slice(x + run.length);
 }
 
 function sprite(rows: readonly string[]): Sprite {
@@ -155,32 +155,57 @@ function sprite(rows: readonly string[]): Sprite {
   return { w: PORTRAIT_W, h: PORTRAIT_H, px };
 }
 
-/** The rows of a stage: the base, an optional expression, then every wound up to that stage on top. */
+/** The rows of a stage looking ahead: the base, an optional expression, then every wound up to that stage on top. */
 function stageRows(stage: number, expression?: Patch): string[] {
   const rows = [...BASE];
-  // Row patches first (the gritted teeth of the last stage), then the expression, then the blood over both.
-  for (let i = 0; i <= stage; i++) apply(rows, { rows: WOUNDS[i]!.rows });
-  if (expression) apply(rows, expression);
-  for (let i = 0; i <= stage; i++) apply(rows, WOUNDS[i]!, true);
+  // Wound expressions first (the gritted teeth of the last stage), then the expression, then the blood over both.
+  for (let i = 0; i <= stage; i++) put(rows, WOUNDS[i]!.face);
+  if (expression) put(rows, expression.face);
+  for (let i = 0; i <= stage; i++) put(rows, WOUNDS[i]!.px);
+  return rows;
+}
+
+/**
+ * The head turned a little to one side (-1 screen-left, 1 screen-right), from finished rows looking ahead, so
+ * wounds stay on their features. In every head row the outline stays and all inside it moves one pixel that way:
+ * the far cheek loses its outer column and the near one gains one. The far ear goes behind the cheek, the near ear
+ * stands a pixel further out, and both irises go to that side of their eyes. The neck and clothes stay.
+ */
+function turn(ahead: readonly string[], side: -1 | 1): string[] {
+  const rows = ahead.map((row, y) => {
+    if (y >= PORTRAIT_FEATURES.headRows) return row;
+    const a = row.search(/[^.]/);
+    const b = row.length - 1 - [...row].reverse().join('').search(/[^.]/);
+    if (b - a < 3) return row;
+    const inside = row.slice(a + 1, b);
+    const moved = side < 0 ? inside.slice(1) + inside[inside.length - 1]! : inside[0]! + inside.slice(0, -1);
+    return row.slice(0, a + 1) + moved + row.slice(b);
+  });
+  const [far, near] = side < 0 ? EAR_X : [EAR_X[1], EAR_X[0]];
+  for (const y of EAR_ROWS) {
+    const ear = rows[y]![near]!;
+    put(rows, [[far, y, '.'], [near + side, y, ear]]);
+  }
+  const { eyeY } = PORTRAIT_FEATURES;
+  rows[eyeY] = rows[eyeY]!.replaceAll('geg', side < 0 ? 'egg' : 'gge');
   return rows;
 }
 
 export function buildPortrait(): PortraitArt {
   const stages: Sprite[] = [];
   const wince: Sprite[] = [];
-  for (let s = 0; s < PORTRAIT_STAGES; s++) {
-    stages.push(sprite(stageRows(s)));
-    wince.push(sprite(stageRows(s, WINCE)));
-  }
   const gazeLeft: Sprite[] = [];
   const gazeRight: Sprite[] = [];
-  for (let s = 0; s <= GAZE_MAX_STAGE; s++) {
-    gazeLeft.push(sprite(stageRows(s, GAZE_LEFT)));
-    gazeRight.push(sprite(stageRows(s, GAZE_RIGHT)));
+  for (let s = 0; s < PORTRAIT_STAGES; s++) {
+    const rows = stageRows(s);
+    stages.push(sprite(rows));
+    wince.push(sprite(stageRows(s, WINCE)));
+    gazeLeft.push(sprite(turn(rows, -1)));
+    gazeRight.push(sprite(turn(rows, 1)));
   }
   const dead = stageRows(PORTRAIT_STAGES - 1, DEAD).map((row, y) =>
     // The head only: the collar and jacket keep their colours.
-    y >= 18 ? row : row.replace(/[Ssxt]/g, (k) => DRAIN[k] ?? k),
+    y >= PORTRAIT_FEATURES.headRows ? row : row.replace(/[Ssxt]/g, (k) => DRAIN[k] ?? k),
   );
   return { stages, wince, dead: sprite(dead), gazeLeft, gazeRight };
 }
