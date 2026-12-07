@@ -97,15 +97,16 @@ export const CARTRIDGE_ICON = icon([
   '###',
 ]);
 
-/** A key lying on its side: a ring bow on the left, the shaft, the bits hanging down in the shade colour. */
+/**
+ * A key lying on its side, 15 x 5: a small solid bow with a one-pixel hole on the left, a long shaft (two thirds of
+ * the icon) and two bits hanging from its far end in the shade colour, the shaft's tip running one pixel past them.
+ */
 export const KEY_ICON = icon([
-  '..###..........',
-  '.#...#.........',
-  '#.....#........',
-  '#.....#########',
-  '#.....#...++.+.',
-  '.#...#....++.+.',
-  '..###..........',
+  '.###...........',
+  '#####..........',
+  '##.############',
+  '#####.....++.+.',
+  '.###......++.+.',
 ]);
 
 /** The weapon keys 1 to 4 as 3 x 5 digits, in slot order. */

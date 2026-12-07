@@ -83,6 +83,13 @@ export const HUD_WEAPON_SLOTS: Readonly<Record<WeaponId, HudRect>> = (() => {
   return slots;
 })();
 
+/** Where the two key icons are drawn: centred vertically on the bar, the iron key 6 px right of the brass one. */
+export const HUD_KEYS: Readonly<Record<'brass' | 'iron', HudRect>> = (() => {
+  const y = VIEW_H + ((HUD_H - KEY_ICON.h) >> 1) + 1;
+  const { w, h } = KEY_ICON;
+  return { brass: { x: KEYS_X, y, w, h }, iron: { x: KEYS_X + w + 6, y, w, h } };
+})();
+
 const PORTRAIT = buildPortrait();
 /** Palette index to packed colour, for the portrait. */
 const PACKED = PALETTE.map((_, i) => pal(i));
@@ -171,9 +178,9 @@ export function drawHud(fb: Framebuffer, p: Player, wince = false): void {
 
   drawWeapons(fb, p);
 
-  const keyY = VIEW_H + ((HUD_H - KEY_ICON.h) >> 1) + 1;
-  const brass = p.keys.brass;
-  const iron = p.keys.iron;
-  drawIcon(fb, KEY_ICON, KEYS_X, keyY, brass ? pal(C.brass) : SLOT_EMPTY, brass ? pal(C.brassDark) : SLOT_EMPTY);
-  drawIcon(fb, KEY_ICON, KEYS_X + KEY_ICON.w + 6, keyY, iron ? pal(C.iron) : SLOT_EMPTY, iron ? abgr(52, 58, 72) : SLOT_EMPTY);
+  const { brass, iron } = HUD_KEYS;
+  const hasBrass = p.keys.brass;
+  const hasIron = p.keys.iron;
+  drawIcon(fb, KEY_ICON, brass.x, brass.y, hasBrass ? pal(C.brass) : SLOT_EMPTY, hasBrass ? pal(C.brassDark) : SLOT_EMPTY);
+  drawIcon(fb, KEY_ICON, iron.x, iron.y, hasIron ? pal(C.iron) : SLOT_EMPTY, hasIron ? abgr(52, 58, 72) : SLOT_EMPTY);
 }
