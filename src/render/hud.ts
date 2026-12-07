@@ -2,6 +2,7 @@ import { CARTRIDGE_ICON, DROP_ICON, KEY_ICON, SLOT_DIGITS, WEAPON_ICONS } from '
 import type { Icon } from '../art/hudIcons';
 import { C, PALETTE } from '../art/palette';
 import { PORTRAIT_H, PORTRAIT_W, buildPortrait, portraitFrame } from '../art/portrait';
+import type { Gaze } from '../art/portrait';
 import type { Player, SimEvent, WeaponId } from '../sim/types';
 import { GLYPH_H, drawText } from './font';
 import { HUD_H, SCREEN_H, VIEW_H } from './framebuffer';
@@ -11,6 +12,19 @@ import type { Framebuffer } from './framebuffer';
 export const HEALTH_WARN = 25;
 /** How long the portrait winces after a hit on the player (seconds of render time). */
 export const WINCE_SEC = 0.3;
+
+/**
+ * The portrait's glances, in seconds of render time. He looks ahead for GAZE_AHEAD_MIN_SEC to GAZE_AHEAD_MAX_SEC,
+ * glances to one side for GAZE_GLANCE_MIN_SEC to GAZE_GLANCE_MAX_SEC and looks ahead again; in one cycle out of
+ * GAZE_DOUBLE_EVERY (on average) he glances to the other side straight after. Lengths and sides come from a hash
+ * of the cycle number, and the schedule repeats after GAZE_CYCLES cycles (about a minute and a half).
+ */
+export const GAZE_AHEAD_MIN_SEC = 1.5;
+export const GAZE_AHEAD_MAX_SEC = 3.0;
+export const GAZE_GLANCE_MIN_SEC = 0.4;
+export const GAZE_GLANCE_MAX_SEC = 0.8;
+export const GAZE_DOUBLE_EVERY = 4;
+export const GAZE_CYCLES = 32;
 
 /** Packed ABGR from 0..255 channels. */
 function abgr(r: number, g: number, b: number): number {
@@ -111,6 +125,45 @@ export class WinceTracker {
   }
 }
 
+/** A number in [0, 1) from a cycle number and a salt: an integer mix, the same on every run. */
+function gazeHash(cycle: number, salt: number): number {
+  let h = (Math.imul(cycle + 1, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return ((h ^ (h >>> 15)) >>> 0) / 0x100000000;
+}
+
+/** The glance schedule: where he looks until each `end` (seconds from the start of the loop). */
+const GAZE_SCHEDULE: readonly { end: number; gaze: Gaze }[] = (() => {
+  const out: { end: number; gaze: Gaze }[] = [];
+  let t = 0;
+  const add = (len: number, gaze: Gaze): void => {
+    t += len;
+    out.push({ end: t, gaze });
+  };
+  const glance = (c: number, salt: number): number =>
+    GAZE_GLANCE_MIN_SEC + (GAZE_GLANCE_MAX_SEC - GAZE_GLANCE_MIN_SEC) * gazeHash(c, salt);
+  for (let c = 0; c < GAZE_CYCLES; c++) {
+    add(GAZE_AHEAD_MIN_SEC + (GAZE_AHEAD_MAX_SEC - GAZE_AHEAD_MIN_SEC) * gazeHash(c, 0), 0);
+    const side: Gaze = gazeHash(c, 1) < 0.5 ? -1 : 1;
+    add(glance(c, 2), side);
+    if (gazeHash(c, 3) * GAZE_DOUBLE_EVERY < 1) add(glance(c, 4), side < 0 ? 1 : -1);
+  }
+  return out;
+})();
+const GAZE_LOOP_SEC = GAZE_SCHEDULE[GAZE_SCHEDULE.length - 1]!.end;
+
+/**
+ * Where the portrait looks at render time `t` (seconds): mostly ahead, now and then a glance left or right. Pure, so
+ * the eyes stand still whenever the renderer is not called. A time that is no time looks ahead.
+ */
+export function portraitGaze(t: number): Gaze {
+  if (!(t >= 0) || !Number.isFinite(t)) return 0;
+  const u = t % GAZE_LOOP_SEC;
+  for (const seg of GAZE_SCHEDULE) if (u < seg.end) return seg.gaze;
+  return 0;
+}
+
 function rect(fb: Framebuffer, x: number, y: number, w: number, h: number, c: number): void {
   for (let j = y; j < y + h; j++) fb.out.fill(c, j * fb.w + x, j * fb.w + x + w);
 }
@@ -154,15 +207,16 @@ function drawWeapons(fb: Framebuffer, p: Player): void {
 /**
  * The status bar in rows VIEW_H .. SCREEN_H - 1 (24 rows), drawn straight into the packed output in fixed colours:
  * never lit, fogged, gamma-corrected or dithered. From the left: the hero's portrait (its frame follows his health,
- * `wince` shows the wince frame, no health the dead one), health beside a drop, ammo beside a cartridge, the four
+ * `wince` shows the wince frame, no health the dead one, `gaze` turns his eyes while he is unhurt or nearly so),
+ * health beside a drop, ammo beside a cartridge, the four
  * weapon icons in slot order, the two keys.
  */
-export function drawHud(fb: Framebuffer, p: Player, wince = false): void {
+export function drawHud(fb: Framebuffer, p: Player, wince = false, gaze: Gaze = 0): void {
   rect(fb, 0, VIEW_H, fb.w, HUD_H, BAR);
   rect(fb, 0, VIEW_H, fb.w, 1, TOP_LINE);
   for (const x of SEPARATORS) rect(fb, x, VIEW_H + 6, 1, HUD_H - 11, SEPARATOR);
 
-  const face = portraitFrame(PORTRAIT, p.health, wince);
+  const face = portraitFrame(PORTRAIT, p.health, wince, gaze);
   for (let j = 0; j < face.h; j++) {
     for (let i = 0; i < face.w; i++) {
       const v = face.px[j * face.w + i]!;

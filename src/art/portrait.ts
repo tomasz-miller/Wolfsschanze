@@ -7,11 +7,17 @@ import type { Sprite } from './paperdoll';
  * work jacket. No insignia. Lit from the upper left, so his left side (our right) is in shadow.
  *
  * Five damage stages by health, a wince for each (eyes shut, teeth bared) and a dead frame, all drawn from one pixel
- * map plus small patches, on the shared palette.
+ * map plus small patches, on the shared palette. While he is unhurt or nearly so (stages 0 to GAZE_MAX_STAGE) he
+ * also has a frame glancing to each side.
  */
 export const PORTRAIT_W = 20;
 export const PORTRAIT_H = 22;
 export const PORTRAIT_STAGES = 5;
+/** The last damage stage that still glances about (health 100-60); a hurt man looks at what is in front of him. */
+export const GAZE_MAX_STAGE = 1;
+
+/** Where he looks: -1 screen-left (his right), 0 ahead at the player, 1 screen-right. */
+export type Gaze = -1 | 0 | 1;
 
 export interface PortraitArt {
   /** One frame per damage stage: 0 clean .. 4 heavily bloodied. */
@@ -19,6 +25,9 @@ export interface PortraitArt {
   /** The same stages, wincing. */
   wince: Sprite[];
   dead: Sprite;
+  /** Stages 0 .. GAZE_MAX_STAGE glancing to screen-left and to screen-right. */
+  gazeLeft: Sprite[];
+  gazeRight: Sprite[];
 }
 
 const KEY: Readonly<Record<string, number>> = {
@@ -109,6 +118,14 @@ const WINCE: Patch = {
   },
 };
 
+/**
+ * Glances. Ahead (the base map) each iris is the inner pixel of its eye, the white the outer one. Looking to a side
+ * puts both irises on that side, which moves one eye only: his right eye (x 6, 7) for screen-left, his left eye
+ * (x 12, 13) for screen-right.
+ */
+const GAZE_LEFT: Patch = { px: [[6, 8, 'e'], [7, 8, 'g']] };
+const GAZE_RIGHT: Patch = { px: [[12, 8, 'g'], [13, 8, 'e']] };
+
 /** Lids closed, mouth slack; the skin is drained by DRAIN below. */
 const DEAD: Patch = {
   rows: {
@@ -155,11 +172,17 @@ export function buildPortrait(): PortraitArt {
     stages.push(sprite(stageRows(s)));
     wince.push(sprite(stageRows(s, WINCE)));
   }
+  const gazeLeft: Sprite[] = [];
+  const gazeRight: Sprite[] = [];
+  for (let s = 0; s <= GAZE_MAX_STAGE; s++) {
+    gazeLeft.push(sprite(stageRows(s, GAZE_LEFT)));
+    gazeRight.push(sprite(stageRows(s, GAZE_RIGHT)));
+  }
   const dead = stageRows(PORTRAIT_STAGES - 1, DEAD).map((row, y) =>
     // The head only: the collar and jacket keep their colours.
     y >= 18 ? row : row.replace(/[Ssxt]/g, (k) => DRAIN[k] ?? k),
   );
-  return { stages, wince, dead: sprite(dead) };
+  return { stages, wince, dead: sprite(dead), gazeLeft, gazeRight };
 }
 
 /** Damage stage for a health above 0: 0 for 100-80, then one per 20 points, 4 for 19-1. */
@@ -167,9 +190,14 @@ export function portraitStage(health: number): number {
   return Math.max(0, Math.min(PORTRAIT_STAGES - 1, 4 - Math.floor(health / 20)));
 }
 
-/** The frame to show: dead at no health, otherwise the stage for the health, wincing or not. */
-export function portraitFrame(art: PortraitArt, health: number, wince: boolean): Sprite {
+/**
+ * The frame to show: dead at no health, otherwise the stage for the health, wincing or not. `gaze` turns the eyes
+ * only up to stage GAZE_MAX_STAGE and never in a wince; with 0 the frames are the plain stages.
+ */
+export function portraitFrame(art: PortraitArt, health: number, wince: boolean, gaze: Gaze = 0): Sprite {
   if (health <= 0) return art.dead;
   const stage = portraitStage(health);
-  return (wince ? art.wince : art.stages)[stage]!;
+  if (wince) return art.wince[stage]!;
+  if (gaze !== 0 && stage <= GAZE_MAX_STAGE) return (gaze < 0 ? art.gazeLeft : art.gazeRight)[stage]!;
+  return art.stages[stage]!;
 }

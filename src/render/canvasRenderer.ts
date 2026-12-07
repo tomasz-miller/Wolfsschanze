@@ -16,7 +16,7 @@ import { SCREEN_H, SCREEN_W, createFramebuffer } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { applyFogPass, drawLampGlows, frameLights, makeShade, scatterLights } from './lighting';
 import type { DynLight } from './lighting';
-import { drawHud } from './hud';
+import { drawHud, portraitGaze } from './hud';
 import type { MessageTracker } from './messages';
 import { postProcess } from './post';
 import { cameraFromPlayer, drawWorldGeometry } from './raycast';
@@ -144,7 +144,7 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * The view, then the HUD and the current message, both in fixed colours straight into the packed output. `wince`
-   * shows the portrait's wince frame (the player was just hit). The frame is kept for `present`, then `overlay` (a
+   * shows the portrait's wince frame (the player was just hit); his glances follow `timeSec`. The frame is kept for `present`, then `overlay` (a
    * screen line, the dev frame time) is drawn over it. `death` is the death camera's pose while Dąb is dead: no
    * crosshair then.
    */
@@ -163,7 +163,7 @@ export class CanvasRenderer implements Renderer {
     const crosshair = this.crosshair && !death ? this.crosshairInput : undefined;
     const baked = this.bake(world.level);
     renderView(fb, world, this.tex, baked, timeSec, dyn, this.gamma, this.art, this.weapon, crosshair, death ?? undefined);
-    drawHud(fb, world.player, wince);
+    drawHud(fb, world.player, wince, portraitGaze(timeSec));
     messages?.draw(fb, timeSec);
     this.frozen.set(fb.out);
     overlay?.(fb);
