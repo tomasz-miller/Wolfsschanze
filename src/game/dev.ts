@@ -1,3 +1,4 @@
+import type { KeyValueStore } from '../platform/storage';
 import { AMMO_MAX } from '../sim/tuning';
 import type { Player } from '../sim/types';
 
@@ -5,6 +6,27 @@ import type { Player } from '../sim/types';
 export function devFlags(search: string): { enabled: boolean; sprites: boolean } {
   const p = new URLSearchParams(search);
   return { enabled: p.has('dev'), sprites: p.get('dev') === 'sprites' };
+}
+
+/**
+ * The store a session saves to and Continue reads from: `mem` (a page-lifetime memory store) when the page runs with a
+ * dev loadout (`?give=all`), dev levels (`?level=boss`) or `?dev`, so none of them reaches the real autosave; `real`
+ * otherwise.
+ */
+export function sessionStoreFor(
+  flags: { loadout: boolean; levels: boolean; dev: boolean },
+  real: KeyValueStore,
+  mem: KeyValueStore,
+): KeyValueStore {
+  return flags.loadout || flags.levels || flags.dev ? mem : real;
+}
+
+export type DevCheat = 'giveAll' | 'god' | 'frameTime';
+
+/** The cheat of key `code`: F1, F2, F3, and only when dev is enabled; null for every other key, or without `?dev`. */
+export function devCheat(code: string, enabled: boolean): DevCheat | null {
+  if (!enabled) return null;
+  return code === 'F1' ? 'giveAll' : code === 'F2' ? 'god' : code === 'F3' ? 'frameTime' : null;
 }
 
 /** What main.ts loads: the sprite sheet for `?dev=sprites`, the game for anything else (`?dev` plays with cheats). */

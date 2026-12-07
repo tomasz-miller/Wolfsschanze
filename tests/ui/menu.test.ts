@@ -229,6 +229,22 @@ describe('any-key screens', () => {
   }
 });
 
+describe('any-key screens ignore modifiers and function keys', () => {
+  it('Shift, Ctrl, Alt, Meta, CapsLock, Fn and F1-F12 do not go on; letters, Space, Enter and Esc do', () => {
+    const mods = [
+      'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight',
+      'CapsLock', 'Fn', 'FnLock', 'F1', 'F2', 'F3', 'F5', 'F10', 'F12',
+    ];
+    for (const screen of ['dead', 'summary', 'intro'] as const) {
+      const ui = at(screen);
+      for (const code of mods) expect(uiKey(ui, code, false, LATE), `${screen} ${code}`).toEqual({ ui, action: null });
+      for (const code of ['KeyR', 'Space', 'Enter', 'Escape', 'Digit1', 'ArrowUp']) {
+        expect(uiKey(ui, code, false, LATE).action, `${screen} ${code}`).toBe('anyKey');
+      }
+    }
+  });
+});
+
 describe('playing without the pointer lock', () => {
   it('a click asks for the lock and Esc pauses', () => {
     const ui = at('playing');

@@ -200,6 +200,9 @@ function activate(ui: UiState, id: ItemId, now: number): UiResult {
   }
 }
 
+/** Keys that are not "any key": modifiers, Caps Lock, Fn and the function keys (Cmd+Tab or Cmd+R must not go on). */
+const NOT_ANY_KEY = /^(?:Shift|Control|Alt|Meta|OS|CapsLock|Fn)|^F\d+$/;
+
 function anyKey(ui: UiState, fresh: boolean, now: number): UiResult {
   if (!fresh || now - ui.since < ANY_KEY_GUARD_SEC) return { ui, action: null };
   return go(ui, nextScreen(ui.screen, 'anyKey'), now, 'anyKey');
@@ -208,12 +211,12 @@ function anyKey(ui: UiState, fresh: boolean, now: number): UiResult {
 /**
  * A keydown (`code` = KeyboardEvent.code) at time `now`. Menus: arrows up/down select (wrapping, skipping Preview),
  * Enter or Space activate, left/right step a slider, Esc goes back (options), resumes (pause, after the guard) or does
- * nothing (title). Intro, death and summary: any fresh key after the guard. Playing (only without the pointer lock):
- * Esc pauses.
+ * nothing (title). Intro, death and summary: any fresh key after the guard but modifiers, Caps Lock, Fn and F-keys.
+ * Playing (only without the pointer lock): Esc pauses.
  */
 export function uiKey(ui: UiState, code: string, repeat: boolean, now: number): UiResult {
   const s = ui.screen;
-  if (ANY_KEY_SCREENS.includes(s)) return anyKey(ui, !repeat, now);
+  if (ANY_KEY_SCREENS.includes(s)) return anyKey(ui, !repeat && !NOT_ANY_KEY.test(code), now);
   if (s === 'playing') return code === 'Escape' && !repeat ? go(ui, nextScreen(s, 'esc'), now) : { ui, action: null };
   const items = layoutItems(ui);
   const item = items[ui.sel];
