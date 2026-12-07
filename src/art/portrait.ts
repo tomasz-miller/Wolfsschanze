@@ -21,12 +21,13 @@ export const GAZE_MAX_STAGE = 1;
 export type Gaze = -1 | 0 | 1;
 
 /**
- * Where the features are in the frames looking ahead: the row of the eyes and the columns of each (his right eye,
- * on screen-left, first), the row of the mouth, and the rows of the head (the neck and clothes below never turn).
+ * Where the features are in the frames looking ahead: the top row of the eyes, how many rows high they are and the
+ * columns of each (his right eye, on screen-left, first), the row of the mouth, and the rows of the head (the neck and clothes below never turn).
  * In a turned frame every feature is one pixel to that side.
  */
 export const PORTRAIT_FEATURES = {
   eyeY: 9,
+  eyeRows: 2,
   eyes: [[6, 8], [13, 15]],
   mouthY: 15,
   headRows: 19,
@@ -71,22 +72,22 @@ const BASE: readonly string[] = [
   '......dddddddddd......',
   '....ddhhhHHHhhhhdd....',
   '...dhhhHHHHhhhhhhhd...',
-  '..dhhhHHHhhhhhdhhhhd..',
-  '..dhhHHhhhhhhsdhhhhd..',
-  '..dhhhhhhhsSSSsdhhhd..',
-  '..dhhhhsSSSSSSSsxhhd..',
-  '..dhsSSSSSSSSSSssxhd..',
-  '..dsSdddddSSdddddsxd..',
-  '..ssSxgegxSSxgegxxxx..',
-  '..sSSSsssSSxSSsssxxx..',
-  '..ssSSSSSSSxSSSSssxX..',
-  '...sSSSSSsSSxSSSssx...',
-  '...ssSSSxSSSSXSSsxX...',
-  '...sstSSSSxxSSSstxX...',
-  '...xstSsXXXXXXsStxX...',
-  '...xttSSsSSSSsSttxX...',
-  '....xttsSSSSSSsttX....',
-  '.....xtttssssttxX.....',
+  '...dhhHHHhhhhhdhhhd...',
+  '...dhHHhhhhhhsdhhhd...',
+  '...dhhhhhhsSSSsdhhd...',
+  '...dhhhsSSSSSSSsxhd...',
+  '...dsSSSSSSSSSSsxxd...',
+  '...dsdddddSSdddddxd...',
+  '...ssxgegxSSxgegxxx...',
+  '...ssxgegxSxxgegxxX...',
+  '...sSSSSSSSxSSSSsxX...',
+  '....ssSSSsSSxSSsxx....',
+  '....xssSxSSSSXSsxX....',
+  '....xtsSSSxxSSstxX....',
+  '....xtssXXXXXXstxX....',
+  '....xttSsSSSSsstxX....',
+  '.....xttsSSSSsttX.....',
+  '......xtttssttxX......',
   '......oXxxssxxXo......',
   '...jjjKkkkkkkkkKjjj...',
   '.jjjjJjKkkkkkkKjJjjjj.',
@@ -108,27 +109,34 @@ const WOUNDS: readonly Patch[] = [
   // 79-60: a scratch across his right cheek.
   { px: [[5, 11, 'b'], [6, 12, 'B'], [7, 13, 'B']] },
   // 59-40: a cut over his left brow, and a bruise under that eye.
-  { px: [[14, 6, 'B'], [14, 7, 'B'], [15, 7, 'b'], [13, 10, 'ppp'], [15, 11, 'p']] },
+  { px: [[14, 6, 'B'], [14, 7, 'B'], [15, 7, 'b'], [13, 11, 'ppp'], [15, 12, 'p']] },
   // 39-20: the cut runs down the face, the eye swells shut, the nose bleeds.
-  { px: [[12, 9, 'peeep'], [16, 10, 'B'], [16, 11, 'B'], [15, 12, 'b'], [10, 14, 'B'], [10, 15, 'b']] },
+  { px: [[12, 9, 'peeep'], [12, 10, 'ppppp'], [16, 11, 'B'], [15, 12, 'B'], [15, 13, 'b'], [10, 14, 'B'], [10, 15, 'b']] },
   // 19-1: blood from the hairline down the other side and over the chin, teeth gritted.
   {
-    face: [[7, 15, 'ewwwwwwe']],
+    face: [[8, 15, 'ewwwwe']],
     px: [
-      [8, 5, 'b'], [8, 6, 'B'], [7, 7, 'B'], [6, 8, 'B'], [5, 9, 'B'], [5, 10, 'B'], [4, 11, 'b'],
+      [8, 5, 'b'], [8, 6, 'B'], [7, 7, 'B'], [6, 8, 'B'], [5, 9, 'B'], [5, 10, 'B'], [5, 11, 'b'], [6, 11, 'b'],
       [11, 16, 'B'], [11, 17, 'B'], [10, 18, 'b'], [14, 14, 'B'], [14, 15, 'b'],
     ],
   },
 ];
 
-/** Eyes screwed shut under lowered brows, teeth bared, mouth corners down. Applied over a stage, under its blood. */
+/**
+ * Pain: the brows pinched down towards the nose with a furrow between them, the eyes screwed shut into short creases,
+ * the teeth bared in a narrow mouth whose corners are pulled down. Applied over a stage, under its blood.
+ */
 const WINCE: Patch = {
-  face: [[5, 9, 'xeeed'], [12, 9, 'deeex'], [9, 8, 'd'], [12, 8, 'd'], [7, 15, 'ewwwwwwe'], [6, 16, 'e'], [15, 16, 'e']],
+  face: [
+    [10, 7, 'xx'], [5, 8, 'sddddXXdddds'],
+    [5, 9, 'sxxdd'], [12, 9, 'ddxxs'], [5, 10, 'xXeex'], [12, 10, 'xeeXx'], [6, 11, 'xXx'], [13, 11, 'xXx'],
+    [8, 15, 'ewwwwe'], [7, 16, 'esXXXXse'],
+  ],
 };
 
-/** Lids closed, mouth slack; the skin is drained by DRAIN below. */
+/** Lids closed in sunken sockets, the jaw hanging open; the skin is drained by DRAIN below. */
 const DEAD: Patch = {
-  face: [[5, 9, 'sXXXs'], [12, 9, 'sXXXs'], [7, 15, 'SsMMMMsS']],
+  face: [[5, 9, 'xsssx'], [12, 9, 'xsssx'], [5, 10, 'XeeeX'], [12, 10, 'XeeeX'], [8, 15, 'XMMMMX'], [9, 16, 'MMMM']],
 };
 
 /** The colour of the dead: every skin tone one step down. */
@@ -136,7 +144,7 @@ const DRAIN: Readonly<Record<string, string>> = { S: 's', s: 'x', x: 'X', t: 'x'
 
 /** The ears, rows and columns in the frame looking ahead: his right ear on screen-left, his left on screen-right. */
 const EAR_ROWS = [9, 10, 11] as const;
-const EAR_X = [2, PORTRAIT_W - 3] as const;
+const EAR_X = [3, PORTRAIT_W - 4] as const;
 
 function put(rows: string[], spans: readonly Span[] | undefined): void {
   for (const [x, y, run] of spans ?? []) rows[y] = rows[y]!.slice(0, x) + run + rows[y]!.slice(x + run.length);
@@ -169,7 +177,8 @@ function stageRows(stage: number, expression?: Patch): string[] {
  * The head turned a little to one side (-1 screen-left, 1 screen-right), from finished rows looking ahead, so
  * wounds stay on their features. In every head row the outline stays and all inside it moves one pixel that way:
  * the far cheek loses its outer column and the near one gains one. The far ear goes behind the cheek, the near ear
- * stands a pixel further out, and both irises go to that side of their eyes. The neck and clothes stay.
+ * stands a pixel further out, and both irises go to that side of their eyes and widen to two pixels, so a glance
+ * shows a dark, alert eye with one pixel of white behind it. The neck and clothes stay.
  */
 function turn(ahead: readonly string[], side: -1 | 1): string[] {
   const rows = ahead.map((row, y) => {
@@ -186,8 +195,8 @@ function turn(ahead: readonly string[], side: -1 | 1): string[] {
     const ear = rows[y]![near]!;
     put(rows, [[far, y, '.'], [near + side, y, ear]]);
   }
-  const { eyeY } = PORTRAIT_FEATURES;
-  rows[eyeY] = rows[eyeY]!.replaceAll('geg', side < 0 ? 'egg' : 'gge');
+  const { eyeY, eyeRows } = PORTRAIT_FEATURES;
+  for (let y = eyeY; y < eyeY + eyeRows; y++) rows[y] = rows[y]!.replaceAll('geg', side < 0 ? 'eeg' : 'gee');
   return rows;
 }
 

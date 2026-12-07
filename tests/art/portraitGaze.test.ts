@@ -17,7 +17,7 @@ import { HUD_PORTRAIT } from '../../src/render/hud';
 const ART = buildPortrait();
 /** Health in the middle of each stage, 0 to 4. */
 const HEALTH = [90, 70, 50, 30, 10];
-const { eyeY, eyes, mouthY, headRows } = PORTRAIT_FEATURES;
+const { eyeY, eyeRows, eyes, mouthY, headRows } = PORTRAIT_FEATURES;
 const SIDES = [-1, 1] as const;
 const SKIN: number[] = [C.skinLight, C.skin, C.skinShadow, C.skinDeep, C.stubble];
 const CLOTHES: number[] = [C.leatherDark, C.belt, C.beltLight, C.smock, C.smockDark];
@@ -76,9 +76,19 @@ describe('portrait close-up', () => {
     }
   });
 
-  it('has brows over both eyes', () => {
+  it('has brows right over both eyes', () => {
     for (const [x0, x1] of eyes) {
-      for (let x = x0; x <= x1; x++) expect([C.woodDark, C.eye]).toContain(at(ART.stages[0]!, x, eyeY - 1));
+      for (let x = x0; x <= x1; x++) expect(at(ART.stages[0]!, x, eyeY - 1)).toBe(C.woodDark);
+    }
+  });
+
+  it('has eyes two rows high, the iris over the whole height', () => {
+    expect(eyeRows).toBe(2);
+    for (const g of [-1, 0, 1] as const) {
+      const s = g === 0 ? ART.stages[0]! : turned(0, g);
+      expect(row(s, eyeY + 1).slice(4, PORTRAIT_W - 4)).toEqual(row(s, eyeY).slice(4, PORTRAIT_W - 4).map((v, i) => (
+        v === C.eye || v === C.metalLight ? v : row(s, eyeY + 1)[i + 4]!
+      )));
     }
   });
 });
@@ -120,10 +130,10 @@ describe('portrait glances', () => {
   it('puts both irises on the side he looks to, the eyes moved with the face: no squint', () => {
     for (const stage of [0, 1]) {
       const [l0, l1] = eyePx(turned(stage, -1), -1);
-      expect(l0).toEqual([C.eye, C.metalLight, C.metalLight]);
+      expect(l0).toEqual([C.eye, C.eye, C.metalLight]);
       expect(l1).toEqual(l0);
       const [r0, r1] = eyePx(turned(stage, 1), 1);
-      expect(r0).toEqual([C.metalLight, C.metalLight, C.eye]);
+      expect(r0).toEqual([C.metalLight, C.eye, C.eye]);
       expect(r1).toEqual(r0);
     }
   });
@@ -134,7 +144,7 @@ describe('portrait glances', () => {
       const t = turned(0, g);
       const d = diff(t, ahead);
       const rows = new Set(d.map(([, y]) => y));
-      expect(d.filter(([, y]) => y !== eyeY).length, `gaze ${g}`).toBeGreaterThan(30);
+      expect(d.filter(([, y]) => y < eyeY || y >= eyeY + eyeRows).length, `gaze ${g}`).toBeGreaterThan(30);
       for (let y = eyeY - 1; y <= mouthY; y++) expect(rows.has(y), `gaze ${g} row ${y}`).toBe(true);
       expect(mouth(t)).toEqual(mouth(ahead).map((x) => x + g));
       // The brow over each eye is one pixel that way too.
