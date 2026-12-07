@@ -1,8 +1,10 @@
 import type { LevelSource } from '../types';
 
 /**
- * Development level for boss 1 (Task 16, `?level=boss`): a small start room with a medkit and ammo, a door, then
- * Ratzenhuber's 8x7 arena with two pillars for cover and the elevator in the wall behind him. Not in the campaign.
+ * Development level for boss 1 (Task 16, `?level=boss`): a small start room with a medkit and ammo and an alarm switch
+ * in its west wall, a door, then Ratzenhuber's 8x7 arena with two pillars for cover and the elevator in the wall behind
+ * him. Every area has a red alarm-only lamp near it, so the alarm his fight raises never leaves it pitch black.
+ * Not in the campaign.
  */
 export const BOSS_ARENA_LEVEL: LevelSource = {
   id: 'bossArena',
@@ -12,7 +14,7 @@ export const BOSS_ARENA_LEVEL: LevelSource = {
     '#####........#',
     '#####...#....#',
     '#...#........#',
-    '#...D........E',
+    'A...D........E',
     '#...#........#',
     '#####...#....#',
     '#####........#',
@@ -29,6 +31,11 @@ export const BOSS_ARENA_LEVEL: LevelSource = {
     { type: 'light', x: 10.5, y: 7.88, color: 'warm', mode: 'steady' },
     { type: 'light', x: 12.88, y: 2.5, color: 'red', mode: 'steady', alarmOnly: true },
     { type: 'light', x: 5.12, y: 6.5, color: 'red', mode: 'steady', alarmOnly: true },
+    { type: 'light', x: 8.5, y: 1.12, color: 'red', mode: 'steady', alarmOnly: true },
+    { type: 'light', x: 8.5, y: 7.88, color: 'red', mode: 'steady', alarmOnly: true },
+    // Start room: a red lamp on the south wall, near the alarm switch (0,4) in the west wall (a lamp on the switch's
+    // own wall would only graze it).
+    { type: 'light', x: 2.5, y: 5.88, color: 'red', mode: 'steady', alarmOnly: true },
     // Start room, off the centre row.
     { type: 'pickup', kind: 'medkit', x: 1.5, y: 3.5 },
     { type: 'pickup', kind: 'ammo', x: 1.5, y: 5.5 },

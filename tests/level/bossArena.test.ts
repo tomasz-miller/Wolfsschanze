@@ -38,4 +38,22 @@ describe('boss arena dev level (R16h)', () => {
     expect(lights.some((o) => o.type === 'light' && o.color === 'warm')).toBe(true);
     expect(lights.some((o) => o.type === 'light' && o.color === 'red' && o.alarmOnly)).toBe(true);
   });
+
+  it('has an alarm switch in the start room and a red alarm lamp near every area (Task 16 fix 1)', () => {
+    const switches: [number, number][] = [];
+    level.tiles.forEach((t, i) => {
+      if (t === 'alarmSwitch') switches.push([i % level.width, Math.floor(i / level.width)]);
+    });
+    expect(switches).toHaveLength(1);
+    const [sx, sy] = switches[0]!;
+    // In the start room's wall (x 0..4, y 2..6).
+    expect(sx).toBeLessThanOrEqual(4);
+    expect(sy).toBeGreaterThanOrEqual(2);
+    expect(sy).toBeLessThanOrEqual(6);
+    const reds = BOSS_ARENA_LEVEL.objects.flatMap((o) => (o.type === 'light' && o.color === 'red' && o.alarmOnly ? [o] : []));
+    const startRoom = reds.filter((o) => o.x >= 1 && o.x < 4 && o.y >= 3 && o.y < 6);
+    const arena = reds.filter((o) => o.x >= 5 && o.x < 13 && o.y >= 1 && o.y < 8);
+    expect(startRoom.length).toBeGreaterThanOrEqual(1);
+    expect(arena.length).toBeGreaterThanOrEqual(4);
+  });
 });

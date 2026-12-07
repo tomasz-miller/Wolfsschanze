@@ -47,6 +47,19 @@ describe('lightIntensity', () => {
     expect(hi / lo).toBeGreaterThan(1.5);
   });
 
+  it('red pulse never falls below half its peak (Task 16 fix 1)', () => {
+    const st = { id: 1, broken: false };
+    let lo = Infinity;
+    let hi = 0;
+    for (let t = 0; t < 2; t += 0.001) {
+      const v = lightIntensity(red, st, true, t);
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    expect(hi).toBeCloseTo(red.power, 3);
+    expect(lo / hi).toBeCloseTo(0.5, 3);
+  });
+
   it('flicker deterministic for same time', () => {
     const fl: BakedLight = { ...warm, mode: 'flicker' };
     const st = { id: 0, broken: false };

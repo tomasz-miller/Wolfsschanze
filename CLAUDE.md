@@ -27,7 +27,7 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
-`?level=boss` (`http://localhost:5173/?level=boss`, combinable: `?level=boss&give=all`) plays the dev arena `BOSS_ARENA_LEVEL` (`src/level/levels/bossArena.ts`, picked by `src/dev/level.ts`) alone: start room with medkit and ammo, a door, Ratzenhuber's 8×7 arena with two pillars and the elevator behind him. It ignores the autosave and saves to a memory store only.
+`?level=boss` (`http://localhost:5173/?level=boss`, combinable: `?level=boss&give=all`) plays the dev arena `BOSS_ARENA_LEVEL` (`src/level/levels/bossArena.ts`, picked by `src/dev/level.ts`) alone: start room with medkit, ammo and an alarm switch in its west wall, a door, Ratzenhuber's 8×7 arena with two pillars and the elevator behind him; a red alarm-only lamp near every area. It ignores the autosave and saves to a memory store only.
 
 ## Architecture
 
@@ -101,7 +101,7 @@ Things that are easy to break:
   - Per-lamp visibility is baked at load: floor at SUB = 4, walls at 8 samples per face, indexed by `lightsByTile`.
   - Door jambs see only lamps on their own side of the door plane. A solid face with no bake entry gets ambient only.
   - Wall Lambert uses the full 3D direction to the lamp, so a lamp 0.12 off its own wall makes a pool of light around itself, not a floor-to-ceiling stripe.
-  - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps go off and the red alarm-only lamps pulse at 0.5 Hz.
+  - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps go off and the red alarm-only lamps pulse at 0.5 Hz between 50% and 100% of their peak (`ALARM_PULSE_FLOOR`), so the alarm is dark and red but never pitch black.
   - `NOIR` holds the look constants.
 - **Lamp fixtures** (`render/fixtures.ts`).
   - Warm lamp (z 0.9): wall plate, arm, bare bulb under a stepped shade. Red lamp (z 0.6): small back plate and collar that catch the lamp's own light, glass dome with guard bars (bars only within about 2.5 tiles).

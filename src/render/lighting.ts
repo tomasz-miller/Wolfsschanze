@@ -20,6 +20,8 @@ export const NOIR = {
 const ALARM_AMBIENT: readonly [number, number, number] = [0.03, 0.006, 0.006];
 /** Pulse of the red alarm lamps, in Hz. */
 const ALARM_PULSE_HZ = 0.5;
+/** The pulse swings between ALARM_PULSE_FLOOR and 1 of a red lamp's peak (Task 16 fix 1: was 0.1, too dark). */
+const ALARM_PULSE_FLOOR = 0.5;
 
 export interface DynLight {
   x: number;
@@ -61,7 +63,10 @@ export function lightIntensity(l: BakedLight, state: LightState, alarm: boolean,
   if (alarm !== l.alarmOnly) return 0;
   const amt = l.mode === 'flicker' ? 0.9 : l.alarmOnly ? 0 : 0.1;
   let v = flick(timeSec, l.id, amt);
-  if (l.alarmOnly) v *= 0.55 + 0.45 * Math.sin(2 * Math.PI * ALARM_PULSE_HZ * timeSec + l.id * 0.9);
+  if (l.alarmOnly) {
+    const mid = (1 + ALARM_PULSE_FLOOR) / 2;
+    v *= mid + (1 - mid) * Math.sin(2 * Math.PI * ALARM_PULSE_HZ * timeSec + l.id * 0.9);
+  }
   return v * l.power;
 }
 
