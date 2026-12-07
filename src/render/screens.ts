@@ -43,7 +43,6 @@ const INTRO_W = 280;
 const INTRO_LINE = 10;
 const INTRO_PARA = 6;
 const INTRO_PROMPT_Y = 164;
-const NOTE_GAP = 8;
 const TRACK_H = 3;
 
 /** Packed ABGR times `k` per channel, opaque. */
@@ -93,7 +92,7 @@ function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[]): v
   items.forEach((item, n) => {
     const selected = n === ui.sel && item.enabled;
     text(fb, ink, item.x, item.y, item.label, !item.enabled ? ITEM_DISABLED : selected ? ITEM_SELECTED : ITEM_IDLE);
-    if (item.note) text(fb, ink, item.x + textWidth(item.label) + NOTE_GAP, item.y, item.note, ITEM_DISABLED);
+    if (item.note && item.noteAt) text(fb, ink, item.noteAt.x, item.noteAt.y, item.note, ITEM_DISABLED);
     if (selected) rect(fb, item.x - 7, item.y + 3, 3, 1, ACCENT);
     if (item.track && item.id in OPTION_RANGES) {
       const key = item.id as keyof typeof OPTION_RANGES;

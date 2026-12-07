@@ -16,12 +16,16 @@ export interface Box {
   h: number;
 }
 
-/** A menu item where it is drawn: label top-left (x, y), the box the mouse hits, and a slider's track. */
+/**
+ * A menu item where it is drawn: label top-left (x, y), the box the mouse hits, a slider's track, and where its note
+ * (if any) is drawn: top-left `noteAt`, on its own line under the label. The note is never hit by the mouse.
+ */
 export interface LaidItem {
   id: ItemId;
   label: string;
   enabled: boolean;
   note?: string;
+  noteAt?: { x: number; y: number };
   x: number;
   y: number;
   box: Box;
@@ -68,6 +72,8 @@ export const ANY_KEY_GUARD_SEC = 0.5;
 
 const ITEM_GAP = 14;
 const ITEM_PAD_X = 12;
+/** A note's line starts this far below its label's: just under the label's hit box (18d fix 2). */
+const NOTE_LINE = GLYPH_H + 4;
 /** First item row on the title (below the title) and on the pause screen (below its header). */
 const TITLE_ITEMS_Y = 92;
 const PAUSE_ITEMS_Y = 70;
@@ -89,8 +95,8 @@ const OPT_LABELS: Readonly<Record<OptionKey, string>> = {
 const ANY_KEY_SCREENS: readonly Screen[] = ['intro', 'dead', 'summary'];
 
 /**
- * A column of labels from row `y`, each centred on its own on the screen's centre column (18d fix 1); a note is drawn to
- * the right of its label and does not move it. Every box spans the widest label, centred, plus ITEM_PAD_X on both
+ * A column of labels from row `y`, each centred on its own on the screen's centre column (18d fix 1); a note goes on its
+ * own line right under its label, centred too (18d fix 2; only Preview has one, and it is last). Every box spans the widest label, centred, plus ITEM_PAD_X on both
  * sides, so the mouse hits a row anywhere across the menu.
  */
 function column(rows: readonly (Omit<MenuItem, 'id'> & { id: ItemId })[], y: number): LaidItem[] {
@@ -106,7 +112,10 @@ function column(rows: readonly (Omit<MenuItem, 'id'> & { id: ItemId })[], y: num
       y: top,
       box: { x: boxX - ITEM_PAD_X, y: top - 3, w: w + 2 * ITEM_PAD_X, h: GLYPH_H + 6 },
     };
-    if (r.note !== undefined) item.note = r.note;
+    if (r.note !== undefined) {
+      item.note = r.note;
+      item.noteAt = { x: (SCREEN_W - textWidth(r.note)) >> 1, y: top + NOTE_LINE };
+    }
     return item;
   });
 }
