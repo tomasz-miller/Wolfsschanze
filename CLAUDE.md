@@ -167,10 +167,10 @@ Things that are easy to break:
 
 **Audio (`src/audio`).**
 - SFX are synthesized: `synth.ts` holds the primitives and `sfx.ts` holds one recipe per `SfxId`.
-- The one exception is enemy death. It plays Tomasz's own recordings, `dying-1.wav` and `dying-2.wav`.
+- The one exception is enemy death. It plays Tomasz's own recordings, `dying-1.mp3` and `dying-2.mp3` (MP3, mono 44.1 kHz, VBR q2, converted from his WAVs on Tomasz's decision; the WAVs are gone). His dog recordings `dog-dying-1.mp3` and `dog-dying-2.mp3` sit next to them and are not wired yet.
   - `samples.ts` fetches and decodes them only after `unlock()`.
   - At decode time it trims silence and normalizes the level in memory.
-  - Never modify the original WAV files.
+  - Never edit or re-encode the recordings.
   - The synthesized cry plays until the samples are decoded. Player death uses a separate synthesized grunt.
   - Add no other recorded or downloaded audio without asking.
 - `routeEvents` is a pure mapping from sim event to SFX, with `gain = 1/(1+0.15·d)` and pan taken from the camera plane. `alarm` starts the siren loop; `alarmOff` stops it and plays the `switch` clunk (snap plus clunk, fixed pitches, sine/triangle only) at the player.

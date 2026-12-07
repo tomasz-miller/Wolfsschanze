@@ -61,8 +61,8 @@ export function trimAndNormalize(data: Float32Array, sampleRate: number, opts: T
 function sampleUrl(id: SampleId): string {
   // Literal `new URL(..., import.meta.url)` forms so Vite bundles the files as assets.
   return id === 'dying1'
-    ? new URL('./dying-1.wav', import.meta.url).href
-    : new URL('./dying-2.wav', import.meta.url).href;
+    ? new URL('./dying-1.mp3', import.meta.url).href
+    : new URL('./dying-2.mp3', import.meta.url).href;
 }
 
 async function loadOne(ctx: BaseAudioContext, id: SampleId): Promise<AudioBuffer> {

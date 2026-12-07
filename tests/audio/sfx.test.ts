@@ -280,7 +280,7 @@ describe('web audio sink samples', () => {
     const { counts, rates } = fakeAudio(true);
     const sink = createWebAudioSink();
     sink.unlock();
-    expect(counts.fetches.map((u) => u.split('/').pop())).toEqual(['dying-1.wav', 'dying-2.wav']);
+    expect(counts.fetches.map((u) => u.split('/').pop())).toEqual(['dying-1.mp3', 'dying-2.mp3']);
     // Not decoded yet: the fallback recipe runs (it uses oscillators).
     sink.playSample('dying1', 1, 0, 1.03, 'death');
     expect(counts.osc).toBeGreaterThan(0);
