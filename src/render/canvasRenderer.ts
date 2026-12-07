@@ -31,7 +31,10 @@ export interface Renderer {
     hit?: HitMark | null,
     messages?: MessageTracker | null,
     wince?: boolean,
+    overlay?: (fb: Framebuffer) => void,
   ): void;
+  /** Shows `draw` over the last world frame (`frozen`) or over a frame `draw` clears itself. */
+  present(draw: (fb: Framebuffer) => void, frozen: boolean): void;
 }
 
 /** First-person weapon for renderView: its sprites and the renderer-owned bob state. */
@@ -86,8 +89,10 @@ export class CanvasRenderer implements Renderer {
   private readonly art: SpriteArt = { ...buildEnemyArt(), items: buildItems(), decor: buildDecor() };
   private readonly weapon: WeaponViewInput = { art: buildFpWeapons(), bob: new WeaponBob() };
   private readonly image: ImageData;
+  /** The last world frame without its overlay, for the screens drawn over a frozen frame. */
+  private readonly frozen: Uint32Array;
   private bakedFor: { level: ParsedLevel; baked: Baked } | null = null;
-  /** Brightness exponent for postProcess (1 = neutral); an options slider sets it later. */
+  /** Brightness exponent for postProcess (1 = neutral); the Brightness option sets it. */
   gamma = 1;
   /** Draws the crosshair (and its hit confirm) when true; an options toggle sets it later. */
   crosshair = true;
@@ -108,6 +113,7 @@ export class CanvasRenderer implements Renderer {
       this.fb.out.byteLength,
     );
     this.image = new ImageData(bytes, SCREEN_W, SCREEN_H);
+    this.frozen = new Uint32Array(this.fb.out.length);
   }
 
   /** Bakes lazily and caches the result per ParsedLevel reference. */
@@ -118,7 +124,8 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * The view, then the HUD and the current message, both in fixed colours straight into the packed output. `wince`
-   * shows the portrait's wince frame (the player was just hit).
+   * shows the portrait's wince frame (the player was just hit). The frame is kept for `present`, then `overlay` (a
+   * screen line, the dev frame time) is drawn over it.
    */
   render(
     world: World,
@@ -127,6 +134,7 @@ export class CanvasRenderer implements Renderer {
     hit: HitMark | null = null,
     messages: MessageTracker | null = null,
     wince = false,
+    overlay?: (fb: Framebuffer) => void,
   ): void {
     const { fb } = this;
     this.crosshairInput.hit = hit;
@@ -134,6 +142,14 @@ export class CanvasRenderer implements Renderer {
     renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon, crosshair);
     drawHud(fb, world.player, wince);
     messages?.draw(fb, timeSec);
+    this.frozen.set(fb.out);
+    overlay?.(fb);
+    this.ctx.putImageData(this.image, 0, 0);
+  }
+
+  present(draw: (fb: Framebuffer) => void, frozen: boolean): void {
+    if (frozen) this.fb.out.set(this.frozen);
+    draw(this.fb);
     this.ctx.putImageData(this.image, 0, 0);
   }
 }

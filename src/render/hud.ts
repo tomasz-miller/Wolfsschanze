@@ -29,12 +29,12 @@ function shade(c: number, k: number): number {
  * Fixed colours: a dark warm-steel bar under a thin line (owner's choice over near-black), pale numbers, grey icons;
  * red only for low health and no ammo. Empty slots and missing weapons sit just above the bar so they stay visible.
  */
-const BAR = abgr(33, 30, 26);
+export const BAR = abgr(33, 30, 26);
 const TOP_LINE = abgr(74, 67, 56);
 const SEPARATOR = abgr(52, 48, 42);
-const VALUE = abgr(214, 206, 188);
+export const VALUE = abgr(214, 206, 188);
 /** Ammo while the knife is out: the shared pool, dimmed, because the knife uses none. */
-const VALUE_IDLE = abgr(104, 100, 92);
+export const VALUE_IDLE = abgr(104, 100, 92);
 export const HUD_WARN = abgr(206, 56, 44);
 const DROP = pal(C.crimson);
 const SLOT_EMPTY = abgr(58, 54, 47);

@@ -44,6 +44,14 @@ const GLYPHS: readonly (readonly number[])[] = DATA.map((s) => {
   return rows;
 });
 
+/**
+ * Glyphs outside ASCII, by character code, in the same row format. Only "ą" (TEXT.intro names the hero, Dąb): the "a"
+ * with an ogonek in the descender row.
+ */
+const EXTRA: Readonly<Record<number, readonly number[]>> = {
+  0x105: [0x00, 0x00, 0x0e, 0x01, 0x0f, 0x11, 0x0f, 0x02],
+};
+
 /** Width in pixels of `s` drawn at `scale`: the advance of every character less the trailing letter space. */
 export function textWidth(s: string, scale = 1): number {
   return s.length === 0 ? 0 : (s.length * GLYPH_ADVANCE - 1) * scale;
@@ -52,7 +60,7 @@ export function textWidth(s: string, scale = 1): number {
 /**
  * Draws `s` with its top-left at (x, y) straight into the packed `fb.out`, after postProcess: every set glyph pixel
  * becomes a `scale` x `scale` block of `abgr`, or `abgr` blended at `alpha` over what is there. Clipped to the
- * framebuffer; unknown characters leave a blank advance.
+ * framebuffer; unknown characters leave a blank advance ("ą" is the one non-ASCII glyph).
  */
 export function drawText(
   fb: Framebuffer,
@@ -69,7 +77,8 @@ export function drawText(
   const g = ((abgr >>> 8) & 255) * alpha;
   const b = ((abgr >>> 16) & 255) * alpha;
   for (let n = 0; n < s.length; n++) {
-    const rows = GLYPHS[s.charCodeAt(n) - 33];
+    const code = s.charCodeAt(n);
+    const rows = GLYPHS[code - 33] ?? EXTRA[code];
     if (!rows) continue;
     const gx = x + n * GLYPH_ADVANCE * scale;
     for (let row = 0; row < rows.length; row++) {

@@ -1,0 +1,274 @@
+import { OPTION_RANGES, clampOptions, type Options } from '../game/options';
+import { GLYPH_H, textWidth } from '../render/font';
+import { SCREEN_W } from '../render/framebuffer';
+import { menuItems, nextScreen, type MenuItem, type Screen } from './screens';
+import { TEXT } from './text';
+
+export type OptionKey = keyof Options;
+export type ItemId = MenuItem['id'] | 'resume' | 'quit' | 'back' | OptionKey;
+
+/** A rectangle in framebuffer pixels. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A menu item where it is drawn: label top-left (x, y), the box the mouse hits, and a slider's track. */
+export interface LaidItem {
+  id: ItemId;
+  label: string;
+  enabled: boolean;
+  note?: string;
+  x: number;
+  y: number;
+  box: Box;
+  track?: Box;
+}
+
+/** What the screen state needs to know besides the screen: selection, where options came from, save, options. */
+export interface UiState {
+  screen: Screen;
+  /** Index of the selected item in `layoutItems` (menu screens only). */
+  sel: number;
+  /** Where the options screen was opened, and returns to. */
+  optionsFrom: 'title' | 'paused';
+  /** The title offers Continue; set by the game each time the title opens. */
+  hasSave: boolean;
+  options: Options;
+  /** Time (seconds) the current screen appeared. */
+  since: number;
+}
+
+/**
+ * What the game must do after an input: start a new game or continue the saved one, resume (ask for the pointer lock),
+ * quit to the title (drop the session), go on from an any-key screen, ask for the lock from a click, or apply and save
+ * the changed options. The new screen itself is in the returned state.
+ */
+export type UiAction = 'newGame' | 'continue' | 'resume' | 'quit' | 'anyKey' | 'lock' | 'options';
+
+export interface UiResult {
+  ui: UiState;
+  action: UiAction | null;
+}
+
+/** Arrow left/right step per option. */
+export const OPTION_STEP: Readonly<Record<OptionKey, number>> = { gamma: 0.05, sensitivity: 0.1, volume: 0.05 };
+/**
+ * Intro, death and summary take input only this long after they appeared, and only a fresh press (no key repeat), so
+ * a key or button held when the screen appeared cannot skip it. Esc on the pause screen waits as long, so the Esc
+ * that released the pointer lock cannot resume at once.
+ */
+export const ANY_KEY_GUARD_SEC = 0.5;
+
+const ITEM_GAP = 14;
+const ITEM_PAD_X = 12;
+/** First item row on the title (below the title) and on the pause screen (below its header). */
+const TITLE_ITEMS_Y = 92;
+const PAUSE_ITEMS_Y = 70;
+/** Options rows: label at OPT_LABEL_X, slider track at TRACK_X. */
+const OPT_ROWS_Y = 56;
+const OPT_GAP = 16;
+const OPT_LABEL_X = 64;
+const OPT_ROW_X = 52;
+const OPT_ROW_W = 216;
+const TRACK_X = 180;
+const TRACK_W = 80;
+const OPT_KEYS: readonly OptionKey[] = ['gamma', 'sensitivity', 'volume'];
+const OPT_LABELS: Readonly<Record<OptionKey, string>> = {
+  gamma: TEXT.brightness,
+  sensitivity: TEXT.sensitivity,
+  volume: TEXT.volume,
+};
+
+const ANY_KEY_SCREENS: readonly Screen[] = ['intro', 'dead', 'summary'];
+
+/**
+ * A column of labels from row `y`, left-aligned and centred as a block on the widest label (a note does not count). Every
+ * box spans the column plus ITEM_PAD_X on both sides, so the mouse hits a row anywhere across the menu.
+ */
+function column(rows: readonly (Omit<MenuItem, 'id'> & { id: ItemId })[], y: number): LaidItem[] {
+  const w = Math.max(...rows.map((r) => textWidth(r.label)));
+  const x = (SCREEN_W - w) >> 1;
+  return rows.map((r, n) => {
+    const top = y + n * ITEM_GAP;
+    const item: LaidItem = {
+      id: r.id,
+      label: r.label,
+      enabled: r.enabled,
+      x,
+      y: top,
+      box: { x: x - ITEM_PAD_X, y: top - 3, w: w + 2 * ITEM_PAD_X, h: GLYPH_H + 6 },
+    };
+    if (r.note !== undefined) item.note = r.note;
+    return item;
+  });
+}
+
+/** The items of a menu screen where they are drawn; the renderer and the mouse both read this. Empty elsewhere. */
+export function layoutItems(ui: Pick<UiState, 'screen' | 'hasSave'>): LaidItem[] {
+  switch (ui.screen) {
+    case 'title':
+      return column(menuItems(ui.hasSave), TITLE_ITEMS_Y);
+    case 'paused':
+      return column(
+        [
+          { id: 'resume', label: TEXT.resume, enabled: true },
+          { id: 'options', label: TEXT.options, enabled: true },
+          { id: 'quit', label: TEXT.quit, enabled: true },
+        ],
+        PAUSE_ITEMS_Y,
+      );
+    case 'options': {
+      const row = (id: ItemId, label: string, y: number, slider: boolean): LaidItem => {
+        const item: LaidItem = {
+          id,
+          label,
+          enabled: true,
+          x: OPT_LABEL_X,
+          y,
+          box: { x: OPT_ROW_X, y: y - 4, w: OPT_ROW_W, h: OPT_GAP - 1 },
+        };
+        if (slider) item.track = { x: TRACK_X, y: y - 4, w: TRACK_W, h: OPT_GAP - 1 };
+        return item;
+      };
+      const items = OPT_KEYS.map((k, n) => row(k, OPT_LABELS[k], OPT_ROWS_Y + n * OPT_GAP, true));
+      items.push(row('back', TEXT.back, OPT_ROWS_Y + OPT_KEYS.length * OPT_GAP + 8, false));
+      return items;
+    }
+    default:
+      return [];
+  }
+}
+
+/** The state on page load: the title, New Game selected. */
+export function initialUi(options: Options, hasSave: boolean, now: number): UiState {
+  return { screen: 'title', sel: 0, optionsFrom: 'title', hasSave, options, since: now };
+}
+
+/** The same state on `screen`, which appeared at `now`, with its first item selected. */
+export function enterScreen(ui: UiState, screen: Screen, now: number): UiState {
+  return { ...ui, screen, sel: 0, since: now };
+}
+
+const isOption = (id: ItemId): id is OptionKey => (OPT_KEYS as readonly string[]).includes(id);
+/** Rounds away float noise, so steps land on whole hundredths. */
+const tidy = (v: number): number => Math.round(v * 1000) / 1000;
+
+function withOption(ui: UiState, key: OptionKey, value: number): UiResult {
+  const options = clampOptions({ ...ui.options, [key]: tidy(value) });
+  if (options[key] === ui.options[key]) return { ui, action: null };
+  return { ui: { ...ui, options }, action: 'options' };
+}
+
+/** Moves the selection by `d`, wrapping and skipping disabled items. */
+function move(ui: UiState, d: 1 | -1): UiState {
+  const items = layoutItems(ui);
+  let sel = ui.sel;
+  for (let n = 0; n < items.length; n++) {
+    sel = (sel + d + items.length) % items.length;
+    if (items[sel]!.enabled) return { ...ui, sel };
+  }
+  return ui;
+}
+
+function go(ui: UiState, screen: Screen, now: number, action: UiAction | null = null): UiResult {
+  return { ui: enterScreen(ui, screen, now), action };
+}
+
+/** Activates item `id` of the current menu screen. */
+function activate(ui: UiState, id: ItemId, now: number): UiResult {
+  const s = ui.screen;
+  switch (id) {
+    case 'newGame':
+      return go(ui, nextScreen(s, 'newGame'), now, 'newGame');
+    case 'continue':
+      return go(ui, nextScreen(s, 'continue'), now, 'continue');
+    case 'options': {
+      const from = s === 'paused' ? 'paused' : 'title';
+      return go({ ...ui, optionsFrom: from }, nextScreen(s, 'options'), now);
+    }
+    case 'resume':
+      return go(ui, nextScreen(s, 'resume'), now, 'resume');
+    case 'quit':
+      return go(ui, nextScreen(s, 'back'), now, 'quit');
+    case 'back':
+      return go(ui, nextScreen(s, 'back', ui.optionsFrom), now);
+    default:
+      return { ui, action: null };
+  }
+}
+
+function anyKey(ui: UiState, fresh: boolean, now: number): UiResult {
+  if (!fresh || now - ui.since < ANY_KEY_GUARD_SEC) return { ui, action: null };
+  return go(ui, nextScreen(ui.screen, 'anyKey'), now, 'anyKey');
+}
+
+/**
+ * A keydown (`code` = KeyboardEvent.code) at time `now`. Menus: arrows up/down select (wrapping, skipping Preview),
+ * Enter or Space activate, left/right step a slider, Esc goes back (options), resumes (pause, after the guard) or does
+ * nothing (title). Intro, death and summary: any fresh key after the guard. Playing (only without the pointer lock):
+ * Esc pauses.
+ */
+export function uiKey(ui: UiState, code: string, repeat: boolean, now: number): UiResult {
+  const s = ui.screen;
+  if (ANY_KEY_SCREENS.includes(s)) return anyKey(ui, !repeat, now);
+  if (s === 'playing') return code === 'Escape' && !repeat ? go(ui, nextScreen(s, 'esc'), now) : { ui, action: null };
+  const items = layoutItems(ui);
+  const item = items[ui.sel];
+  switch (code) {
+    case 'ArrowUp':
+      return { ui: move(ui, -1), action: null };
+    case 'ArrowDown':
+      return { ui: move(ui, 1), action: null };
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      if (!item || !isOption(item.id)) return { ui, action: null };
+      return withOption(ui, item.id, ui.options[item.id] + (code === 'ArrowRight' ? 1 : -1) * OPTION_STEP[item.id]);
+    case 'Enter':
+    case 'NumpadEnter':
+    case 'Space':
+      if (repeat || !item?.enabled) return { ui, action: null };
+      return activate(ui, item.id, now);
+    case 'Escape':
+      if (repeat) return { ui, action: null };
+      if (s === 'options') return go(ui, nextScreen(s, 'esc', ui.optionsFrom), now);
+      if (s === 'paused' && now - ui.since >= ANY_KEY_GUARD_SEC) return go(ui, nextScreen(s, 'esc'), now, 'resume');
+      return { ui, action: null };
+    default:
+      return { ui, action: null };
+  }
+}
+
+/** The slider value at framebuffer column `x` of `track`, on the option's step grid. */
+function trackValue(key: OptionKey, track: Box, x: number): number {
+  const [lo, hi] = OPTION_RANGES[key];
+  const t = Math.min(1, Math.max(0, (x - track.x) / (track.w - 1)));
+  const step = OPTION_STEP[key];
+  return lo + Math.round((t * (hi - lo)) / step) * step;
+}
+
+const inside = (b: Box, x: number, y: number): boolean => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+
+/**
+ * The mouse at framebuffer pixel (x, y), `click` for a left button press. Menus: hovering an enabled item selects it,
+ * a click activates it; a click on a slider's track sets the value from the position. Intro, death and summary: a
+ * click after the guard goes on. Playing (only without the pointer lock): a click asks for the lock.
+ */
+export function uiPointer(ui: UiState, x: number, y: number, click: boolean, now: number): UiResult {
+  const s = ui.screen;
+  if (ANY_KEY_SCREENS.includes(s)) return anyKey(ui, click, now);
+  if (s === 'playing') return { ui, action: click ? 'lock' : null };
+  const items = layoutItems(ui);
+  const n = items.findIndex((it) => it.enabled && inside(it.box, x, y));
+  if (n < 0) return { ui, action: null };
+  const item = items[n]!;
+  const selected = n === ui.sel ? ui : { ...ui, sel: n };
+  if (!click) return { ui: selected, action: null };
+  if (item.track && isOption(item.id)) {
+    if (!inside(item.track, x, y)) return { ui: selected, action: null };
+    return withOption(selected, item.id, trackValue(item.id, item.track, x));
+  }
+  return activate(selected, item.id, now);
+}

@@ -1,0 +1,217 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_OPTIONS, OPTION_RANGES } from '../../src/game/options';
+import { GLYPH_H, drawText, textWidth } from '../../src/render/font';
+import { SCREEN_H, SCREEN_W, VIEW_H, createFramebuffer } from '../../src/render/framebuffer';
+import type { Framebuffer } from '../../src/render/framebuffer';
+import {
+  ITEM_DISABLED,
+  ITEM_IDLE,
+  ITEM_SELECTED,
+  SCREEN_BG,
+  SCREEN_DIM,
+  SLIDER_FILL,
+  TEXT_INK,
+  drawScreen,
+  wrapText,
+} from '../../src/render/screens';
+import { enterScreen, initialUi, layoutItems, type UiState } from '../../src/ui/menu';
+import type { Screen } from '../../src/ui/screens';
+import { summaryRows } from '../../src/ui/summary';
+import { TEXT } from '../../src/ui/text';
+
+vi.mock('../../src/render/font', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/render/font')>();
+  return { ...actual, drawText: vi.fn(actual.drawText) };
+});
+const drawTextMock = vi.mocked(drawText);
+
+const VIEW_GREY = 0xff808080;
+const HUD_GREY = 0xff404040;
+const SUMMARY = { name: 'Test Level', rows: summaryRows({ kills: 3, enemies: 7, secrets: 1, secretsTotal: 2 } as never, 754) };
+
+function ui(screen: Screen, over: Partial<UiState> = {}): UiState {
+  return { ...enterScreen(initialUi({ ...DEFAULT_OPTIONS }, true, 0), screen, 0), ...over };
+}
+function frame(): Framebuffer {
+  const fb = createFramebuffer(SCREEN_W, SCREEN_H);
+  fb.out.fill(VIEW_GREY, 0, VIEW_H * SCREEN_W);
+  fb.out.fill(HUD_GREY, VIEW_H * SCREEN_W);
+  return fb;
+}
+function count(fb: Framebuffer, c: number, b = { x: 0, y: 0, w: SCREEN_W, h: SCREEN_H }): number {
+  let n = 0;
+  for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) if (fb.out[y * fb.w + x] === c) n++;
+  return n;
+}
+/** True if `s` at `scale` appears somewhere in the output with every glyph pixel exactly `ink`. */
+function shows(fb: Framebuffer, s: string, ink: number, scale = 1): boolean {
+  const probe = createFramebuffer(SCREEN_W, SCREEN_H);
+  drawText(probe, 0, 0, s, 1, scale);
+  const offs: number[][] = [];
+  probe.out.forEach((v, i) => {
+    if (v === 1) offs.push([i % SCREEN_W, Math.floor(i / SCREEN_W)]);
+  });
+  const [fx, fy] = offs[0]!;
+  for (let y = 0; y < fb.h; y++) {
+    for (let x = 0; x < fb.w; x++) {
+      if (fb.out[y * fb.w + x] !== ink) continue;
+      const ox = x - fx!;
+      const oy = y - fy!;
+      if (offs.every(([dx, dy]) => fb.out[(oy + dy!) * fb.w + ox + dx!] === ink)) return true;
+    }
+  }
+  return false;
+}
+const dim = (c: number): number => {
+  const k = (v: number): number => Math.round(v * SCREEN_DIM);
+  return (0xff000000 | (k((c >>> 16) & 255) << 16) | (k((c >>> 8) & 255) << 8) | k(c & 255)) >>> 0;
+};
+
+describe('drawScreen', () => {
+  it('title: clears to the background and draws the title and every item inside its box', () => {
+    const fb = frame();
+    const u = ui('title');
+    drawScreen(fb, u);
+    expect(count(fb, VIEW_GREY) + count(fb, HUD_GREY)).toBe(0);
+    expect(count(fb, SCREEN_BG)).toBeGreaterThan(SCREEN_W * SCREEN_H * 0.8);
+    expect(shows(fb, TEXT.title, TEXT_INK, 3)).toBe(true);
+    for (const item of layoutItems(u)) {
+      const inBox = count(fb, ITEM_SELECTED, item.box) + count(fb, ITEM_IDLE, item.box) + count(fb, ITEM_DISABLED, item.box);
+      expect(inBox, item.id).toBeGreaterThan(0);
+    }
+  });
+
+  it('title: the selected item differs from the idle ones and Preview is dim with its note', () => {
+    const fb = frame();
+    const u = ui('title', { sel: 1 });
+    drawScreen(fb, u);
+    const items = layoutItems(u);
+    expect(shows(fb, TEXT.continue, ITEM_SELECTED)).toBe(true);
+    expect(shows(fb, TEXT.newGame, ITEM_IDLE)).toBe(true);
+    expect(shows(fb, TEXT.options, ITEM_IDLE)).toBe(true);
+    expect(shows(fb, TEXT.preview, ITEM_DISABLED)).toBe(true);
+    expect(shows(fb, TEXT.comingSoon, ITEM_DISABLED)).toBe(true);
+    items.forEach((item, n) => {
+      if (n !== 1) expect(count(fb, ITEM_SELECTED, item.box), item.id).toBe(0);
+    });
+    expect(new Set([ITEM_SELECTED, ITEM_IDLE, ITEM_DISABLED, TEXT_INK]).size).toBe(4);
+  });
+
+  it('title without a save has no Continue', () => {
+    const fb = frame();
+    drawScreen(fb, ui('title', { hasSave: false }));
+    expect(shows(fb, TEXT.continue, ITEM_IDLE) || shows(fb, TEXT.continue, ITEM_SELECTED)).toBe(false);
+  });
+
+  it('intro: clears to the background and draws every intro line wrapped, Dąb included, and the prompt', () => {
+    const fb = frame();
+    drawScreen(fb, ui('intro'));
+    expect(count(fb, VIEW_GREY) + count(fb, HUD_GREY)).toBe(0);
+    for (const para of TEXT.intro) for (const line of wrapText(para, 280)) expect(shows(fb, line, TEXT_INK), line).toBe(true);
+    expect(shows(fb, 'Dąb,', TEXT_INK)).toBe(true);
+    expect(shows(fb, TEXT.pressAnyKey, ITEM_IDLE)).toBe(true);
+  });
+
+  for (const s of ['paused', 'dead', 'summary'] as const) {
+    it(`${s}: dims the view rows only, then draws its text`, () => {
+      const fb = frame();
+      drawScreen(fb, ui(s), { summary: SUMMARY });
+      expect(count(fb, VIEW_GREY)).toBe(0);
+      expect(count(fb, HUD_GREY)).toBe(SCREEN_W * (SCREEN_H - VIEW_H));
+      expect(fb.out[0]).toBe(dim(VIEW_GREY));
+      expect(count(fb, dim(VIEW_GREY))).toBeGreaterThan(SCREEN_W * VIEW_H * 0.8);
+    });
+  }
+
+  it('paused: header and the three items', () => {
+    const fb = frame();
+    drawScreen(fb, ui('paused'));
+    expect(shows(fb, TEXT.paused, TEXT_INK, 2)).toBe(true);
+    expect(shows(fb, TEXT.resume, ITEM_SELECTED)).toBe(true);
+    expect(shows(fb, TEXT.options, ITEM_IDLE)).toBe(true);
+    expect(shows(fb, TEXT.quit, ITEM_IDLE)).toBe(true);
+  });
+
+  it('dead: the death line', () => {
+    const fb = frame();
+    drawScreen(fb, ui('dead'));
+    expect(shows(fb, TEXT.died, TEXT_INK)).toBe(true);
+  });
+
+  it('summary: header, level name and the summaryRows rows', () => {
+    const fb = frame();
+    drawScreen(fb, ui('summary'), { summary: SUMMARY });
+    expect(shows(fb, TEXT.levelComplete, TEXT_INK, 2)).toBe(true);
+    expect(shows(fb, 'Test Level', ITEM_IDLE)).toBe(true);
+    expect(SUMMARY.rows.map((r) => r.value)).toEqual(['12:34', '3/7', '1/2']);
+    for (const r of SUMMARY.rows) {
+      expect(shows(fb, r.label, ITEM_IDLE), r.label).toBe(true);
+      expect(shows(fb, r.value, TEXT_INK), r.value).toBe(true);
+    }
+    expect(shows(fb, TEXT.pressAnyKey, ITEM_IDLE)).toBe(true);
+  });
+
+  it('options: from the title it clears, from the pause it dims; labels and Back drawn', () => {
+    const t = frame();
+    drawScreen(t, ui('options', { optionsFrom: 'title' }));
+    expect(count(t, VIEW_GREY) + count(t, HUD_GREY)).toBe(0);
+    const p = frame();
+    drawScreen(p, ui('options', { optionsFrom: 'paused' }));
+    expect(count(p, VIEW_GREY)).toBe(0);
+    expect(p.out[0]).toBe(dim(VIEW_GREY));
+    for (const fb of [t, p]) {
+      expect(shows(fb, TEXT.options, TEXT_INK, 2)).toBe(true);
+      expect(shows(fb, TEXT.brightness, ITEM_SELECTED)).toBe(true);
+      expect(shows(fb, TEXT.sensitivity, ITEM_IDLE)).toBe(true);
+      expect(shows(fb, TEXT.volume, ITEM_IDLE)).toBe(true);
+      expect(shows(fb, TEXT.back, ITEM_IDLE)).toBe(true);
+    }
+  });
+
+  it('options: the slider fill grows with the value', () => {
+    const [lo, hi] = OPTION_RANGES.gamma;
+    const fills = [lo, 0.8, 1.0, 1.3, hi].map((gamma) => {
+      const u = ui('options', { options: { ...DEFAULT_OPTIONS, gamma }, sel: 3 });
+      const fb = frame();
+      drawScreen(fb, u);
+      return count(fb, SLIDER_FILL, layoutItems(u)[0]!.track!);
+    });
+    for (let i = 1; i < fills.length; i++) expect(fills[i]).toBeGreaterThan(fills[i - 1]!);
+  });
+
+  it('playing (no pointer lock): leaves the frame and draws the click-to-play line', () => {
+    const fb = frame();
+    drawScreen(fb, ui('playing'));
+    expect(shows(fb, TEXT.clickToPlay, TEXT_INK)).toBe(true);
+    expect(count(fb, VIEW_GREY)).toBeGreaterThan(SCREEN_W * VIEW_H * 0.9);
+  });
+
+  it('every string drawn lies wholly inside the framebuffer', () => {
+    const cases: [Screen, Partial<UiState>][] = [
+      ['title', {}], ['title', { hasSave: false }], ['intro', {}], ['playing', {}], ['paused', {}], ['dead', {}],
+      ['summary', {}], ['options', {}], ['options', { optionsFrom: 'paused' }],
+    ];
+    for (const [s, over] of cases) {
+      drawTextMock.mockClear();
+      drawScreen(frame(), ui(s, over), { summary: SUMMARY });
+      expect(drawTextMock.mock.calls.length, s).toBeGreaterThan(0);
+      for (const [, x, y, str, , scale = 1] of drawTextMock.mock.calls) {
+        expect(x, `${s}: ${str}`).toBeGreaterThanOrEqual(0);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(x + textWidth(str, scale), `${s}: ${str}`).toBeLessThanOrEqual(SCREEN_W);
+        expect(y + (GLYPH_H + 1) * scale, `${s}: ${str}`).toBeLessThanOrEqual(s === 'title' || s === 'intro' || s === 'options' ? SCREEN_H : VIEW_H);
+      }
+    }
+  });
+});
+
+describe('wrapText', () => {
+  it('breaks at spaces so every line fits and no word is lost', () => {
+    for (const para of TEXT.intro) {
+      const lines = wrapText(para, 200);
+      for (const l of lines) expect(textWidth(l)).toBeLessThanOrEqual(200);
+      expect(lines.join(' ')).toBe(para);
+    }
+    expect(wrapText('short', 200)).toEqual(['short']);
+  });
+});

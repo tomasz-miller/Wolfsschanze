@@ -1,0 +1,177 @@
+import { OPTION_RANGES } from '../game/options';
+import { layoutItems, type LaidItem, type UiState } from '../ui/menu';
+import { TEXT } from '../ui/text';
+import { drawText, textWidth } from './font';
+import { SCREEN_H, SCREEN_W, VIEW_H } from './framebuffer';
+import type { Framebuffer } from './framebuffer';
+import { BAR, HUD_WARN, ICON_EMPTY, ICON_MISSING, ICON_OWNED, ICON_SELECTED, VALUE } from './hud';
+
+/**
+ * Screen colours, all from the HUD: the bar's warm steel as the background, its pale value colour for text, the icon
+ * greys for menu items, and the low-health red as the one accent (the selection mark).
+ */
+export const SCREEN_BG = BAR;
+export const TEXT_INK = VALUE;
+export const ITEM_SELECTED = ICON_SELECTED;
+export const ITEM_IDLE = ICON_OWNED;
+export const ITEM_DISABLED = ICON_EMPTY;
+export const ACCENT = HUD_WARN;
+/** Slider: the filled part (brighter on the selected row) and the rest of the track. */
+export const SLIDER_FILL = ICON_OWNED;
+const SLIDER_FILL_SELECTED = ICON_SELECTED;
+const SLIDER_TRACK = ICON_MISSING;
+/** Text over a frozen frame gets a 1 px shadow down and right, like the in-game messages. */
+const SHADOW = 0xff0a0b0c;
+/** Paused, death, summary and options over the pause darken the view rows to this fraction. */
+export const SCREEN_DIM = 0.3;
+
+const TITLE_Y = 36;
+const TITLE_SCALE = 3;
+const HEADER_SCALE = 2;
+const HEADER_Y = 36;
+const OPTIONS_HEADER_Y = 24;
+const SUMMARY_HEADER_Y = 28;
+const SUMMARY_NAME_Y = 50;
+const SUMMARY_ROWS_Y = 70;
+const SUMMARY_ROW_GAP = 12;
+const SUMMARY_LABEL_X = 112;
+const SUMMARY_VALUE_RIGHT = 208;
+const SUMMARY_PROMPT_Y = 122;
+const DEAD_Y = 76;
+const CLICK_TO_PLAY_Y = 60;
+const INTRO_W = 280;
+const INTRO_LINE = 10;
+const INTRO_PARA = 6;
+const INTRO_PROMPT_Y = 164;
+const NOTE_GAP = 8;
+const TRACK_H = 3;
+
+/** Packed ABGR times `k` per channel, opaque. */
+function scaled(c: number, k: number): number {
+  const ch = (v: number): number => Math.round(v * k);
+  return (0xff000000 | (ch((c >>> 16) & 255) << 16) | (ch((c >>> 8) & 255) << 8) | ch(c & 255)) >>> 0;
+}
+
+function rect(fb: Framebuffer, x: number, y: number, w: number, h: number, c: number): void {
+  for (let j = y; j < y + h; j++) fb.out.fill(c, j * fb.w + x, j * fb.w + x + w);
+}
+
+function dimView(fb: Framebuffer): void {
+  const { out } = fb;
+  for (let i = 0; i < VIEW_H * fb.w; i++) out[i] = scaled(out[i]!, SCREEN_DIM);
+}
+
+/** Greedy word wrap: lines of whole words, each at most `maxW` pixels wide at scale 1. */
+export function wrapText(s: string, maxW: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of s.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && textWidth(next) > maxW) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+interface Ink {
+  shadow: boolean;
+}
+
+function text(fb: Framebuffer, ink: Ink, x: number, y: number, s: string, c: number, scale = 1): void {
+  if (ink.shadow) drawText(fb, x + 1, y + 1, s, SHADOW, scale);
+  drawText(fb, x, y, s, c, scale);
+}
+
+function centred(fb: Framebuffer, ink: Ink, y: number, s: string, c: number, scale = 1): void {
+  text(fb, ink, (SCREEN_W - textWidth(s, scale)) >> 1, y, s, c, scale);
+}
+
+function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[]): void {
+  items.forEach((item, n) => {
+    const selected = n === ui.sel && item.enabled;
+    text(fb, ink, item.x, item.y, item.label, !item.enabled ? ITEM_DISABLED : selected ? ITEM_SELECTED : ITEM_IDLE);
+    if (item.note) text(fb, ink, item.x + textWidth(item.label) + NOTE_GAP, item.y, item.note, ITEM_DISABLED);
+    if (selected) rect(fb, item.x - 7, item.y + 3, 3, 1, ACCENT);
+    if (item.track && item.id in OPTION_RANGES) {
+      const key = item.id as keyof typeof OPTION_RANGES;
+      const [lo, hi] = OPTION_RANGES[key];
+      const t = Math.min(1, Math.max(0, (ui.options[key] - lo) / (hi - lo)));
+      const fill = Math.round(t * item.track.w);
+      const y = item.y + 2;
+      rect(fb, item.track.x, y, item.track.w, TRACK_H, SLIDER_TRACK);
+      rect(fb, item.track.x, y, fill, TRACK_H, selected ? SLIDER_FILL_SELECTED : SLIDER_FILL);
+    }
+  });
+}
+
+/** What some screens show besides the state: the finished level's name and summary rows. */
+export interface ScreenInfo {
+  summary?: { name: string; rows: readonly { label: string; value: string }[] };
+}
+
+/**
+ * Draws the screen of `ui` straight into the packed `fb.out`, after postProcess and the HUD, in fixed colours. Title,
+ * intro and options opened from the title clear the whole frame to SCREEN_BG first. Paused, death, summary and options
+ * opened from the pause darken the view rows of the frozen frame (the HUD stays) and draw over them with a shadow.
+ * Playing (only drawn without the pointer lock) adds the click-to-play line to the live frame.
+ */
+export function drawScreen(fb: Framebuffer, ui: UiState, info: ScreenInfo = {}): void {
+  const s = ui.screen;
+  const clear = s === 'title' || s === 'intro' || (s === 'options' && ui.optionsFrom === 'title');
+  if (clear) rect(fb, 0, 0, SCREEN_W, SCREEN_H, SCREEN_BG);
+  else if (s !== 'playing') dimView(fb);
+  const ink: Ink = { shadow: !clear };
+  switch (s) {
+    case 'title':
+      centred(fb, ink, TITLE_Y, TEXT.title, TEXT_INK, TITLE_SCALE);
+      drawItems(fb, ink, ui, layoutItems(ui));
+      return;
+    case 'intro': {
+      const paras = TEXT.intro.map((p) => wrapText(p, INTRO_W));
+      const lines = paras.reduce((n, p) => n + p.length, 0);
+      const h = lines * INTRO_LINE + (paras.length - 1) * INTRO_PARA;
+      let y = (INTRO_PROMPT_Y - h) >> 1;
+      const x = (SCREEN_W - INTRO_W) >> 1;
+      for (const p of paras) {
+        for (const line of p) {
+          text(fb, ink, x, y, line, TEXT_INK);
+          y += INTRO_LINE;
+        }
+        y += INTRO_PARA;
+      }
+      centred(fb, ink, INTRO_PROMPT_Y, TEXT.pressAnyKey, ITEM_IDLE);
+      return;
+    }
+    case 'playing':
+      centred(fb, ink, CLICK_TO_PLAY_Y, TEXT.clickToPlay, TEXT_INK);
+      return;
+    case 'paused':
+      centred(fb, ink, HEADER_Y, TEXT.paused, TEXT_INK, HEADER_SCALE);
+      drawItems(fb, ink, ui, layoutItems(ui));
+      return;
+    case 'options':
+      centred(fb, ink, OPTIONS_HEADER_Y, TEXT.options, TEXT_INK, HEADER_SCALE);
+      drawItems(fb, ink, ui, layoutItems(ui));
+      return;
+    case 'dead':
+      centred(fb, ink, DEAD_Y, TEXT.died, TEXT_INK);
+      return;
+    case 'summary': {
+      centred(fb, ink, SUMMARY_HEADER_Y, TEXT.levelComplete, TEXT_INK, HEADER_SCALE);
+      const sum = info.summary;
+      if (sum) {
+        centred(fb, ink, SUMMARY_NAME_Y, sum.name, ITEM_IDLE);
+        sum.rows.forEach((r, n) => {
+          const y = SUMMARY_ROWS_Y + n * SUMMARY_ROW_GAP;
+          text(fb, ink, SUMMARY_LABEL_X, y, r.label, ITEM_IDLE);
+          text(fb, ink, SUMMARY_VALUE_RIGHT - textWidth(r.value), y, r.value, TEXT_INK);
+        });
+      }
+      centred(fb, ink, SUMMARY_PROMPT_Y, TEXT.pressAnyKey, ITEM_IDLE);
+      return;
+    }
+  }
+}
