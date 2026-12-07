@@ -89,21 +89,22 @@ const OPT_LABELS: Readonly<Record<OptionKey, string>> = {
 const ANY_KEY_SCREENS: readonly Screen[] = ['intro', 'dead', 'summary'];
 
 /**
- * A column of labels from row `y`, left-aligned and centred as a block on the widest label (a note does not count). Every
- * box spans the column plus ITEM_PAD_X on both sides, so the mouse hits a row anywhere across the menu.
+ * A column of labels from row `y`, each centred on its own on the screen's centre column (18d fix 1); a note is drawn to
+ * the right of its label and does not move it. Every box spans the widest label, centred, plus ITEM_PAD_X on both
+ * sides, so the mouse hits a row anywhere across the menu.
  */
 function column(rows: readonly (Omit<MenuItem, 'id'> & { id: ItemId })[], y: number): LaidItem[] {
   const w = Math.max(...rows.map((r) => textWidth(r.label)));
-  const x = (SCREEN_W - w) >> 1;
+  const boxX = (SCREEN_W - w) >> 1;
   return rows.map((r, n) => {
     const top = y + n * ITEM_GAP;
     const item: LaidItem = {
       id: r.id,
       label: r.label,
       enabled: r.enabled,
-      x,
+      x: (SCREEN_W - textWidth(r.label)) >> 1,
       y: top,
-      box: { x: x - ITEM_PAD_X, y: top - 3, w: w + 2 * ITEM_PAD_X, h: GLYPH_H + 6 },
+      box: { x: boxX - ITEM_PAD_X, y: top - 3, w: w + 2 * ITEM_PAD_X, h: GLYPH_H + 6 },
     };
     if (r.note !== undefined) item.note = r.note;
     return item;
