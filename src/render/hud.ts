@@ -25,21 +25,24 @@ function shade(c: number, k: number): number {
   return abgr(Math.round((c & 255) * k), Math.round(((c >>> 8) & 255) * k), Math.round(((c >>> 16) & 255) * k));
 }
 
-/** Fixed colours: a near-black bar under a thin line, pale numbers, grey icons; red only for low health and no ammo. */
-const BAR = abgr(11, 11, 12);
-const TOP_LINE = abgr(46, 44, 40);
-const SEPARATOR = abgr(27, 27, 28);
+/**
+ * Fixed colours: a dark warm-steel bar under a thin line (owner's choice over near-black), pale numbers, grey icons;
+ * red only for low health and no ammo. Empty slots and missing weapons sit just above the bar so they stay visible.
+ */
+const BAR = abgr(33, 30, 26);
+const TOP_LINE = abgr(74, 67, 56);
+const SEPARATOR = abgr(52, 48, 42);
 const VALUE = abgr(214, 206, 188);
 /** Ammo while the knife is out: the shared pool, dimmed, because the knife uses none. */
 const VALUE_IDLE = abgr(104, 100, 92);
 export const HUD_WARN = abgr(206, 56, 44);
 const DROP = pal(C.crimson);
-const SLOT_EMPTY = abgr(38, 37, 36);
+const SLOT_EMPTY = abgr(58, 54, 47);
 /** Weapon icon colours: in hand, owned, owned without ammo, not owned. */
 export const ICON_SELECTED = abgr(228, 220, 200);
 export const ICON_OWNED = abgr(118, 114, 106);
-export const ICON_EMPTY = abgr(70, 68, 64);
-export const ICON_MISSING = abgr(34, 34, 36);
+export const ICON_EMPTY = abgr(84, 80, 72);
+export const ICON_MISSING = abgr(56, 52, 45);
 /** The slash over an owned firearm when the ammo is out. */
 export const ICON_SLASH = abgr(184, 44, 36);
 /** Grips and stocks are this much darker than the rest of an icon. */
