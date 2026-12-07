@@ -110,6 +110,11 @@ function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[]): v
 /** What some screens show besides the state: the finished level's name and summary rows. */
 export interface ScreenInfo {
   summary?: { name: string; rows: readonly { label: string; value: string }[] };
+  /**
+   * The death camera's state while it runs (Task 18d): the renderer has already darkened the view, so the death screen
+   * does not dim it, and shows its text only once `textVisible`. Without it death dims and shows the text at once.
+   */
+  deathCam?: { textVisible: boolean };
 }
 
 /**
@@ -121,8 +126,9 @@ export interface ScreenInfo {
 export function drawScreen(fb: Framebuffer, ui: UiState, info: ScreenInfo = {}): void {
   const s = ui.screen;
   const clear = s === 'title' || s === 'intro' || (s === 'options' && ui.optionsFrom === 'title');
+  const deathCam = s === 'dead' ? info.deathCam : undefined;
   if (clear) rect(fb, 0, 0, SCREEN_W, SCREEN_H, SCREEN_BG);
-  else if (s !== 'playing') dimView(fb);
+  else if (s !== 'playing' && !deathCam) dimView(fb);
   const ink: Ink = { shadow: !clear };
   switch (s) {
     case 'title':
@@ -157,7 +163,7 @@ export function drawScreen(fb: Framebuffer, ui: UiState, info: ScreenInfo = {}):
       drawItems(fb, ink, ui, layoutItems(ui));
       return;
     case 'dead':
-      centred(fb, ink, DEAD_Y, TEXT.died, TEXT_INK);
+      if (!deathCam || deathCam.textVisible) centred(fb, ink, DEAD_Y, TEXT.died, TEXT_INK);
       return;
     case 'summary': {
       centred(fb, ink, SUMMARY_HEADER_Y, TEXT.levelComplete, TEXT_INK, HEADER_SCALE);

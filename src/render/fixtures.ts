@@ -3,6 +3,7 @@ import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { NOIR } from './lighting';
 import type { FrameLight } from './lighting';
+import { EYE_Z } from './raycast';
 import type { Camera } from './raycast';
 
 /**
@@ -130,13 +131,14 @@ function quad(c: Ctx, ax: number, ay: number, bx: number, by: number, z0: number
     b = col[2] * c.mb;
   }
   const half = VIEW_H / 2;
+  const eye = cam.z ?? EYE_Z;
   for (let x = Math.max(0, x0); x <= Math.min(w - 1, x1); x++) {
     const t = span > 1e-6 ? Math.min(1, Math.max(0, (x + 0.5 - xa) / span)) : 0.5;
     const d = 1 / (ia + (ib - ia) * t);
     if (depth[x]! < d) continue;
     const scale = VIEW_H / d;
-    const yt = half - (z1 - 0.5) * scale;
-    const yb = half - (z0 - 0.5) * scale;
+    const yt = half - (z1 - eye) * scale;
+    const yb = half - (z0 - eye) * scale;
     let y0 = Math.ceil(yt - 0.5);
     let y1 = Math.ceil(yb - 0.5) - 1;
     if (y1 < y0) y0 = y1 = Math.floor((yt + yb) / 2);

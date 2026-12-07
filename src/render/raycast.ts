@@ -30,6 +30,11 @@ export interface Camera {
   dirY: number;
   planeX: number;
   planeY: number;
+  /**
+   * Eye height in wall heights above the floor (default EYE_Z). With the horizon fixed at VIEW_H / 2, a world height h
+   * at perpendicular depth d is at screen row VIEW_H / 2 + (z - h) * VIEW_H / d. Only the death camera lowers it.
+   */
+  z?: number;
 }
 
 export type ShadeFn = (
@@ -44,6 +49,8 @@ export type ShadeFn = (
 
 /** Length of the camera plane vector: the screen half-width at distance 1 (FOV of about 67 degrees). */
 export const PLANE_LEN = 0.66;
+/** Eye height of a standing player in wall heights above the floor: the horizon is at the middle of a wall. */
+export const EYE_Z = 0.5;
 
 export function cameraFromPlayer(p: Player): Camera {
   const dirX = Math.cos(p.angle);
@@ -54,6 +61,7 @@ export function cameraFromPlayer(p: Player): Camera {
     dirY,
     planeX: -dirY * PLANE_LEN,
     planeY: dirX * PLANE_LEN,
+    z: EYE_Z,
   };
 }
 
@@ -274,6 +282,27 @@ for (let y = 0; y < VIEW_H; y++) {
   rowDist[y] = VIEW_H / 2 / dy;
 }
 
+/** Row distances for the last eye height other than EYE_Z (the death camera changes it every frame while it falls). */
+let lowRowDist: { z: number; rows: Float32Array } | null = null;
+
+/**
+ * Perpendicular distance of the floor (rows below the horizon) or ceiling (rows above) seen in each view row with the
+ * eye at `z`: floor `z * VIEW_H / (y + 0.5 - VIEW_H / 2)`, ceiling `(1 - z) * VIEW_H / (VIEW_H / 2 - y - 0.5)`.
+ * The table for EYE_Z is built once; one more is kept for the last other `z`.
+ */
+function rowDistFor(z: number): Float32Array {
+  if (z === EYE_Z) return rowDist;
+  if (lowRowDist?.z !== z) {
+    const rows = lowRowDist?.rows ?? new Float32Array(VIEW_H);
+    const half = VIEW_H / 2;
+    for (let y = 0; y < VIEW_H; y++) {
+      rows[y] = y + 0.5 > half ? (z * VIEW_H) / (y + 0.5 - half) : ((1 - z) * VIEW_H) / (half - y - 0.5);
+    }
+    lowRowDist = { z, rows };
+  }
+  return lowRowDist.rows;
+}
+
 const shadeOut = new Float32Array(3);
 
 /** Light factor the lit signal lamp of the alarm switch never drops below. */
@@ -281,14 +310,19 @@ const SWITCH_LAMP_GLOW = 1.2;
 /** Red the lit signal lamp adds to the one-texel ring of box around it. */
 const SWITCH_HALO = [0.1, 0.012, 0.008] as const;
 
-/** Draws walls, floor and ceiling into rows 0..VIEW_H-1 of `fb` (HUD rows untouched) and fills fb.depth and fb.pixDist. */
+/**
+ * Draws walls, floor and ceiling into rows 0..VIEW_H-1 of `fb` (HUD rows untouched) and fills fb.depth and fb.pixDist.
+ * `cam` defaults to the player's eye; its `z` sets the eye height.
+ */
 export function drawWorldGeometry(
   fb: Framebuffer,
   world: World,
   tex: ReturnType<typeof buildTextures>,
   shade: ShadeFn,
+  cam: Camera = cameraFromPlayer(world.player),
 ): void {
-  const cam = cameraFromPlayer(world.player);
+  const z = cam.z ?? EYE_Z;
+  const rows = rowDistFor(z);
   const { w, rgb, pixDist } = fb;
   const ox = cam.pos.x;
   const oy = cam.pos.y;
@@ -309,10 +343,11 @@ export function drawWorldGeometry(
     const rl = Math.hypot(rdx, rdy);
     const wallDist = hit.dist * rl;
 
+    // One wall height in pixels; the wall spans heights 0..1, the eye is at z.
     const lineH = VIEW_H / hit.dist;
-    const top = half - lineH / 2;
+    const top = half - (1 - z) * lineH;
     const wallStart = Math.max(0, Math.ceil(top - 0.5));
-    const wallEnd = Math.min(VIEW_H - 1, Math.ceil(half + lineH / 2 - 0.5) - 1);
+    const wallEnd = Math.min(VIEW_H - 1, Math.ceil(half + z * lineH - 0.5) - 1);
 
     // Wall slice. The alarm switch shows its lever down, and its signal lamp glows, once the alarm is on.
     const switchOn = alarmOn && hit.tex === 'alarmSwitch';
@@ -349,7 +384,7 @@ export function drawWorldGeometry(
 
     // Ceiling (above the wall slice).
     for (let y = 0; y < wallStart; y++) {
-      const d = rowDist[y]!;
+      const d = rows[y]!;
       const wx = ox + rdx * d;
       const wy = oy + rdy * d;
       const tu = Math.floor((wx - Math.floor(wx)) * TEX);
@@ -365,7 +400,7 @@ export function drawWorldGeometry(
 
     // Floor (below the wall slice).
     for (let y = wallEnd + 1; y < VIEW_H; y++) {
-      const d = rowDist[y]!;
+      const d = rows[y]!;
       const wx = ox + rdx * d;
       const wy = oy + rdy * d;
       const fx = Math.floor(wx);

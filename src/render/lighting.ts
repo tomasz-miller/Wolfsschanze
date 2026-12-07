@@ -3,6 +3,7 @@ import { SUB, WALL_SAMPLES } from './bake';
 import type { Baked, BakedLight } from './bake';
 import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
+import { EYE_Z } from './raycast';
 import type { Camera, ShadeFn } from './raycast';
 
 /** Visual constants of the approved "noir in a bunker" look (sketch variant B). */
@@ -398,6 +399,7 @@ export function applyFogPass(fb: Framebuffer, cam: Camera, lights: readonly Fram
 export function drawLampGlows(fb: Framebuffer, cam: Camera, lights: readonly FrameLight[]): void {
   const { w, rgb, depth, spriteDepth } = fb;
   const invDet = 1 / (cam.planeX * cam.dirY - cam.dirX * cam.planeY);
+  const eye = cam.z ?? EYE_Z;
   for (let k = 0; k < lights.length; k++) {
     const l = lights[k]!;
     if (l.intensity <= 0) continue;
@@ -407,7 +409,7 @@ export function drawLampGlows(fb: Framebuffer, cam: Camera, lights: readonly Fra
     const tY = invDet * (-cam.planeY * dx + cam.planeX * dy);
     if (tY < 0.2 || tY > 40) continue;
     const sx = (w / 2) * (1 + tX / tY);
-    const sy = VIEW_H / 2 - ((l.z - 0.5) * VIEW_H) / tY;
+    const sy = VIEW_H / 2 - ((l.z - eye) * VIEW_H) / tY;
     const rc = Math.max(1, (VIEW_H / tY) * 0.035);
     const R = rc * (4 + NOIR.scatter * 6);
     const fogk = Math.exp(-NOIR.fogDensity * tY);

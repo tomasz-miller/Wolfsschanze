@@ -3,10 +3,12 @@ import { createInput } from './platform/input';
 import { computeViewport } from './platform/viewport';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HitConfirm } from './render/crosshair';
+import { deathCam } from './render/deathCam';
 import type { Framebuffer } from './render/framebuffer';
 import { SCREEN_H, SCREEN_W } from './render/framebuffer';
 import { WinceTracker } from './render/hud';
 import { FlashTracker } from './render/lighting';
+import type { DynLight } from './render/lighting';
 import { MessageTracker } from './render/messages';
 import { drawFrameTime, drawScreen, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
@@ -20,7 +22,7 @@ import { loadSave } from './game/save';
 import { createSession, type Session } from './game/session';
 import { browserStore, memoryStore } from './platform/storage';
 import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
-import { enterScreen, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
+import { enterFromPlay, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen } from './ui/screens';
 import { summaryRows } from './ui/summary';
 import { TEXT } from './ui/text';
@@ -74,6 +76,10 @@ let renderTime = 0;
 let session: Session | null = null;
 /** Set when a screen over a frozen frame opens: the next frame renders the world once more under it. */
 let freezeNext = false;
+/** Clock time (seconds, the render clock) Dąb's death was seen; drives the death camera. Null while alive. */
+let deathAt: number | null = null;
+/** No muzzle flashes while dead: the tick no longer advances, so the last one would stay lit for good. */
+const NO_FLASHES: readonly DynLight[] = [];
 /** Dev (F3): show the frame time, smoothed over the rendered frames. */
 let showFrameTime = false;
 let frameMs = 0;
@@ -113,6 +119,7 @@ function resetLevelState(): void {
   wince = new WinceTracker();
   sink.loop('siren', false);
   footsteps.reset();
+  deathAt = null;
 }
 
 /** Runs effects from `screenChange` or `lockGranted`, in order. */
@@ -167,10 +174,16 @@ function apply(r: UiResult): void {
   run(screenChange(prev, ui.screen, r.action));
 }
 
-/** The screen `ev` leads to from playing, at once (lock lost, blur, death, the elevator). */
+/**
+ * The screen `ev` leads to from playing, at once (lock lost, blur, death, the elevator). Death starts the death camera;
+ * its screen counts as appeared only when the camera is done (`enterFromPlay`).
+ */
 function leavePlaying(ev: 'esc' | 'died' | 'levelComplete'): void {
   if (ui.screen !== 'playing') return;
-  apply({ ui: enterScreen(ui, nextScreen('playing', ev), now()), action: null });
+  const t = now();
+  const next = nextScreen('playing', ev);
+  if (next === 'dead') deathAt = t;
+  apply({ ui: enterFromPlay(ui, next, t), action: null });
 }
 
 /** Mouse position in framebuffer pixels. */
@@ -259,7 +272,18 @@ const loop = createGameLoop({
     const s = ui.screen;
     const world = session?.world;
     const overFrame = FROZEN_SCREENS.includes(s) || (s === 'options' && ui.optionsFrom === 'paused');
-    if (world && (s === 'playing' || (freezeNext && overFrame))) {
+    if (world && s === 'dead' && deathAt !== null) {
+      // Death camera: the world as it was at death (the sim no longer steps), drawn every frame from the falling eye,
+      // with lamp flicker and the alarm pulse on render time; no flashes, hit marks or messages. The death screen
+      // draws its text over it once the camera is done.
+      const cam = deathCam(t - deathAt);
+      const overlay = (fb: Framebuffer): void => {
+        drawScreen(fb, ui, { deathCam: cam });
+        drawDev(fb);
+      };
+      renderer.render(world, t, NO_FLASHES, null, null, false, overlay, cam);
+      freezeNext = false;
+    } else if (world && (s === 'playing' || (freezeNext && overFrame))) {
       // Live play; without the lock the same frame with its click-to-play line. Right after play stops, one last world
       // frame (the death, the elevator) becomes the frozen frame under the screen.
       const overlay = s === 'playing' && locked() ? drawDev : drawUi;

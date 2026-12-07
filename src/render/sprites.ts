@@ -11,6 +11,7 @@ import type { Enemy, World } from '../sim/types';
 import { VIEW_H } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
 import { NOIR } from './lighting';
+import { EYE_Z } from './raycast';
 import type { Camera, ShadeFn } from './raycast';
 
 export interface SpriteDraw {
@@ -96,7 +97,7 @@ interface Projected {
 
 /**
  * Depth-tested, lit sprite pass. Same projection as walls (column from cameraX in -1..1, height
- * VIEW_H / perpDist, horizon at VIEW_H/2), so feet sit on the floor. Far to near; palette index 0 is transparent;
+ * VIEW_H / perpDist, horizon at VIEW_H/2, eye at cam.z), so feet sit on the floor. Far to near; palette index 0 is transparent;
  * a column is skipped where a wall is nearer than the sprite. Writes fb.pixDist so the fog pass covers sprites,
  * and fb.spriteDepth (reset here each frame) so lamp glows behind a sprite are hidden.
  */
@@ -111,6 +112,7 @@ export function drawSprites(
   spriteDepth.fill(Infinity);
   const invDet = 1 / (cam.planeX * cam.dirY - cam.dirX * cam.planeY);
   const half = VIEW_H / 2;
+  const eye = cam.z ?? EYE_Z;
 
   const list: Projected[] = [];
   for (const item of items) {
@@ -127,7 +129,8 @@ export function drawSprites(
     const { sprite, mirror } = item;
     const spriteH = (item.scale * VIEW_H) / ty;
     const spriteW = (spriteH * sprite.w) / sprite.h;
-    const bottom = half + VIEW_H / ty / 2;
+    // Feet at height 0, the eye at `eye`: the floor row at this depth.
+    const bottom = half + eye * (VIEW_H / ty);
     const top = bottom - spriteH;
     const left = sx - spriteW / 2;
 

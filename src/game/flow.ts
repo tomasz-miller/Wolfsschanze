@@ -22,7 +22,7 @@ export type Effect =
   | 'requestLock'
   | 'exitLock';
 
-/** Screens drawn over the frozen last frame of play. */
+/** Screens drawn over the frozen last frame of play. Death draws over the live death camera instead (game.ts, Task 18d). */
 export const FROZEN_SCREENS: readonly Screen[] = ['paused', 'dead', 'summary'];
 /** Death and the summary keep the pointer lock, so a click goes on without asking for it again. */
 export const KEEPS_LOCK: readonly Screen[] = ['dead', 'summary'];

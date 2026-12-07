@@ -1,4 +1,4 @@
-import { buildFpWeapons } from '../art/fpWeapons';
+import { FP_H, buildFpWeapons } from '../art/fpWeapons';
 import type { FpWeaponArt } from '../art/fpWeapons';
 import { buildDecor } from '../art/decor';
 import { buildEnemyArt } from '../art/enemies';
@@ -9,6 +9,8 @@ import { bakeLighting } from './bake';
 import type { Baked } from './bake';
 import { drawCrosshair } from './crosshair';
 import type { HitMark } from './crosshair';
+import { darkenView, rollView } from './deathCam';
+import type { DeathCam } from './deathCam';
 import { drawLampFixtures } from './fixtures';
 import { SCREEN_H, SCREEN_W, createFramebuffer } from './framebuffer';
 import type { Framebuffer } from './framebuffer';
@@ -21,7 +23,7 @@ import { cameraFromPlayer, drawWorldGeometry } from './raycast';
 import { drawSprites, floorLightSampler, worldSpriteDraws } from './sprites';
 import type { SpriteArt } from './sprites';
 import { buildTextures } from './textures';
-import { WeaponBob, drawWeaponView } from './weaponView';
+import { FP_SCALE, WeaponBob, drawWeaponView } from './weaponView';
 
 export interface Renderer {
   render(
@@ -32,6 +34,7 @@ export interface Renderer {
     messages?: MessageTracker | null,
     wince?: boolean,
     overlay?: (fb: Framebuffer) => void,
+    death?: DeathCam | null,
   ): void;
   /** Shows `draw` over the last world frame (`frozen`) or over a frame `draw` clears itself. */
   present(draw: (fb: Framebuffer) => void, frozen: boolean): void;
@@ -48,9 +51,14 @@ export interface CrosshairInput {
   hit: HitMark | null;
 }
 
+/** Screen pixels the weapon slides down when the death camera's weaponDrop reaches 1: its whole height. */
+const WEAPON_DROP_PX = FP_H * FP_SCALE;
+
 /**
  * The world part of a frame: geometry+shading -> sprites (enemies, pickups and decor in one list) -> lamp fixtures -> fog -> lamp glows -> weapon view -> tonemap/dither/pack
  * -> crosshair (view rows only). Without `weapon` no weapon is drawn; without `crosshair` no crosshair.
+ * With `death` (the death camera, Task 18d) the eye is at `death.z`, the weapon slides down by `death.weaponDrop` of
+ * its height (none once it is 1), no crosshair is drawn, and the packed view rows are rolled and darkened last.
  */
 export function renderView(
   fb: Framebuffer,
@@ -63,23 +71,32 @@ export function renderView(
   art: SpriteArt,
   weapon?: WeaponViewInput,
   crosshair?: CrosshairInput,
+  death?: DeathCam,
 ): void {
   const shade = makeShade(world, baked, dyn, timeSec);
-  drawWorldGeometry(fb, world, tex, shade);
   const cam = cameraFromPlayer(world.player);
+  if (death) cam.z = death.z;
+  drawWorldGeometry(fb, world, tex, shade, cam);
   const sampleLight = floorLightSampler(shade);
   drawSprites(fb, worldSpriteDraws(world, cam, art), cam, sampleLight);
   const frame = frameLights(world, baked, timeSec);
   drawLampFixtures(fb, cam, baked.lights, frame, sampleLight);
   applyFogPass(fb, cam, scatterLights(cam, baked, frame, world.level.width));
   drawLampGlows(fb, cam, frame);
-  if (weapon) {
+  const drop = death?.weaponDrop ?? 0;
+  if (weapon && drop < 1) {
     const { pos } = world.player;
-    drawWeaponView(fb, world, weapon.art, sampleLight(pos.x, pos.y), weapon.bob.update(pos.x, pos.y, timeSec));
+    const bob = weapon.bob.update(pos.x, pos.y, timeSec);
+    const sway = drop > 0 ? { dx: bob.dx, dy: bob.dy + drop * WEAPON_DROP_PX } : bob;
+    drawWeaponView(fb, world, weapon.art, sampleLight(pos.x, pos.y), sway);
   }
   postProcess(fb, gamma);
   // After the pack: drawn straight into the output for the weapon in hand, so it stays crisp.
-  if (crosshair) drawCrosshair(fb, world.player.current, crosshair.hit);
+  if (crosshair && !death) drawCrosshair(fb, world.player.current, crosshair.hit);
+  if (death) {
+    rollView(fb, death.roll);
+    darkenView(fb, death.dark);
+  }
 }
 
 export class CanvasRenderer implements Renderer {
@@ -125,7 +142,8 @@ export class CanvasRenderer implements Renderer {
   /**
    * The view, then the HUD and the current message, both in fixed colours straight into the packed output. `wince`
    * shows the portrait's wince frame (the player was just hit). The frame is kept for `present`, then `overlay` (a
-   * screen line, the dev frame time) is drawn over it.
+   * screen line, the dev frame time) is drawn over it. `death` is the death camera's pose while Dąb is dead: no
+   * crosshair then.
    */
   render(
     world: World,
@@ -135,11 +153,13 @@ export class CanvasRenderer implements Renderer {
     messages: MessageTracker | null = null,
     wince = false,
     overlay?: (fb: Framebuffer) => void,
+    death: DeathCam | null = null,
   ): void {
     const { fb } = this;
     this.crosshairInput.hit = hit;
-    const crosshair = this.crosshair ? this.crosshairInput : undefined;
-    renderView(fb, world, this.tex, this.bake(world.level), timeSec, dyn, this.gamma, this.art, this.weapon, crosshair);
+    const crosshair = this.crosshair && !death ? this.crosshairInput : undefined;
+    const baked = this.bake(world.level);
+    renderView(fb, world, this.tex, baked, timeSec, dyn, this.gamma, this.art, this.weapon, crosshair, death ?? undefined);
     drawHud(fb, world.player, wince);
     messages?.draw(fb, timeSec);
     this.frozen.set(fb.out);

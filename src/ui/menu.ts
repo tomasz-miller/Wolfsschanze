@@ -1,4 +1,5 @@
 import { OPTION_RANGES, clampOptions, type Options } from '../game/options';
+import { DEATH_TEXT_SEC } from '../render/deathCam';
 import { GLYPH_H, textWidth } from '../render/font';
 import { SCREEN_W } from '../render/framebuffer';
 import { menuItems, nextScreen, type MenuItem, type Screen } from './screens';
@@ -37,7 +38,10 @@ export interface UiState {
   /** The title offers Continue; set by the game each time the title opens. */
   hasSave: boolean;
   options: Options;
-  /** Time (seconds) the current screen appeared. */
+  /**
+   * Time (seconds) the current screen appeared. The death screen appears with its text, after the death camera
+   * (`enterFromPlay`), so its any-key guard starts only then.
+   */
   since: number;
 }
 
@@ -150,6 +154,15 @@ export function initialUi(options: Options, hasSave: boolean, now: number): UiSt
 /** The same state on `screen`, which appeared at `now`, with its first item selected. */
 export function enterScreen(ui: UiState, screen: Screen, now: number): UiState {
   return { ...ui, screen, sel: 0, since: now };
+}
+
+/**
+ * The state when play stops at `now` for `screen` (pause, death, summary). Death appears DEATH_TEXT_SEC later, when
+ * the death camera has fallen and darkened and its text shows (Task 18d), so a key cannot skip the fall; the others
+ * appear at once.
+ */
+export function enterFromPlay(ui: UiState, screen: Screen, now: number): UiState {
+  return enterScreen(ui, screen, screen === 'dead' ? now + DEATH_TEXT_SEC : now);
 }
 
 const isOption = (id: ItemId): id is OptionKey => (OPT_KEYS as readonly string[]).includes(id);
