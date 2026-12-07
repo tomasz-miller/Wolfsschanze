@@ -184,6 +184,37 @@ describe('death and glass routing', () => {
     expect(DYING_RATE_MAX).toBeCloseTo(1.06, 6);
   });
 
+  it('a dog death plays a dog recording with the bark as fallback; a guard keeps the human cries', () => {
+    const w = newWorld();
+    const p = w.player.pos;
+    w.enemies.push({ id: 91, kind: 'dog', pos: { x: p.x + 2, y: p.y }, angle: 0, health: 0, state: 'dead' } as unknown as World['enemies'][number]);
+    withEnemy(w, 90, p.x + 2, p.y);
+    const dogPicked = new Set<SampleId>();
+    const humanPicked = new Set<SampleId>();
+    for (const r of [0, 0.25, 0.5, 0.75, 0.999999]) {
+      const dog = fakeSink();
+      routeEvents([{ t: 'death', enemy: 91 }], w, dog, () => r);
+      expect(dog.plays).toEqual([]);
+      expect(dog.samples).toHaveLength(1);
+      expect(dog.samples[0]!.fallback).toBe('bark');
+      dogPicked.add(dog.samples[0]!.id);
+      const guard = fakeSink();
+      routeEvents([{ t: 'death', enemy: 90 }], w, guard, () => r);
+      expect(guard.samples[0]!.fallback).toBe('death');
+      humanPicked.add(guard.samples[0]!.id);
+    }
+    expect([...dogPicked].sort()).toEqual(['dogDying1', 'dogDying2']);
+    expect([...humanPicked].sort()).toEqual(['dying1', 'dying2']);
+  });
+
+  it('a death of an enemy missing from the world keeps the human set', () => {
+    const w = newWorld();
+    const sink = fakeSink();
+    routeEvents([{ t: 'death', enemy: 4040 }], w, sink, () => 0);
+    expect(sink.samples[0]!.id).toBe('dying1');
+    expect(sink.samples[0]!.fallback).toBe('death');
+  });
+
   it('death playback rate varies with the random source', () => {
     const w = newWorld();
     withEnemy(w, 90, w.player.pos.x + 1, w.player.pos.y);

@@ -167,7 +167,7 @@ Things that are easy to break:
 
 **Audio (`src/audio`).**
 - SFX are synthesized: `synth.ts` holds the primitives and `sfx.ts` holds one recipe per `SfxId`.
-- The one exception is enemy death. It plays Tomasz's own recordings, `dying-1.mp3` and `dying-2.mp3` (MP3, mono 44.1 kHz, VBR q2, converted from his WAVs on Tomasz's decision; the WAVs are gone). His dog recordings `dog-dying-1.mp3` and `dog-dying-2.mp3` sit next to them and are not wired yet.
+- The one exception is enemy death. It plays Tomasz's own recordings, `dying-1.mp3` and `dying-2.mp3` (MP3, mono 44.1 kHz, VBR q2, converted from his WAVs on Tomasz's decision; the WAVs are gone). A dying dog plays his dog recordings `dog-dying-1.mp3` and `dog-dying-2.mp3` instead (kind looked up by enemy id in `routeEvents`; a missing enemy keeps the human set); its synthesized fallback is `bark`, the human cries' is `death`.
   - `samples.ts` fetches and decodes them only after `unlock()`.
   - At decode time it trims silence and normalizes the level in memory.
   - Never edit or re-encode the recordings.

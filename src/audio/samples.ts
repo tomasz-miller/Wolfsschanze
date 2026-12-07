@@ -1,10 +1,13 @@
-// Recorded samples (the two enemy death cries). Nothing here touches fetch or an AudioContext at import time; the
+// Recorded samples (the enemy death cries, human and dog). Nothing here touches fetch or an AudioContext at import time; the
 // sink calls loadSamples() from unlock(), and the pure helper below is what the Node tests exercise.
 
-export type SampleId = 'dying1' | 'dying2';
+export type SampleId = 'dying1' | 'dying2' | 'dogDying1' | 'dogDying2';
 
 /** The recorded enemy death cries; routing picks one at random. */
 export const DYING_SAMPLES: readonly SampleId[] = ['dying1', 'dying2'];
+
+/** The recorded dog death cries; a dying dog picks one at random. */
+export const DOG_DYING_SAMPLES: readonly SampleId[] = ['dogDying1', 'dogDying2'];
 
 /**
  * Level of the recorded death cries relative to a 0.9 peak, in dB. Tomasz found them a touch too loud next to the
@@ -60,9 +63,16 @@ export function trimAndNormalize(data: Float32Array, sampleRate: number, opts: T
 
 function sampleUrl(id: SampleId): string {
   // Literal `new URL(..., import.meta.url)` forms so Vite bundles the files as assets.
-  return id === 'dying1'
-    ? new URL('./dying-1.mp3', import.meta.url).href
-    : new URL('./dying-2.mp3', import.meta.url).href;
+  switch (id) {
+    case 'dying1':
+      return new URL('./dying-1.mp3', import.meta.url).href;
+    case 'dying2':
+      return new URL('./dying-2.mp3', import.meta.url).href;
+    case 'dogDying1':
+      return new URL('./dog-dying-1.mp3', import.meta.url).href;
+    case 'dogDying2':
+      return new URL('./dog-dying-2.mp3', import.meta.url).href;
+  }
 }
 
 async function loadOne(ctx: BaseAudioContext, id: SampleId): Promise<AudioBuffer> {
@@ -81,7 +91,7 @@ async function loadOne(ctx: BaseAudioContext, id: SampleId): Promise<AudioBuffer
  */
 export function loadSamples(ctx: BaseAudioContext, into: Map<SampleId, AudioBuffer>): void {
   if (typeof fetch !== 'function' || typeof ctx.decodeAudioData !== 'function') return;
-  for (const id of DYING_SAMPLES) {
+  for (const id of [...DYING_SAMPLES, ...DOG_DYING_SAMPLES]) {
     loadOne(ctx, id).then(
       (buf) => void into.set(id, buf),
       () => undefined,

@@ -280,7 +280,7 @@ describe('web audio sink samples', () => {
     const { counts, rates } = fakeAudio(true);
     const sink = createWebAudioSink();
     sink.unlock();
-    expect(counts.fetches.map((u) => u.split('/').pop())).toEqual(['dying-1.mp3', 'dying-2.mp3']);
+    expect(counts.fetches.map((u) => u.split('/').pop())).toEqual(['dying-1.mp3', 'dying-2.mp3', 'dog-dying-1.mp3', 'dog-dying-2.mp3']);
     // Not decoded yet: the fallback recipe runs (it uses oscillators).
     sink.playSample('dying1', 1, 0, 1.03, 'death');
     expect(counts.osc).toBeGreaterThan(0);
@@ -293,7 +293,19 @@ describe('web audio sink samples', () => {
     expect(counts.src).toBe(src + 1);
     expect(rates).toEqual([1.03]);
     sink.unlock(); // a second unlock does not fetch again
-    expect(counts.fetches).toHaveLength(2);
+    expect(counts.fetches).toHaveLength(4);
+  });
+
+  it('fetches all four recordings, human cries first, and plays a dog sample once decoded', async () => {
+    const { counts, rates } = fakeAudio(true);
+    const sink = createWebAudioSink();
+    sink.unlock();
+    expect(counts.fetches.map((u) => u.split('/').pop())).toEqual(['dying-1.mp3', 'dying-2.mp3', 'dog-dying-1.mp3', 'dog-dying-2.mp3']);
+    sink.playSample('dogDying1', 1, 0, 1, 'bark');
+    expect(rates).toEqual([]); // not decoded yet: bark recipe
+    await new Promise((r) => setTimeout(r, 0));
+    sink.playSample('dogDying2', 1, 0, 1.01, 'bark');
+    expect(rates).toEqual([1.01]);
   });
 
   it('recorded death cries are normalised 4 dB below the 0.9 reference peak', async () => {
@@ -304,9 +316,9 @@ describe('web audio sink samples', () => {
     const sink = createWebAudioSink();
     sink.unlock();
     await new Promise((r) => setTimeout(r, 0));
-    // The two decoded samples are the short buffers (the 2 s noise buffer is not created by loading).
+    // The four decoded samples are the short buffers (the 2 s noise buffer is not created by loading).
     const decoded = created.filter((d) => d.length <= 400);
-    expect(decoded).toHaveLength(2);
+    expect(decoded).toHaveLength(4);
     for (const d of decoded) {
       let peak = 0;
       for (const v of d) peak = Math.max(peak, Math.abs(v));

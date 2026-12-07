@@ -1,6 +1,6 @@
 import type { Vec2 } from '../core/math';
 import type { SimEvent, World } from '../sim/types';
-import { DYING_SAMPLES, loadSamples, type SampleId } from './samples';
+import { DOG_DYING_SAMPLES, DYING_SAMPLES, loadSamples, type SampleId } from './samples';
 import { RECIPES, type SfxId } from './sfx';
 
 export type { SampleId } from './samples';
@@ -103,10 +103,13 @@ export function routeEvents(events: SimEvent[], world: World, sink: AudioSink, r
       case 'death': {
         const at = enemyPos(e.enemy);
         const p = world.player;
-        const id = DYING_SAMPLES[Math.min(DYING_SAMPLES.length - 1, Math.floor(rand() * DYING_SAMPLES.length))]!;
+        // Dead enemies stay in the list; a missing one keeps the human cries.
+        const isDog = world.enemies.find((en) => en.id === e.enemy)?.kind === 'dog';
+        const set = isDog ? DOG_DYING_SAMPLES : DYING_SAMPLES;
+        const id = set[Math.min(set.length - 1, Math.floor(rand() * set.length))]!;
         const rate = DYING_RATE_MIN + rand() * (DYING_RATE_MAX - DYING_RATE_MIN);
         const d = Math.hypot(at.x - p.pos.x, at.y - p.pos.y);
-        sink.playSample(id, distanceGain(d), panFor(p.pos, p.angle, at), rate, 'death');
+        sink.playSample(id, distanceGain(d), panFor(p.pos, p.angle, at), rate, isDog ? 'bark' : 'death');
         break;
       }
       case 'bark':
