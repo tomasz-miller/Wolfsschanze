@@ -8,12 +8,12 @@ import { SCREEN_H, SCREEN_W } from './render/framebuffer';
 import { WinceTracker } from './render/hud';
 import { FlashTracker } from './render/lighting';
 import { MessageTracker } from './render/messages';
-import { drawScreen, type ScreenInfo } from './render/screens';
+import { drawFrameTime, drawScreen, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { TEST_LEVEL } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
 import { loadoutFromSearch } from './dev/loadout';
-import { devFlags } from './game/dev';
+import { devFlags, giveAll, smoothFrameMs, toggleGod } from './game/dev';
 import { loadOptions, saveOptions, type Options } from './game/options';
 import { loadSave, type SaveData } from './game/save';
 import { createSession, type Session } from './game/session';
@@ -22,6 +22,7 @@ import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
 import { enterScreen, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen, type Screen } from './ui/screens';
 import { summaryRows } from './ui/summary';
+import { TEXT } from './ui/text';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement | null;
 if (!canvas) throw new Error('#game canvas not found');
@@ -68,6 +69,10 @@ let renderTime = 0;
 let session: Session | null = null;
 /** Set when a screen over a frozen frame opens: the next frame renders the world once more under it. */
 let freezeNext = false;
+/** Dev (F3): show the frame time, smoothed over the rendered frames. */
+let showFrameTime = false;
+let frameMs = 0;
+let lastFrameSec = 0;
 
 /** Seconds on the clock the render time uses, for input event times. */
 const now = (): number => performance.now() / 1000;
@@ -170,10 +175,29 @@ function fbPoint(e: MouseEvent): [number, number] {
   return [Math.floor(((e.clientX - r.left) * SCREEN_W) / r.width), Math.floor(((e.clientY - r.top) * SCREEN_H) / r.height)];
 }
 
+/**
+ * Dev cheats, only with `?dev`: F1 every weapon and full ammo, F2 god mode on/off (both confirmed by a message, both
+ * need a session), F3 the frame-time readout. Returns true for F1-F3, which then reach neither the screens nor the
+ * browser.
+ */
+function devKey(e: KeyboardEvent): boolean {
+  if (e.code !== 'F1' && e.code !== 'F2' && e.code !== 'F3') return false;
+  e.preventDefault();
+  if (e.repeat) return true;
+  const player = session?.world.player;
+  if (e.code === 'F3') showFrameTime = !showFrameTime;
+  else if (player && e.code === 'F1') {
+    giveAll(player);
+    messages.show(TEXT.devAllWeapons, renderTime);
+  } else if (player) messages.show(toggleGod(player) ? TEXT.devGodOn : TEXT.devGodOff, renderTime);
+  return true;
+}
+
 // These listeners sit on window and are added after createInput, so the game input sees each event first and a
 // screen change to or from playing (input.onBlur) clears whatever it took from the key or click that caused it.
 window.addEventListener('keydown', (e) => {
   sink.unlock();
+  if (DEV && devKey(e)) return;
   if (ui.screen === 'playing' && locked()) return;
   apply(uiKey(ui, e.code, e.repeat, now()));
 });
@@ -199,7 +223,13 @@ function screenInfo(): ScreenInfo {
   const world = session.world;
   return { summary: { name: world.level.source.name, rows: summaryRows(world.stats, session.levelTimeSec) } };
 }
-const drawUi = (fb: Framebuffer): void => drawScreen(fb, ui, screenInfo());
+const drawDev = (fb: Framebuffer): void => {
+  if (showFrameTime) drawFrameTime(fb, frameMs);
+};
+const drawUi = (fb: Framebuffer): void => {
+  drawScreen(fb, ui, screenInfo());
+  drawDev(fb);
+};
 
 const loop = createGameLoop({
   readCommand: () => input.consumeCommand(ui.options.sensitivity),
@@ -220,13 +250,15 @@ const loop = createGameLoop({
   },
   render: (_alpha, t) => {
     renderTime = t;
+    if (lastFrameSec > 0) frameMs = smoothFrameMs(frameMs, (t - lastFrameSec) * 1000);
+    lastFrameSec = t;
     const s = ui.screen;
     const world = session?.world;
     const overFrame = FROZEN.includes(s) || (s === 'options' && ui.optionsFrom === 'paused');
     if (world && (s === 'playing' || (freezeNext && overFrame))) {
       // Live play; without the lock the same frame with its click-to-play line. Right after play stops, one last world
       // frame (the death, the elevator) becomes the frozen frame under the screen.
-      const overlay = s === 'playing' && locked() ? undefined : drawUi;
+      const overlay = s === 'playing' && locked() ? drawDev : drawUi;
       renderer.render(world, t, flashes.activeDynLights(world.tick), hits.sample(t), messages, wince.active(t), overlay);
       freezeNext = false;
     } else renderer.present(drawUi, overFrame);

@@ -1,9 +1,7 @@
-// Entry point: `?dev=sprites` opens the sprite sheet dev page, anything else starts the game.
-export {};
+// Entry point: `?dev=sprites` opens the sprite sheet dev page, anything else starts the game (`?dev` with dev cheats).
+import { entryFor } from './game/dev';
 
-const dev = new URLSearchParams(window.location.search).get('dev');
-
-if (dev === 'sprites') {
+if (entryFor(window.location.search) === 'sprites') {
   const { showSpriteSheet } = await import('./dev/spriteSheet');
   showSpriteSheet();
 } else {

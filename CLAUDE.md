@@ -27,12 +27,14 @@ A step is done only when `npm test`, `npm run typecheck` and `npm run build` all
 
 `?give=all` (`http://localhost:5173/?give=all`) starts the game, every restart and a new episode with all four weapons and `AMMO_MAX` ammo (`src/dev/loadout.ts`, passed to the session as `devLoadout`). Such a session saves to a memory store only, so the dev loadout never reaches the real autosave. Without it a new game uses `DEFAULT_LOADOUT` (knife and pistol).
 
+`?dev` (`http://localhost:5173/?dev`, any value but `sprites`, combinable) plays the game with dev cheats (`src/game/dev.ts`, wired in `game.ts`): F1 every weapon and `AMMO_MAX` ammo (`giveAll`), F2 toggles `player.god` (`toggleGod`), both confirmed through `MessageTracker.show` and only with a session; F3 toggles a smoothed frame-time readout (`drawFrameTime`, top-left of the view, on every screen). F1–F3 are `preventDefault`ed only under `?dev`. A `?dev` session saves to a memory store only, like `?give=all`.
+
 `?level=boss` (`http://localhost:5173/?level=boss`, combinable: `?level=boss&give=all`) plays the dev arena `BOSS_ARENA_LEVEL` (`src/level/levels/bossArena.ts`, picked by `src/dev/level.ts`) alone: start room with medkit, ammo and an alarm switch in its west wall, a door, Ratzenhuber's 8×7 arena with two pillars and the elevator behind him; a red alarm-only lamp near every area. It ignores the autosave and saves to a memory store only.
 
 ## Architecture
 
 **Entry and loop.**
-- `src/main.ts` only dispatches: it loads `dev/spriteSheet.ts` for `?dev=sprites` and `game.ts` otherwise.
+- `src/main.ts` only dispatches (`entryFor` in `game/dev.ts`): it loads `dev/spriteSheet.ts` for `?dev=sprites` and `game.ts` otherwise.
 - `game.ts` wires input → `platform/loop.ts` → sim → audio and renderer, and owns the screen state (`ui`, see Screens below), the session and the pointer lock. Every level change (restart, next level, New Game, Continue, Quit to title) resets `FlashTracker`, `HitConfirm`, `MessageTracker`, `WinceTracker`, footsteps and the siren (`resetLevelState`). M1 plays `[TEST_LEVEL]` alone.
 - **Screens** (`ui/menu.ts`, `render/screens.ts`, Task 18c). All drawn in the canvas with the 5×7 font, no DOM; `index.html` has only the canvas.
   - `ui/menu.ts` is pure: `UiState` (screen, `sel`, `optionsFrom`, `hasSave`, `options`, `since`), `uiKey(ui, code, repeat, now)` and `uiPointer(ui, x, y, click, now)` (framebuffer pixels) return `{ui, action}`; the screen comes from `nextScreen`. `layoutItems(ui)` places the items; `drawScreen` and the mouse hit test both read it.

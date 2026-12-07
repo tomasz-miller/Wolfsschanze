@@ -38,6 +38,12 @@ export class MessageTracker {
     }
   }
 
+  /** Shows `text` from render time `t`, like a message from the sim (the dev cheats confirm with it). */
+  show(text: string, timeSec: number): void {
+    this.text = text;
+    this.start = timeSec;
+  }
+
   /** The message at render time `t`, or null. The returned object is reused by the next call: read it, do not keep it. */
   sample(t: number): MessageMark | null {
     if (this.text === null) return null;

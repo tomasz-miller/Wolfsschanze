@@ -175,3 +175,12 @@ export function drawScreen(fb: Framebuffer, ui: UiState, info: ScreenInfo = {}):
     }
   }
 }
+
+/** Top-left of the dev frame-time readout (F3), clear of the message line. */
+const FRAME_TIME_X = 2;
+const FRAME_TIME_Y = 2;
+
+/** Dev (F3): the smoothed frame time, e.g. "16.7 ms", small in the top-left corner of the view, with a shadow. */
+export function drawFrameTime(fb: Framebuffer, ms: number): void {
+  text(fb, { shadow: true }, FRAME_TIME_X, FRAME_TIME_Y, `${ms.toFixed(1)} ${TEXT.devMs}`, TEXT_INK);
+}
