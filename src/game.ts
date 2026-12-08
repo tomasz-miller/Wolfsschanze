@@ -11,7 +11,7 @@ import { FlashTracker } from './render/lighting';
 import { MessageTracker } from './render/messages';
 import { drawFrameTime, drawScreen, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
-import { TEST_LEVEL } from './level/levels';
+import { CAMPAIGN } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
 import { loadoutFromSearch } from './dev/loadout';
 import { devCheat, devFlags, giveAll, sessionStoreFor, smoothFrameMs, toggleGod } from './game/dev';
@@ -31,8 +31,8 @@ if (!canvas) throw new Error('#game canvas not found');
 
 /** `?level=boss` plays the boss arena alone (Task 16); it can be combined with `?give=all`. */
 const DEV_LEVELS = devLevelsFromSearch(window.location.search);
-/** Levels in play order. M1 plays TEST_LEVEL alone until level 1 joins CAMPAIGN (a later task). */
-const LEVELS = DEV_LEVELS ?? [TEST_LEVEL];
+/** Levels in play order: the campaign (level 1, Gatehouse), or the dev level of `?level=boss`. */
+const LEVELS = DEV_LEVELS ?? CAMPAIGN;
 /** `?give=all` starts (and restarts) with every weapon and full ammo. */
 const requested = loadoutFromSearch(window.location.search);
 const DEV_LOADOUT = requested === DEFAULT_LOADOUT ? undefined : requested;
