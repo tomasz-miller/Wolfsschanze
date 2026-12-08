@@ -105,12 +105,15 @@ describe('level 1 (Gatehouse)', () => {
     const pairs = world.enemies.filter((e) => e.partner !== undefined && e.partner > e.id);
     expect(pairs).toHaveLength(4);
     for (const e of pairs) expect(world.enemies[e.partner!]!.partner).toBe(e.id);
+    // The two lone guards (knife lesson, antechamber door) and two dogs (the store pair).
+    expect(world.enemies.filter((e) => e.kind !== 'boss' && e.partner === undefined)).toHaveLength(2);
+    expect(world.enemies.filter((e) => e.kind === 'dog')).toHaveLength(2);
   });
 
-  it('has 13 warm lamps (2 flicker, 1 broken) and red alarm-only lamps', () => {
+  it('has 16 warm lamps (2 flicker, 1 broken) and red alarm-only lamps', () => {
     const lights = LEVEL_1.objects.filter((o) => o.type === 'light');
     const warm = lights.filter((o) => o.color === 'warm');
-    expect(warm).toHaveLength(13);
+    expect(warm).toHaveLength(16);
     expect(warm.filter((o) => o.mode === 'flicker')).toHaveLength(2);
     expect(warm.filter((o) => o.mode === 'broken')).toHaveLength(1);
     expect(lights.filter((o) => o.color === 'red' && o.alarmOnly === true).length).toBeGreaterThanOrEqual(1);

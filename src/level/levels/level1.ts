@@ -96,27 +96,31 @@ export const LEVEL_1: LevelSource = {
     // from the door (33,11).
     { type: 'boss', id: 'ratzenhuber', x: 31.5, y: 3.5, facing: 'S', arena: { x0: 27, y0: 2, x1: 36, y1: 10 } },
 
-    // ---- Warm lamps: 13 (10 steady, 2 flicker, 1 broken), each 0.12 off a fixed wall face.
+    // ---- Warm lamps: 16 (13 steady, 2 flicker, 1 broken), each 0.12 off a fixed wall face.
     { type: 'light', x: 2.5, y: 24.12, color: 'warm', mode: 'steady' }, // start cellar, north wall
     { type: 'light', x: 10.5, y: 25.12, color: 'warm', mode: 'steady' }, // knife corridor, beside secret wall (9,24)
     { type: 'light', x: 18.5, y: 27.88, color: 'warm', mode: 'steady' }, // guard room, over the table
     { type: 'light', x: 10.5, y: 19.12, color: 'warm', mode: 'flicker' }, // hub, between barracks door and switch
+    { type: 'light', x: 17.5, y: 19.12, color: 'warm', mode: 'steady' }, // hub east, north wall
     { type: 'light', x: 7.5, y: 12.12, color: 'warm', mode: 'steady' }, // barracks, north wall
     { type: 'light', x: 20.5, y: 12.12, color: 'warm', mode: 'broken' }, // store: dark, the dogs come out of it
     { type: 'light', x: 25.88, y: 15.5, color: 'warm', mode: 'steady' }, // lobby; shines through the opening (23,15)
     //                                                                     along row 15 onto the secret wall (15,15)
     { type: 'light', x: 30.88, y: 16.5, color: 'warm', mode: 'steady' }, // armoury, over the machine gun
     { type: 'light', x: 29.5, y: 27.88, color: 'warm', mode: 'steady' }, // gate hall, south wall
+    { type: 'light', x: 30.5, y: 21.12, color: 'warm', mode: 'steady' }, // gate hall, north wall between the doors
     { type: 'light', x: 34.88, y: 18.5, color: 'warm', mode: 'flicker' }, // sentry post
     { type: 'light', x: 35.88, y: 13.5, color: 'warm', mode: 'steady' }, // antechamber, east wall, facing the red lamp
     { type: 'light', x: 27.12, y: 6.5, color: 'warm', mode: 'steady' }, // arena, west wall
     { type: 'light', x: 36.88, y: 6.5, color: 'warm', mode: 'steady' }, // arena, east wall
+    { type: 'light', x: 32.5, y: 10.88, color: 'warm', mode: 'steady' }, // arena, south wall by the door (33,11)
 
     // ---- Red alarm-only lamps: one or more in every area, the secrets included.
     { type: 'light', x: 4.88, y: 26.5, color: 'red', mode: 'steady', alarmOnly: true }, // start cellar
     { type: 'light', x: 7.5, y: 26.88, color: 'red', mode: 'steady', alarmOnly: true }, // knife corridor
     { type: 'light', x: 8.12, y: 23.5, color: 'red', mode: 'steady', alarmOnly: true }, // secret 1
     { type: 'light', x: 15.12, y: 23.5, color: 'red', mode: 'steady', alarmOnly: true }, // guard room
+    { type: 'light', x: 19.5, y: 22.12, color: 'red', mode: 'steady', alarmOnly: true }, // guard room, north door
     { type: 'light', x: 4.5, y: 20.88, color: 'red', mode: 'steady', alarmOnly: true }, // hub west
     { type: 'light', x: 14.5, y: 20.88, color: 'red', mode: 'steady', alarmOnly: true }, // hub, opposite the switch
     { type: 'light', x: 21.5, y: 19.12, color: 'red', mode: 'steady', alarmOnly: true }, // hub east
