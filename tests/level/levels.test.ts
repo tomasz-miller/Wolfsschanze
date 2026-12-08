@@ -25,6 +25,32 @@ describe('level 1 (Gatehouse)', () => {
   const tile = (x: number, y: number): Tile | undefined => lvl().tiles[y * lvl().width + x];
   const objects = (type: LevelObject['type']): LevelObject[] => LEVEL_1.objects.filter((o) => o.type === type);
 
+  /** 4-neighbour flood from the player start; pushwalls count as walls, doors as open. */
+  const reachedFromStart = (): Uint8Array => {
+    const { width, height } = lvl();
+    const passable = (t: Tile | undefined): boolean =>
+      t === 'empty' || t === 'door' || t === 'brassDoor' || t === 'ironDoor';
+    const reached = new Uint8Array(width * height);
+    const start = Math.floor(LEVEL_1.player.y) * width + Math.floor(LEVEL_1.player.x);
+    reached[start] = 1;
+    const queue = [start];
+    for (let h = 0; h < queue.length; h++) {
+      const c = queue[h]!;
+      const cx = c % width;
+      const cy = (c - cx) / width;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const n = ny * width + nx;
+        if (reached[n] === 1 || !passable(tile(nx, ny))) continue;
+        reached[n] = 1;
+        queue.push(n);
+      }
+    }
+    return reached;
+  };
+
   it('fits in 40x40', () => {
     expect(lvl().width).toBeLessThanOrEqual(40);
     expect(lvl().height).toBeLessThanOrEqual(40);
@@ -71,33 +97,40 @@ describe('level 1 (Gatehouse)', () => {
 
   it('level1 has ≥2 secrets', () => {
     expect(lvl().tiles.filter((t) => t === 'pushwall').length).toBeGreaterThanOrEqual(2);
-    // 4-neighbour flood from the player start; pushwalls count as walls, doors as open.
-    const passable = (t: Tile | undefined): boolean =>
-      t === 'empty' || t === 'door' || t === 'brassDoor' || t === 'ironDoor';
-    const reached = new Uint8Array(lvl().width * lvl().height);
-    const start = Math.floor(LEVEL_1.player.y) * lvl().width + Math.floor(LEVEL_1.player.x);
-    reached[start] = 1;
-    const queue = [start];
-    for (let h = 0; h < queue.length; h++) {
-      const c = queue[h]!;
-      const cx = c % lvl().width;
-      const cy = (c - cx) / lvl().width;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (nx < 0 || ny < 0 || nx >= lvl().width || ny >= lvl().height) continue;
-        const n = ny * lvl().width + nx;
-        if (reached[n] === 1 || !passable(tile(nx, ny))) continue;
-        reached[n] = 1;
-        queue.push(n);
-      }
-    }
+    const reached = reachedFromStart();
     const hidden = (kind: string): number =>
       LEVEL_1.objects.filter(
         (o) => o.type === 'pickup' && o.kind === kind && reached[Math.floor(o.y) * lvl().width + Math.floor(o.x)] === 0,
       ).length;
     expect(hidden('medkit')).toBeGreaterThanOrEqual(2);
     expect(hidden('ammo')).toBeGreaterThanOrEqual(2);
+  });
+
+  it('level1 lights every floor tile within 4 tiles of a working warm lamp', () => {
+    const { width, height } = lvl();
+    const reached = reachedFromStart();
+    const lamps = LEVEL_1.objects.filter((o) => o.type === 'light' && o.color === 'warm' && o.mode !== 'broken');
+    // Clear line: no non-empty tile (wall, pushwall, elevator, switch, any door) on the segment, sampled every 0.01.
+    const clear = (ax: number, ay: number, bx: number, by: number): boolean => {
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 0.01);
+      for (let i = 0; i <= n; i++) {
+        const x = ax + ((bx - ax) * i) / n;
+        const y = ay + ((by - ay) * i) / n;
+        if (tile(Math.floor(x), Math.floor(y)) !== 'empty') return false;
+      }
+      return true;
+    };
+    const dark: string[] = [];
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (tile(x, y) !== 'empty' || reached[y * width + x] === 0) continue;
+        const cx = x + 0.5;
+        const cy = y + 0.5;
+        const lit = lamps.some((l) => Math.hypot(l.x - cx, l.y - cy) <= 4 && clear(cx, cy, l.x, l.y));
+        if (!lit) dark.push(`(${x},${y})`);
+      }
+    }
+    expect(dark, `${dark.length} floor tiles farther than 4 from a working warm lamp`).toEqual([]);
   });
 
   it('has 4 alert pairs', () => {
@@ -110,10 +143,10 @@ describe('level 1 (Gatehouse)', () => {
     expect(world.enemies.filter((e) => e.kind === 'dog')).toHaveLength(2);
   });
 
-  it('has 16 warm lamps (2 flicker, 1 broken) and red alarm-only lamps', () => {
+  it('has 36 warm lamps (2 flicker, 1 broken) and red alarm-only lamps', () => {
     const lights = LEVEL_1.objects.filter((o) => o.type === 'light');
     const warm = lights.filter((o) => o.color === 'warm');
-    expect(warm).toHaveLength(16);
+    expect(warm).toHaveLength(36);
     expect(warm.filter((o) => o.mode === 'flicker')).toHaveLength(2);
     expect(warm.filter((o) => o.mode === 'broken')).toHaveLength(1);
     expect(lights.filter((o) => o.color === 'red' && o.alarmOnly === true).length).toBeGreaterThanOrEqual(1);
