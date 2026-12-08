@@ -62,10 +62,10 @@ export const LEVEL_1: LevelSource = {
     { type: 'enemy', kind: 'guard', x: 17.5, y: 24.5, facing: 'W' },
     { type: 'enemy', kind: 'guard', x: 18.5, y: 25.5, facing: 'S' },
 
-    // (3) Pair 2, barracks: a guard side-on to the door (faces W, the table) and a soldier at his locker, back to the
-    // door (faces N). Neither sees the door; the east side of the room is behind both.
-    { type: 'enemy', kind: 'guard', x: 7.5, y: 14.5, facing: 'W' },
-    { type: 'enemy', kind: 'soldier', x: 6.5, y: 13.5, facing: 'N' },
+    // (3) Pair 2, barracks: west of the door (7,18), face to face as if talking. The guard faces S and sees the player
+    // come in; the soldier faces N, his back to the door, and can be knifed.
+    { type: 'enemy', kind: 'guard', x: 5.5, y: 15.5, facing: 'S' },
+    { type: 'enemy', kind: 'soldier', x: 5.5, y: 16.5, facing: 'N' },
 
     // (4) Pair 3, store: two dogs. One watches the hub door, one sniffs at the secret wall (15,15), its back to the
     // room.
@@ -215,8 +215,8 @@ export const LEVEL_1: LevelSource = {
     { type: 'decor', sprite: 'locker', x: 21.85875, y: 23.5, solid: true, facing: 'W' },
     { type: 'decor', sprite: 'locker', x: 21.85875, y: 24.5, solid: true, facing: 'W' },
     { type: 'decor', sprite: 'barrel', x: 15.4, y: 27.6, solid: true },
-    // Barracks: bunks along the west wall and in the south-east corner, the soldier's locker and a table. The east
-    // side (x 8-10, y 13-17) stays clear: it is the way round behind both men.
+    // Barracks: bunks along the west wall and in the south-east corner, two lockers and a table. The east side
+    // (x 8-10, y 13-17) stays clear: it is the way round the pair to the key.
     { type: 'decor', sprite: 'bunk', x: 3.235, y: 13.5, solid: true, facing: 'E' },
     { type: 'decor', sprite: 'bunk', x: 3.235, y: 15.5, solid: true, facing: 'E' },
     { type: 'decor', sprite: 'bunk', x: 10.765, y: 16.5, solid: true, facing: 'W' },

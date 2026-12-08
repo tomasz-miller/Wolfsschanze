@@ -5,6 +5,7 @@ import { FACING_ANGLE } from '../../src/level/facing';
 import type { Facing, LevelObject, Tile } from '../../src/level/types';
 import { BOSS_ARENA_LEVEL, CAMPAIGN, LEVEL_1, TEST_LEVEL } from '../../src/level/levels';
 import { createWorld, DEFAULT_LOADOUT } from '../../src/sim/world';
+import { canSee } from '../../src/sim/ai/perception';
 
 describe('levels', () => {
   it('all levels validate with no issues', () => {
@@ -80,7 +81,7 @@ describe('level 1 (Gatehouse)', () => {
     // Enemy position -> the door tile the player enters that enemy's room through.
     const pairs: { enemy: { x: number; y: number; facing: Facing }; door: { x: number; y: number } }[] = [
       { enemy: { x: 12.5, y: 25.5, facing: 'E' }, door: { x: 5, y: 25 } }, // knife-lesson guard <- cellar door
-      { enemy: { x: 6.5, y: 13.5, facing: 'N' }, door: { x: 7, y: 18 } }, // barracks soldier <- barracks door
+      { enemy: { x: 5.5, y: 16.5, facing: 'N' }, door: { x: 7, y: 18 } }, // barracks soldier <- barracks door
     ];
     for (const { enemy, door } of pairs) {
       const e = LEVEL_1.objects.find((o) => o.type === 'enemy' && o.x === enemy.x && o.y === enemy.y);
@@ -131,6 +132,24 @@ describe('level 1 (Gatehouse)', () => {
       }
     }
     expect(dark, `${dark.length} floor tiles farther than 4 from a working warm lamp`).toEqual([]);
+  });
+
+  it('barracks pair: one sees the player at the door, the other has his back to it', () => {
+    const world = createWorld(lvl(), 1, DEFAULT_LOADOUT);
+    const inBarracks = (e: { pos: { x: number; y: number } }): boolean =>
+      e.pos.x >= 3 && e.pos.x < 11 && e.pos.y >= 12 && e.pos.y < 18;
+    const guard = world.enemies.find((e) => e.kind === 'guard' && inBarracks(e));
+    const soldier = world.enemies.find((e) => e.kind === 'soldier' && inBarracks(e));
+    if (guard === undefined || soldier === undefined) throw new Error('barracks pair missing');
+    expect(guard.partner).toBe(soldier.id);
+    expect(soldier.partner).toBe(guard.id);
+    const door = world.doors.find((d) => d.x === 7 && d.y === 18)!;
+    door.open = 1;
+    door.state = 'open';
+    door.timer = 1e9;
+    world.player.pos = { x: 7.5, y: 17.5 };
+    expect(canSee(world, guard)).toBe(true);
+    expect(canSee(world, soldier)).toBe(false);
   });
 
   it('has 4 alert pairs', () => {
