@@ -114,7 +114,7 @@ Things that are easy to break:
   - Per-lamp visibility is baked at load: floor at SUB = 4, walls at 8 samples per face, indexed by `lightsByTile`.
   - Door jambs see only lamps on their own side of the door plane. A solid face with no bake entry gets ambient only.
   - Wall Lambert uses the full 3D direction to the lamp, so a lamp 0.12 off its own wall makes a pool of light around itself, not a floor-to-ceiling stripe.
-  - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps go off and the red alarm-only lamps pulse at 0.5 Hz between 50% and 100% of their peak (`ALARM_PULSE_FLOOR`), so the alarm is dark and red but never pitch black.
+  - At runtime only multipliers change: flicker, broken lamps, and alarm. In alarm mode the warm lamps dim to 25% of their calm intensity (`ALARM_WARM_LEVEL`, owner decision; flicker and broken as calm) and the red alarm-only lamps pulse at 0.5 Hz between 50% and 100% of their peak (`ALARM_PULSE_FLOOR`), so the alarm is dark and red but never pitch black.
   - `NOIR` holds the look constants.
 - **Lamp fixtures** (`render/fixtures.ts`).
   - Warm lamp (z 0.9): wall plate, arm, bare bulb under a stepped shade. Red lamp (z 0.6): small back plate and collar that catch the lamp's own light, glass dome with guard bars (bars only within about 2.5 tiles).

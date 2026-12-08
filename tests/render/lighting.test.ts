@@ -27,7 +27,7 @@ describe('lightIntensity', () => {
 
   it('alarm disables warm and enables red', () => {
     const st = { id: 0, broken: false };
-    expect(lightIntensity(warm, st, true, 2)).toBe(0);
+    expect(lightIntensity(warm, st, true, 2)).toBe(0.25 * lightIntensity(warm, st, false, 2));
     expect(lightIntensity(red, st, true, 2)).toBeGreaterThan(0);
     expect(lightIntensity(red, st, false, 2)).toBe(0);
     expect(lightIntensity(warm, st, false, 2)).toBeGreaterThan(0);
@@ -72,6 +72,41 @@ describe('lightIntensity', () => {
   });
 });
 
+describe('lightIntensity in alarm (warm lamps dim to a quarter, owner decision 2026-12-08)', () => {
+  const st = { id: 0, broken: false };
+  it('a steady warm lamp gives 0.25 of its calm value at the same time', () => {
+    for (const t of [0, 0.37, 1.3, 2, 7.9]) {
+      const calm = lightIntensity(warm, st, false, t);
+      expect(calm).toBeGreaterThan(0);
+      expect(lightIntensity(warm, st, true, t)).toBe(0.25 * calm);
+    }
+  });
+  it('a flickering warm lamp flickers at 0.25 of its calm value', () => {
+    const fl: BakedLight = { ...warm, mode: 'flicker' };
+    for (let t = 0; t < 10; t += 0.13) {
+      expect(lightIntensity(fl, st, true, t)).toBe(0.25 * lightIntensity(fl, st, false, t));
+    }
+  });
+  it('a broken warm lamp stays 0 in alarm', () => {
+    expect(lightIntensity({ ...warm, mode: 'broken' }, st, true, 1.3)).toBe(0);
+    expect(lightIntensity(warm, { id: 0, broken: true }, true, 1.3)).toBe(0);
+  });
+  it('red alarm-only lamps are unchanged: off when calm, the same pulse in alarm', () => {
+    const rs = { id: 1, broken: false };
+    // Values of the pulse before this change, at four times.
+    const pulse: [number, number][] = [
+      [0, 1.8916634548137417],
+      [0.4, 1.91662376907197],
+      [1.1, 1.031461897070465],
+      [1.7, 1.4787674884995172],
+    ];
+    for (const [t, v] of pulse) {
+      expect(lightIntensity(red, rs, false, t)).toBe(0);
+      expect(lightIntensity(red, rs, true, t)).toBeCloseTo(v, 12);
+    }
+  });
+});
+
 function worldWith(grid: string[], lights: { x: number; y: number }[], extra?: object): World {
   return createWorld(levelOf(grid, lights, extra as never), 1, DEFAULT_LOADOUT);
 }
@@ -109,11 +144,14 @@ describe('makeShade', () => {
   it('alarm swaps warm lamps for red ambient and red lamps', () => {
     const w = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }]);
     const baked = bakeLighting(w.level);
+    makeShade(w, baked, [], 0)(2.5, 1.5, 0, 0, 0, 1, out);
+    const calm0 = out[0]!;
+    const calm1 = out[1]!;
     w.alarm.active = true;
     let shade = makeShade(w, baked, [], 0);
     shade(2.5, 1.5, 0, 0, 0, 1, out);
-    expect(out[0]).toBeCloseTo(0.03, 6);
-    expect(out[1]).toBeCloseTo(0.006, 6);
+    expect(out[0]).toBeCloseTo(0.03 + 0.25 * (calm0 - NOIR.ambient), 6);
+    expect(out[1]).toBeCloseTo(0.006 + 0.25 * (calm1 - NOIR.ambient), 6);
 
     const w2 = worldWith(TWO_ROOMS, [{ x: 1.5, y: 1.5 }], { color: 'red', alarmOnly: true });
     w2.alarm.active = true;

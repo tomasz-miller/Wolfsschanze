@@ -23,6 +23,12 @@ const ALARM_AMBIENT: readonly [number, number, number] = [0.03, 0.006, 0.006];
 const ALARM_PULSE_HZ = 0.5;
 /** The pulse swings between ALARM_PULSE_FLOOR and 1 of a red lamp's peak (Task 16 fix 1: was 0.1, too dark). */
 const ALARM_PULSE_FLOOR = 0.5;
+/**
+ * While the alarm is on, warm lamps keep shining at this fraction of their calm intensity (flicker and broken as
+ * calm). Owner decision 2026-12-08 ("Przygaszone ciepłe 25%"): with the warm lamps off, level 1's guard-room doors
+ * vanished in black during the alarm.
+ */
+export const ALARM_WARM_LEVEL = 0.25;
 
 export interface DynLight {
   x: number;
@@ -58,17 +64,20 @@ function flick(t: number, i: number, amt: number): number {
   return v;
 }
 
-/** Intensity of a lamp: 0 when broken/off, flicker for faulty lamps, 0.5 Hz pulse for red alarm lamps. */
+/**
+ * Intensity of a lamp: 0 when broken, flicker for faulty lamps, 0.5 Hz pulse for red alarm lamps (off while the alarm
+ * is off), warm lamps at ALARM_WARM_LEVEL of their calm value while it is on.
+ */
 export function lightIntensity(l: BakedLight, state: LightState, alarm: boolean, timeSec: number): number {
   if (l.mode === 'broken' || state.broken) return 0;
-  if (alarm !== l.alarmOnly) return 0;
+  if (l.alarmOnly && !alarm) return 0;
   const amt = l.mode === 'flicker' ? 0.9 : l.alarmOnly ? 0 : 0.1;
   let v = flick(timeSec, l.id, amt);
   if (l.alarmOnly) {
     const mid = (1 + ALARM_PULSE_FLOOR) / 2;
     v *= mid + (1 - mid) * Math.sin(2 * Math.PI * ALARM_PULSE_HZ * timeSec + l.id * 0.9);
   }
-  return v * l.power;
+  return alarm && !l.alarmOnly ? v * l.power * ALARM_WARM_LEVEL : v * l.power;
 }
 
 export function frameLights(world: World, baked: Baked, timeSec: number): FrameLight[] {
