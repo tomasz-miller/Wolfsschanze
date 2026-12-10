@@ -25,6 +25,8 @@ const NON_BLACK_LEVEL = 8;
  */
 const WORLD_MIN_DISTINCT = 24;
 const WORLD_MIN_NON_BLACK = 0.5;
+/** How long a live frame may take to change its view rows; it changes within about 100 ms (see the stay below). */
+const LIVE_TIMEOUT_MS = 2000;
 const isWorld = (f: Frame): boolean => f.distinct >= WORLD_MIN_DISTINCT && f.nonBlack >= WORLD_MIN_NON_BLACK;
 
 async function readFrame(page: Page): Promise<Frame> {
@@ -51,7 +53,7 @@ async function readFrame(page: Page): Promise<Frame> {
   );
 }
 
-test('smoke: menu → New Game → intro → playing, canvas non-black, no console errors for 5 s', async ({ page }) => {
+test('smoke: menu → New Game → intro → playing, canvas non-black and live, no console errors for 5 s', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
@@ -79,11 +81,17 @@ test('smoke: menu → New Game → intro → playing, canvas non-black, no conso
   await page.waitForTimeout(800);
   await page.keyboard.press('Enter');
   await expect.poll(async () => isWorld(await readFrame(page))).toBe(true);
+  const first = await readFrame(page);
 
   // Stay in play for 5 s. Headless Chromium refuses the pointer lock, so this is unlocked play: the live world frame
-  // plus "Click to play", the sim paused; with the lock granted the same criterion holds.
+  // plus "Click to play", the sim paused; with the lock granted the same criterion holds. The frame must stay live at
+  // both ends of the stay: even with the sim paused, every lamp's intensity steps 14 times a second on render time
+  // (flick, render/lighting.ts; steady lamps by up to 2.5%), and at the level 1 start that changes the view rows'
+  // hash between any two samples 100 ms apart (measured: 50 distinct in 50). A frozen frame never changes.
+  await expect.poll(async () => (await readFrame(page)).hash, { timeout: LIVE_TIMEOUT_MS }).not.toBe(first.hash);
   await page.waitForTimeout(5000);
   const later = await readFrame(page);
   expect(isWorld(later)).toBe(true);
+  await expect.poll(async () => (await readFrame(page)).hash, { timeout: LIVE_TIMEOUT_MS }).not.toBe(later.hash);
   expect(errors).toEqual([]);
 });
