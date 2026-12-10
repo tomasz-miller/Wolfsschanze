@@ -1,0 +1,54 @@
+{
+  "skills": {
+    "audio-design": {
+      "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+      "computedHash": "7003d643b81eb827300c05e4d587f0d0a2b9933af571b02daf7135b12aca9fd9",
+      "skillPath": "skills/disciplines/audio-design/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    },
+    "find-skills": {
+      "commit": "48b26c69ffee94fe2208b77230204f5200d76a80",
+      "computedHash": "7bc223e2aafbdbf6e50ea243ba6ef67fe432bb069ab439fea0390795dac0bf7f",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "source": "vercel-labs/skills",
+      "sourceType": "github"
+    },
+    "fps-shooter": {
+      "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+      "computedHash": "b3e440060bbbeb1a3b0a6fc3b9db8e12acdeaaab99d436427ba1a9d93bc826e1",
+      "skillPath": "skills/genres/fps-shooter/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    },
+    "game-ai": {
+      "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+      "computedHash": "f8e19076e9f79447fc94b553c656d15e8461e21d896e7d22b53c45a18c6e6bc6",
+      "skillPath": "skills/disciplines/game-ai/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    },
+    "game-feel": {
+      "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+      "computedHash": "7b028b48ac7ed34951296f0d0265283f097dff0a6165441caae6135c9b9d7a2d",
+      "skillPath": "skills/disciplines/game-feel/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    },
+    "level-design": {
+      "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+      "computedHash": "f150b2062dff70863a6efcbf51e2b574acee303aac7f7676e384980db5947b82",
+      "skillPath": "skills/disciplines/level-design/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    },
+    "performance-optimization": {
+      "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+      "computedHash": "69735198fb3e40890fd3a23ba558bff42fb8d69187579048abc39f4a3f0e55de",
+      "skillPath": "skills/disciplines/performance-optimization/SKILL.md",
+      "source": "gamedev-skills/awesome-gamedev-agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

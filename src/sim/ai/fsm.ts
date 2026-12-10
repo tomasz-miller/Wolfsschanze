@@ -1,0 +1,717 @@
+import { DT } from '../../core/fixedStep';
+import { angleTo, normAngle } from '../../core/math';
+import type { Vec2 } from '../../core/math';
+import { LEN_EPS, alarmRoute, alarmTouch, reachesAlarmSwitch, touchesAlarmSwitch, triggerAlarm } from '../alarm';
+import type { AlarmRoute } from '../alarm';
+import { doorAt, isPassable, openDoor } from '../doors';
+import { flood } from '../flood';
+import { moveEnemyBy } from '../movement';
+import {
+  ALARM_SEARCH_RADIUS,
+  BLOCKED_REPATH_TIME,
+  CHASE_HOLD_DIST,
+  DOG_MELEE_RANGE,
+  ENEMY_RADIUS,
+  ENEMY_SPEED,
+  GIVE_WAY_TIME,
+  MAX_PATH_NODES,
+  PARTNER_DIST,
+  PLAYER_RADIUS,
+  REPATH_INTERVAL,
+  RETURN_MAX_GIVE_WAYS,
+  SEARCH_PAUSE,
+  SEARCH_TIME,
+  SEARCH_TURN_SPEED,
+} from '../tuning';
+import type { Enemy, World } from '../types';
+import { updateRatzenhuber } from './bosses/ratzenhuber';
+import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
+import { findPath, isDecorOnlyTile, isWalkable } from './pathfind';
+import { canSee, lineOfSight } from './perception';
+import { becomeAlerted, isOnDuty, setState, startChase } from './state';
+
+/** Distance at which a path node counts as reached (the enemy is then snapped onto it). */
+const ARRIVE_EPS = 1e-6;
+/** A tick's movement shorter than this counts as no progress. */
+const STALL_EPS = 1e-6;
+/** An enemy opens a door on its path once the door tile centre is this close (it stands in a neighbouring tile). */
+const DOOR_REACH = 1.5;
+/** Centre distance at which an enemy touches the player (circle against circle, plus slack for float drift). */
+const PLAYER_CONTACT = ENEMY_RADIUS + PLAYER_RADIUS + 0.01;
+
+const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
+const centreOf = (p: Vec2): Vec2 => ({ x: Math.floor(p.x) + 0.5, y: Math.floor(p.y) + 0.5 });
+const sameTile = (a: Vec2, b: Vec2): boolean => Math.floor(a.x) === Math.floor(b.x) && Math.floor(a.y) === Math.floor(b.y);
+const byId = (world: World, id: number | undefined): Enemy | undefined =>
+  id === undefined ? undefined : world.enemies.find((x) => x.id === id);
+
+/**
+ * Pairs alert partners at level start (R11e): in id order, each enemy without a partner takes the nearest other
+ * enemy without a partner within PARTNER_DIST (lowest id on a tie). The boss is never partnered.
+ */
+export function assignPartners(enemies: Enemy[]): void {
+  for (const a of enemies) {
+    if (a.kind === 'boss' || a.partner !== undefined) continue;
+    let best: Enemy | undefined;
+    let bestD = Infinity;
+    for (const b of enemies) {
+      if (b === a || b.kind === 'boss' || b.partner !== undefined) continue;
+      const d = dist(a.pos, b.pos);
+      if (d <= PARTNER_DIST && d < bestD) {
+        best = b;
+        bestD = d;
+      }
+    }
+    if (best) {
+      a.partner = best.id;
+      best.partner = a.id;
+    }
+  }
+}
+
+/**
+ * Called when `e` has been held up by another enemy for longer than BLOCKED_REPATH_TIME. Looks for a path to `goal`
+ * that treats the blocker's tile as a wall. Without one, in a mutual jam (both hold each other up) between two patrols
+ * one of them turns round (see canTurnRound); otherwise the enemy with the higher id gives way and the other waits for
+ * it. A blocker counts as jammed only while it is itself pushing (see isPushing), never on a leftover `blockedBy`.
+ * Returns true when `e` is stuck: no way around and no jam to wait out. Waits (returns false) while the repath timer
+ * has not run out.
+ */
+function unblock(world: World, e: Enemy, goal: Vec2): boolean {
+  if (e.repath > 0) return false;
+  const b = byId(world, e.blockedBy);
+  e.blocked = 0;
+  if (!b) return false;
+  if (!sameTile(e.pos, b.pos)) {
+    e.repath = REPATH_INTERVAL;
+    const avoid = { x: Math.floor(b.pos.x), y: Math.floor(b.pos.y) };
+    const path = findPath(world, e.pos, goal, MAX_PATH_NODES, avoid);
+    if (path && path.length > 0) {
+      e.path = path;
+      return false;
+    }
+  }
+  if (b.blockedBy === e.id && isPushing(b)) {
+    if (e.state === 'patrol' && b.state === 'patrol') {
+      // Head-on patrols with no way round (R11l): one of them turns round instead of backing off, the higher id
+      // if it can, otherwise the lower id. The other waits, marked as held up, until the way is clear. If neither
+      // can turn (a single-waypoint patrol against one parked at its route end, say), the give-way below still runs
+      // between the two patrols.
+      const [hi, lo] = e.id > b.id ? [e, b] : [b, e];
+      const turner = canTurnRound(hi) ? hi : canTurnRound(lo) ? lo : undefined;
+      if (turner === e) {
+        turnRound(e);
+        return false;
+      }
+      if (turner === b) {
+        e.blocked = DT;
+        return false;
+      }
+    }
+    // Mutual jam: the higher id backs off; the lower id waits for it and stays marked as held up, so the other
+    // side still sees an active jam on its own turn.
+    if (e.id > b.id) {
+      e.giveWay = GIVE_WAY_TIME;
+      if (e.state === 'return') e.yields++;
+    }
+    else e.blocked = DT;
+    return false;
+  }
+  return true;
+}
+
+/** Index of the waypoint after `i` in the direction the patrol loop is walked. */
+function nextWaypoint(e: Enemy, i: number): number {
+  const n = e.patrol.length;
+  return (((i + e.patrolDir) % n) + n) % n;
+}
+
+/** Index of the waypoint `e` came from: the one it heads for once it turns round. */
+function waypointBehind(e: Enemy): number {
+  const n = e.patrol.length;
+  return (((e.patrolIdx - e.patrolDir) % n) + n) % n;
+}
+
+/**
+ * A patrol can turn round if it has more than one waypoint and is not standing on the waypoint behind it (parked at
+ * the end of its route there is nowhere to turn back to). One that has just left that waypoint can still turn.
+ */
+function canTurnRound(e: Enemy): boolean {
+  return e.patrol.length > 1 && dist(e.pos, e.patrol[waypointBehind(e)]!) > ARRIVE_EPS;
+}
+
+/** Reverses the patrol direction, heads for the waypoint behind and plans again on the next tick. */
+function turnRound(e: Enemy): void {
+  e.patrolIdx = waypointBehind(e);
+  e.patrolDir = e.patrolDir === 1 ? -1 : 1;
+  dropPath(e);
+}
+
+/**
+ * True if the enemy is actively trying to move (chasing, patrolling, running for the alarm, wandering in an alarm
+ * search or returning to duty) and is held up or giving way right now.
+ */
+function isPushing(b: Enemy): boolean {
+  const moving =
+    b.state === 'chase' ||
+    b.state === 'patrol' ||
+    b.state === 'runToAlarm' ||
+    b.state === 'search' ||
+    b.state === 'return';
+  return moving && (b.blocked > 0 || b.giveWay > 0);
+}
+
+/** Records a move of the enemy from `from` for the walk animation. */
+function noteMove(e: Enemy, from: Vec2): void {
+  const d = dist(e.pos, from);
+  if (d > 0) {
+    e.moved = true;
+    e.walk += d;
+  }
+}
+
+/**
+ * Walks one tick along `e.path` (or backs away while giving way), opening unlocked doors on the way and keeping track
+ * of other enemies holding it up. `goal` is where the path leads, for the repath around a blocker. Returns true when
+ * the enemy is stuck behind another enemy (see unblock), or when a decor footprint stops it short of a last node in a
+ * decor tile (the path is then walked out).
+ */
+function advance(world: World, e: Enemy, goal: Vec2): boolean {
+  const step = ENEMY_SPEED[e.kind] * DT;
+  const from = { x: e.pos.x, y: e.pos.y };
+
+  if (e.giveWay > 0) {
+    e.giveWay = Math.max(0, e.giveWay - DT);
+    const b = byId(world, e.blockedBy);
+    if (b) {
+      const dx = e.pos.x - b.pos.x;
+      const dy = e.pos.y - b.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0) {
+        e.angle = Math.atan2(dy, dx);
+        moveEnemyBy(world, e, (dx / d) * step, (dy / d) * step);
+      }
+    }
+    if (e.giveWay === 0) e.blockedBy = undefined;
+    noteMove(e, from);
+    return false;
+  }
+
+  const node = e.path[0];
+  if (!node) return false;
+  const nx = Math.floor(node.x);
+  const ny = Math.floor(node.y);
+  const door = doorAt(world, nx, ny);
+  if (door && !isPassable(world, nx, ny)) {
+    if (door.lock !== 'none') {
+      // A locked door closed on the planned path (it was open when planned): drop the path and plan again.
+      dropPath(e);
+      return false;
+    }
+    if (dist(e.pos, node) <= DOOR_REACH && (door.state === 'closed' || door.state === 'closing')) openDoor(world, door);
+  }
+
+  const dx = node.x - e.pos.x;
+  const dy = node.y - e.pos.y;
+  const d = Math.hypot(dx, dy);
+  let blocker: ReturnType<typeof moveEnemyBy> = undefined;
+  if (d > 0) {
+    const len = Math.min(d, step);
+    e.angle = Math.atan2(dy, dx);
+    blocker = moveEnemyBy(world, e, (dx / d) * len, (dy / d) * len);
+  }
+  if (dist(e.pos, node) <= ARRIVE_EPS) {
+    e.pos.x = node.x;
+    e.pos.y = node.y;
+    e.path.shift();
+  } else if (
+    e.path.length === 1 &&
+    blocker === undefined &&
+    dist(e.pos, from) < STALL_EPS &&
+    isDecorOnlyTile(world, nx, ny)
+  ) {
+    // The last node is the centre of a decor tile (a goal beside decor, see findPath) and the footprint has stopped
+    // the enemy: it has come as far as it can. Reported like a stuck walk, so a chase without sight searches and an
+    // alarm search starts wandering here instead of pressing against the decor and planning the same path again.
+    // No actor held it up, so no jam is left behind for isPushing.
+    e.path.shift();
+    e.stall = 0;
+    e.blocked = 0;
+    e.blockedBy = undefined;
+    noteMove(e, from);
+    return true;
+  }
+  noteMove(e, from);
+
+  // No progress without an actor in the way: a wall or a pushwall come to rest across the path. Waiting at an
+  // unlocked door that is opening is progress enough (it becomes passable within half a second).
+  const waitingForDoor = door !== undefined && door.lock === 'none' && door.state === 'opening';
+  if (blocker === undefined && !waitingForDoor && dist(e.pos, from) < STALL_EPS) {
+    e.stall += DT;
+    if (e.stall > BLOCKED_REPATH_TIME) dropPath(e);
+  } else {
+    e.stall = 0;
+  }
+
+  if (typeof blocker === 'number') {
+    e.blocked += DT;
+    e.blockedBy = blocker;
+    if (e.blocked > BLOCKED_REPATH_TIME) return unblock(world, e, goal);
+  } else {
+    e.blocked = 0;
+    e.blockedBy = undefined;
+  }
+  return false;
+}
+
+/**
+ * Forgets the current path and allows an immediate search for a new one (chase and patrol plan again). Any jam
+ * bookkeeping goes with it (R11m), so an enemy without a path never counts as pushing (see isPushing).
+ */
+function dropPath(e: Enemy): void {
+  e.path = [];
+  e.repath = 0;
+  e.stall = 0;
+  e.blocked = 0;
+  e.blockedBy = undefined;
+}
+
+function patrol(world: World, e: Enemy): void {
+  const n = e.patrol.length;
+  if (n === 0) return;
+  if (e.path.length === 0 && e.giveWay === 0) {
+    let wp = e.patrol[e.patrolIdx]!;
+    if (dist(e.pos, wp) <= ARRIVE_EPS) {
+      if (n === 1) return;
+      e.patrolIdx = nextWaypoint(e, e.patrolIdx);
+      wp = e.patrol[e.patrolIdx]!;
+    }
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, wp);
+    if (path === null) {
+      // Unreachable for now (a locked door, a pushwall in the way): try the next waypoint on a later tick.
+      e.patrolIdx = nextWaypoint(e, e.patrolIdx);
+      return;
+    }
+    e.path = path.length > 0 ? path : [{ x: wp.x, y: wp.y }];
+  }
+  if (advance(world, e, e.patrol[e.patrolIdx]!)) {
+    e.patrolIdx = nextWaypoint(e, e.patrolIdx);
+    e.path = [];
+  }
+}
+
+/** An alerted enemy that may run for the alarm switch once its reaction delay is over (R13c). */
+interface RunCandidate extends AlarmRoute {
+  e: Enemy;
+}
+
+/**
+ * True if some enemy holds the single runner slot (R13c): it is in runToAlarm, or in pain on its way to the switch
+ * (pain keeps `runTo`, see setState). The slot is derived from states, so a runner's death frees it.
+ */
+function runnerActive(world: World): boolean {
+  return world.enemies.some((x) => x.state === 'runToAlarm' || (x.state === 'pain' && x.runTo !== undefined));
+}
+
+/** True if `e` may run for the alarm (R13c): the alarm is off, it is a guard or a soldier, and the runner slot is free. */
+function mayRunForAlarm(world: World, e: Enemy): boolean {
+  if (world.alarm.active || (e.kind !== 'guard' && e.kind !== 'soldier')) return false;
+  return !runnerActive(world);
+}
+
+function alerted(world: World, e: Enemy, candidates: RunCandidate[]): void {
+  // Strictly greater: the reaction time must have fully passed before this tick.
+  if (e.stateTime > e.reaction) {
+    // With a switch close enough it may run for the alarm instead; updateEnemies picks one runner after all enemies
+    // have run, so the enemy stays alerted until then.
+    const route = mayRunForAlarm(world, e) ? alarmRoute(world, e) : null;
+    if (route) candidates.push({ e, ...route });
+    else startChase(e);
+    return;
+  }
+  // Turn to the player only while it is in sight (R11n); otherwise keep facing where it was last seen.
+  const p = world.player.pos;
+  if (lineOfSight(world, e.pos, p)) {
+    e.angle = angleTo(e.pos, p);
+    e.lastSeen = { x: p.x, y: p.y };
+  }
+}
+
+/**
+ * Where a chaser that sees the player heads: the centre of the player's tile, unless solid decor blocks that tile
+ * (isDecorOnlyTile). Then the footprint could stop the chaser on a face too far from the player, so it heads for the
+ * walkable 4-neighbour tile whose shared edge is nearest the player instead (ties in the order E, S, W, N). From that
+ * centre the player, who stands beside the footprint near that edge, is within a dog's bite. Without a walkable
+ * neighbour it keeps the decor tile.
+ */
+function chaseGoal(world: World, p: Vec2): Vec2 {
+  const tx = Math.floor(p.x);
+  const ty = Math.floor(p.y);
+  if (!isDecorOnlyTile(world, tx, ty)) return centreOf(p);
+  const sides: readonly (readonly [number, number, number])[] = [
+    [1, 0, tx + 1 - p.x],
+    [0, 1, ty + 1 - p.y],
+    [-1, 0, p.x - tx],
+    [0, -1, p.y - ty],
+  ];
+  let best: Vec2 | undefined;
+  let bestD = Infinity;
+  for (const [ox, oy, d] of sides) {
+    if (d >= bestD || !isWalkable(world, tx + ox, ty + oy)) continue;
+    best = { x: tx + ox + 0.5, y: ty + oy + 0.5 };
+    bestD = d;
+  }
+  return best ?? centreOf(p);
+}
+
+function chase(world: World, e: Enemy): void {
+  const p = world.player.pos;
+  const sees = canSee(world, e);
+  if (sees) {
+    e.lastSeen = { x: p.x, y: p.y };
+    // A guard or soldier with its cooldown ready and the player in range stops to shoot (R12b).
+    if (tryStartAttack(world, e)) return;
+  }
+
+  // A dog closes in to bite range (R12c); the others hold at CHASE_HOLD_DIST.
+  const hold = e.kind === 'dog' ? DOG_MELEE_RANGE : CHASE_HOLD_DIST;
+  if (dist(e.pos, p) <= hold && lineOfSight(world, e.pos, p)) {
+    // Close enough to fight: hold the position, face the player.
+    e.angle = angleTo(e.pos, p);
+    e.blocked = 0;
+    e.blockedBy = undefined;
+    e.giveWay = 0;
+    e.stall = 0;
+    if (e.kind === 'dog') dogBite(world, e);
+    return;
+  }
+
+  const target = sees ? p : e.lastSeen;
+  if (!target) {
+    setState(e, 'search');
+    return;
+  }
+  if (!sees && e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, target)) {
+    setState(e, 'search');
+    return;
+  }
+
+  const goal = sees ? chaseGoal(world, p) : centreOf(target);
+  const last = e.path[e.path.length - 1];
+  const stale = last === undefined || !sameTile(last, goal);
+  if (stale && e.repath <= 0 && e.giveWay === 0) {
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, goal);
+    if (path === null) {
+      e.path = [];
+      if (!sees) setState(e, 'search');
+      return;
+    }
+    e.path = path.length > 0 ? path : [goal];
+  }
+  if (advance(world, e, goal) && !sees) setState(e, 'search');
+}
+
+/**
+ * The runner works the switch: the alarm goes on and it chases. A runner that walked right up to the switch (within
+ * ALARM_TOUCH_REACH of the face) faces it first, so it is seen turned to the switch on the tick the alarm goes on.
+ */
+function arriveAtSwitch(world: World, e: Enemy, goal: Vec2): void {
+  const touch = alarmTouch(world, goal);
+  if (touch && touchesAlarmSwitch(world, e.pos, goal)) e.angle = touch.angle;
+  triggerAlarm(world);
+  startChase(e);
+}
+
+/**
+ * runToAlarm tick (R13c): follow the path to the tile in front of the switch (`runTo`) without attacking, opening
+ * unlocked doors on the way. Once on that tile with its path walked out, it goes on straight to the touch point
+ * (alarmTouch: on the switch face's centre line, ALARM_TOUCH_DIST from it). It arrives as soon as it can reach the
+ * switch (reachesAlarmSwitch: within ALARM_TOUCH_REACH of the switch face, ENEMY_SWITCH_REACH while another actor
+ * stands on the goal tile), checked before and after this tick's move and before any give-up, so an enemy parked on
+ * the goal tile does not stop it. On arrival the alarm goes on and the runner chases. A runner whose path is gone and
+ * cannot be planned again, that is stuck behind another enemy, or that the player blocks bodily, gives up and chases.
+ */
+function runToAlarm(world: World, e: Enemy): void {
+  const goal = e.runTo;
+  if (!goal) {
+    startChase(e);
+    return;
+  }
+  if (reachesAlarmSwitch(world, e.pos, goal, e)) {
+    arriveAtSwitch(world, e, goal);
+    return;
+  }
+  const touch = e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, goal) ? alarmTouch(world, goal) : undefined;
+  if (touch) {
+    // On the goal tile: walk past its centre straight up to the switch.
+    e.path = [{ ...touch.pos }];
+  } else if (e.path.length === 0 && e.giveWay === 0) {
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, goal);
+    if (path === null) {
+      startChase(e);
+      return;
+    }
+    e.path = path.length > 0 ? path : [goal];
+  }
+  const stuck = advance(world, e, goal);
+  if (reachesAlarmSwitch(world, e.pos, goal, e)) {
+    arriveAtSwitch(world, e, goal);
+    return;
+  }
+  if (stuck) {
+    startChase(e);
+    return;
+  }
+  // The player stands in its way (actors do not pass through each other): it gives up the run and fights.
+  if (!e.moved && e.path.length > 0 && dist(e.pos, world.player.pos) <= PLAYER_CONTACT) startChase(e);
+}
+
+/** Starts wandering around the enemy's current tile and pauses there first. */
+function startWander(world: World, e: Enemy): void {
+  e.wander = centreOf(e.pos);
+  dropPath(e);
+  e.pause = world.rng.range(SEARCH_PAUSE[0], SEARCH_PAUSE[1]);
+}
+
+/**
+ * A random empty, walkable tile (not a door, not the enemy's own tile) at most ALARM_SEARCH_RADIUS 4-neighbour steps
+ * from the wander spot, drawn with the world rng; undefined if there is none.
+ */
+function pickWanderTile(world: World, e: Enemy, spot: Vec2): Vec2 | undefined {
+  const dist = flood(world, spot, ALARM_SEARCH_RADIUS, (x, y) => isWalkable(world, x, y));
+  const { width } = world.grid;
+  const own = Math.floor(e.pos.y) * width + Math.floor(e.pos.x);
+  const tiles: number[] = [];
+  for (let i = 0; i < dist.length; i++) {
+    if (dist[i]! < 0 || i === own) continue;
+    const x = i % width;
+    const y = (i - x) / width;
+    if (world.grid.tile(x, y) === 'empty') tiles.push(i);
+  }
+  if (tiles.length === 0) return undefined;
+  const i = tiles[Math.floor(world.rng.next() * tiles.length)]!;
+  const x = i % width;
+  return { x: x + 0.5, y: (i - x) / width + 0.5 };
+}
+
+/**
+ * Search while the alarm is on (R13f): first walk to `lastSeen` (if any), then wander for good around the tile where
+ * that walk ended (`wander`). Each leg goes to a random tile from pickWanderTile; at the end of a leg the enemy
+ * pauses SEARCH_PAUSE seconds (rng), looking around. Path searches stay at most one per REPATH_INTERVAL.
+ */
+function alarmSearch(world: World, e: Enemy): void {
+  if (e.wander === undefined) {
+    const target = e.lastSeen;
+    // Arrived once the path to it is walked out (the enemy then stands on the tile centre).
+    if (!target || (e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, target))) {
+      startWander(world, e);
+      return;
+    }
+    const goal = centreOf(target);
+    if (e.path.length === 0 && e.giveWay === 0) {
+      if (e.repath > 0) return;
+      e.repath = REPATH_INTERVAL;
+      const path = findPath(world, e.pos, goal);
+      if (path === null) {
+        startWander(world, e);
+        return;
+      }
+      e.path = path.length > 0 ? path : [goal];
+    }
+    if (advance(world, e, goal)) startWander(world, e);
+    return;
+  }
+
+  if (e.path.length === 0 && e.giveWay === 0) {
+    if (e.pause > 0) {
+      e.pause = Math.max(0, e.pause - DT);
+      e.angle = normAngle(e.angle + SEARCH_TURN_SPEED * DT);
+      return;
+    }
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const tile = pickWanderTile(world, e, e.wander);
+    const path = tile ? findPath(world, e.pos, tile) : null;
+    if (path === null || path.length === 0) {
+      e.pause = world.rng.range(SEARCH_PAUSE[0], SEARCH_PAUSE[1]);
+      return;
+    }
+    e.path = path;
+  }
+  const walking = e.path.length > 0;
+  const goal = e.path[e.path.length - 1] ?? e.wander;
+  if (advance(world, e, goal)) dropPath(e);
+  // End of a leg: arrived, or the path was dropped (stuck, a door locked across it).
+  if (walking && e.path.length === 0) e.pause = world.rng.range(SEARCH_PAUSE[0], SEARCH_PAUSE[1]);
+}
+
+/**
+ * After the alarm is switched off (Task 13b): a patroller takes its original route back (`home.patrol`) and heads for
+ * the nearest waypoint (straight-line distance, lower index on a tie) in its spawn direction; patrol() walks it there.
+ * Any other enemy enters `return` and walks to its spawn position.
+ */
+function returnToDuty(e: Enemy): void {
+  const route = e.home.patrol;
+  if (route.length === 0) {
+    setState(e, 'return');
+    dropPath(e);
+    return;
+  }
+  let best = 0;
+  for (let i = 1; i < route.length; i++) if (dist(e.pos, route[i]!) < dist(e.pos, route[best]!)) best = i;
+  setState(e, 'patrol');
+  dropPath(e);
+  e.patrol = route.map((p) => ({ x: p.x, y: p.y }));
+  e.patrolIdx = best;
+  e.patrolDir = 1;
+}
+
+/** Back at its post (or unable to get there): stand, facing the spawn facing. */
+function standAtPost(e: Enemy): void {
+  setState(e, 'stand');
+  dropPath(e);
+  e.angle = e.home.angle;
+}
+
+/**
+ * `return` tick (Task 13b): walk to the spawn position like a patrol walks to a waypoint (findPath, unlocked doors
+ * opened on the way, path searches at most one per REPATH_INTERVAL), then stand facing the spawn facing. If the post
+ * cannot be reached (no path), the enemy is stuck behind another one, or it has given way RETURN_MAX_GIVE_WAYS times
+ * (a head-on jam in a 1-wide corridor), it stands where it is, with the spawn facing.
+ * Sight and noise are handled as for stand and patrol (see updateEnemies and sim/noise.ts).
+ */
+function walkHome(world: World, e: Enemy): void {
+  const home = e.home.pos;
+  if (e.yields >= RETURN_MAX_GIVE_WAYS && e.giveWay === 0) {
+    standAtPost(e);
+    return;
+  }
+  if (e.path.length === 0 && e.giveWay === 0) {
+    if (dist(e.pos, home) <= ARRIVE_EPS) {
+      standAtPost(e);
+      return;
+    }
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, home);
+    if (path === null) {
+      standAtPost(e);
+      return;
+    }
+    // findPath ends at the centre of the home tile; the post itself may lie off-centre.
+    const last = path[path.length - 1];
+    if (!last || dist(last, home) > ARRIVE_EPS) path.push({ x: home.x, y: home.y });
+    e.path = path;
+  }
+  if (advance(world, e, home)) {
+    standAtPost(e);
+    return;
+  }
+  if (e.path.length === 0 && e.giveWay === 0 && dist(e.pos, home) <= ARRIVE_EPS) standAtPost(e);
+}
+
+function search(world: World, e: Enemy): void {
+  if (canSee(world, e)) {
+    const p = world.player.pos;
+    e.lastSeen = { x: p.x, y: p.y };
+    startChase(e);
+    return;
+  }
+  if (world.alarm.active) {
+    alarmSearch(world, e);
+    return;
+  }
+  if (e.stateTime >= SEARCH_TIME) {
+    // A search the alarm switch-off restarted ends in a return to duty; any other ends where the enemy is (Task 11).
+    if (e.returnHome) returnToDuty(e);
+    else setState(e, 'stand');
+    return;
+  }
+  e.angle = normAngle(e.angle + SEARCH_TURN_SPEED * DT);
+}
+
+/**
+ * One AI tick for every enemy, in id order (R11d): perception, state transitions and movement. Partners alarmed by
+ * an enemy this tick become alerted after all enemies have run, in the order they were alarmed. Enemies whose
+ * reaction ended this tick with a switch in reach compete for the one runner slot afterwards (R13c): the shortest
+ * route wins (lower id on a tie) and enters runToAlarm, the others chase. A boss runs updateRatzenhuber instead; dogs he
+ * releases join the list and run in the same tick.
+ */
+export function updateEnemies(world: World): void {
+  const alarmed: Enemy[] = [];
+  const candidates: RunCandidate[] = [];
+  for (const e of world.enemies) {
+    e.moved = false;
+    if (e.state === 'dead') continue;
+    const before = e.state;
+    e.repath = Math.max(0, e.repath - DT);
+    e.cooldown = Math.max(0, e.cooldown - DT);
+    if (e.kind === 'boss') {
+      // The boss runs his own machine, outside the alarm and partner logic (R16e).
+      updateRatzenhuber(world, e);
+      if (e.state === before) e.stateTime += DT;
+      continue;
+    }
+    switch (e.state) {
+      case 'stand':
+      case 'patrol':
+      case 'return':
+        if (canSee(world, e)) {
+          becomeAlerted(world, e);
+          const partner = byId(world, e.partner);
+          if (partner) alarmed.push(partner);
+        } else if (e.state === 'patrol') {
+          patrol(world, e);
+        } else if (e.state === 'return') {
+          walkHome(world, e);
+        }
+        break;
+      case 'alerted':
+        alerted(world, e, candidates);
+        break;
+      case 'runToAlarm':
+        runToAlarm(world, e);
+        break;
+      case 'chase':
+        chase(world, e);
+        break;
+      case 'search':
+        search(world, e);
+        break;
+      case 'attack':
+        updateAttack(world, e);
+        break;
+      case 'pain':
+        updatePain(world, e);
+        break;
+      default:
+        break;
+    }
+    if (e.state === before) e.stateTime += DT;
+  }
+  if (candidates.length > 0) {
+    // Candidates are in id order, so a strict comparison sends ties to the lower id. Lengths within LEN_EPS count as
+    // a tie: the same steps summed in a different order can differ in the last bit.
+    let best = candidates[0]!;
+    for (const c of candidates) if (c.length < best.length - LEN_EPS) best = c;
+    const free = !world.alarm.active && !runnerActive(world);
+    for (const c of candidates) {
+      if (c === best && free) {
+        setState(c.e, 'runToAlarm');
+        c.e.runTo = c.goal;
+        c.e.path = c.path;
+        c.e.repath = REPATH_INTERVAL;
+      } else {
+        startChase(c.e);
+      }
+    }
+  }
+  for (const p of alarmed) {
+    if (isOnDuty(p) || p.state === 'search') becomeAlerted(world, p);
+  }
+}

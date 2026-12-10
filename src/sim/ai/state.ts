@@ -1,0 +1,72 @@
+import { angleTo } from '../../core/math';
+import type { Vec2 } from '../../core/math';
+import { BOSS_DOGS_ALIVE, REACTION } from '../tuning';
+import type { AiState, Enemy, World } from '../types';
+
+/**
+ * Enters a state; any jam or stall bookkeeping (the give-way count `yields` included) from the previous state is
+ * dropped, and so are the wander spot and pause (outside search). The alarm run target `runTo` survives only
+ * runToAlarm and pain: a runner put in pain keeps its goal and holds the runner slot until the pain ends (see
+ * updatePain); every other state, death included, clears it.
+ * `returnHome` survives only search: any other state (chase on sight, alerted on a shot, the return itself) ends the
+ * pending return to duty, so an enemy that later loses the player searches and stands as before (Task 13b).
+ */
+export function setState(e: Enemy, s: AiState): void {
+  e.state = s;
+  e.stateTime = 0;
+  e.yields = 0;
+  e.blocked = 0;
+  e.blockedBy = undefined;
+  e.giveWay = 0;
+  e.stall = 0;
+  if (s !== 'runToAlarm' && s !== 'pain') e.runTo = undefined;
+  if (s !== 'search') {
+    e.wander = undefined;
+    e.pause = 0;
+    e.returnHome = false;
+  }
+}
+
+/**
+ * True if the enemy is at its duty and not yet fighting: standing, patrolling, or returning to its post after an alarm
+ * switch-off (Task 13b). These states react alike to sight, noise, hits, the knife backstab and the alarm.
+ */
+export function isOnDuty(e: Enemy): boolean {
+  return e.state === 'stand' || e.state === 'patrol' || e.state === 'return';
+}
+
+/**
+ * Activates a boss once and for good (R16a): he chases, knows where the player is, emits `alert`, and owes his first
+ * BOSS_DOGS_ALIVE dogs (released on his own tick, see sim/ai/bosses/ratzenhuber.ts). Does nothing for any other enemy
+ * or a boss already active.
+ */
+export function activateBoss(world: World, e: Enemy): void {
+  if (!e.boss || e.boss.active || e.state === 'dead') return;
+  e.boss.active = true;
+  e.boss.activeTick = world.tick;
+  e.boss.dogsOwed = BOSS_DOGS_ALIVE;
+  startChase(e);
+  e.lastSeen = { x: world.player.pos.x, y: world.player.pos.y };
+  world.events.push({ t: 'alert', enemy: e.id });
+}
+
+/** Enters chase with no path, so the next chase tick plans one at once. */
+export function startChase(e: Enemy): void {
+  setState(e, 'chase');
+  e.path = [];
+  e.repath = 0;
+}
+
+/**
+ * First sight, a partner's alarm or a heard shot: face `at` (the player's position by default, the shot position for
+ * a heard shot), remember it as `lastSeen`, draw the reaction delay and emit `alert` (and a dog's `bark`).
+ */
+export function becomeAlerted(world: World, e: Enemy, at: Vec2 = world.player.pos): void {
+  setState(e, 'alerted');
+  e.reaction = world.rng.range(REACTION[0], REACTION[1]);
+  e.lastSeen = { x: at.x, y: at.y };
+  e.angle = angleTo(e.pos, e.lastSeen);
+  e.path = [];
+  world.events.push({ t: 'alert', enemy: e.id });
+  if (e.kind === 'dog') world.events.push({ t: 'bark', enemy: e.id });
+}
