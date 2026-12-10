@@ -257,9 +257,23 @@ function fireArm(world: World, spec: WeaponSpec): void {
   }
 }
 
+/** Slot order of the player's weapons (keys 1-4); pickups insert at their slot, the wheel cycles through it. */
+export const SLOT_ORDER: readonly WeaponId[] = ['knife', 'pistol', 'lmg', 'hmg'];
+
+/** The next (`dir` 1) or previous (-1) owned weapon after the current one in slot order, wrapping around. */
+export function cycleTarget(p: Player, dir: -1 | 1): WeaponId {
+  const n = SLOT_ORDER.length;
+  const at = SLOT_ORDER.indexOf(p.current);
+  for (let k = 1; k < n; k++) {
+    const id = SLOT_ORDER[(at + dir * k + n) % n]!;
+    if (p.weapons.includes(id)) return id;
+  }
+  return p.current;
+}
+
 /**
  * Switches weapon unless it is not owned or is a firearm without ammo. A switch drops a buffered single-shot press.
- * Used by the `select` command and by weapon pickups (sim/pickups.ts).
+ * Used by the `select` and `cycle` commands and by weapon pickups (sim/pickups.ts).
  */
 export function selectWeapon(p: Player, id: WeaponId): void {
   if (!p.weapons.includes(id)) return;
@@ -279,6 +293,7 @@ export function selectWeapon(p: Player, id: WeaponId): void {
 export function updatePlayerWeapon(world: World, cmd: Command): void {
   const p = world.player;
   if (cmd.select !== undefined) selectWeapon(p, cmd.select);
+  else if (cmd.cycle !== undefined) selectWeapon(p, cycleTarget(p, cmd.cycle));
   const spec = WEAPONS[p.current];
   const pressed = cmd.firePressed === true || (cmd.fire && !p.fireHeld);
   p.fireHeld = cmd.fire;

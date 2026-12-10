@@ -12,6 +12,7 @@ export interface InputState {
   /** Edge-triggered: set by a non-repeat Space keydown, cleared on consume. */
   usePressed: boolean;
   select?: WeaponId;
+  /** Wheel deltaY in pixels since the last step (down positive); a command takes one step per WHEEL_STEP_PX. */
   wheel: number;
 }
 
@@ -23,6 +24,24 @@ export interface Input {
 }
 
 const TURN_PER_PIXEL = 0.0025;
+
+/** Wheel travel for one weapon step; a common mouse notch (100 px, or 3 lines = 120 px) is at least one step. */
+export const WHEEL_STEP_PX = 40;
+/** WheelEvent.deltaMode values (MDN): 0 DOM_DELTA_PIXEL, 1 DOM_DELTA_LINE, 2 DOM_DELTA_PAGE. */
+const DOM_DELTA_LINE = 1;
+const DOM_DELTA_PAGE = 2;
+/** Pixels per line and per page when the browser reports wheel deltas in lines or pages. */
+const WHEEL_LINE_PX = 40;
+const WHEEL_PAGE_PX = 800;
+
+/** Wheel deltaY in pixels. deltaMode is read first: some browsers change the unit of deltaY once deltaMode is read. */
+function wheelPixels(e: WheelEvent): number {
+  const mode = e.deltaMode;
+  const dy = e.deltaY;
+  if (mode === DOM_DELTA_LINE) return dy * WHEEL_LINE_PX;
+  if (mode === DOM_DELTA_PAGE) return dy * WHEEL_PAGE_PX;
+  return dy;
+}
 
 const WEAPON_KEYS: Record<string, WeaponId> = {
   Digit1: 'knife',
@@ -45,6 +64,7 @@ export function commandFromInput(s: InputState, sensitivity: number): Command {
   };
   if (s.firePressed) cmd.firePressed = true;
   if (s.select) cmd.select = s.select;
+  if (Math.abs(s.wheel) >= WHEEL_STEP_PX) cmd.cycle = s.wheel > 0 ? 1 : -1;
   return cmd;
 }
 
@@ -95,7 +115,7 @@ export function createInput(
     if ((e as MouseEvent).button === 0) state.fire = false;
   };
   const onWheel = (e: Event): void => {
-    if (locked()) state.wheel += Math.sign((e as WheelEvent).deltaY);
+    if (locked()) state.wheel += wheelPixels(e as WheelEvent);
   };
   const onBlur = (): void => {
     state.held.clear();
@@ -123,7 +143,8 @@ export function createInput(
       state.firePressed = false;
       state.usePressed = false;
       state.select = undefined;
-      state.wheel = 0;
+      // At most one step per command: whole steps beyond it are dropped, the part below a step is kept.
+      state.wheel %= WHEEL_STEP_PX;
       return cmd;
     },
     onBlur,

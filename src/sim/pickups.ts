@@ -8,10 +8,7 @@ import {
   WEAPON_PICKUP_AMMO,
 } from './tuning';
 import type { Pickup, Player, WeaponId, World } from './types';
-import { selectWeapon } from './weapons';
-
-/** Slot order of the player's weapons; a picked-up weapon is inserted at its slot. */
-const SLOT_ORDER: readonly WeaponId[] = ['knife', 'pistol', 'lmg', 'hmg'];
+import { SLOT_ORDER, selectWeapon } from './weapons';
 
 function heal(p: Player, amount: number): boolean {
   if (p.health >= HEALTH_MAX) return false;

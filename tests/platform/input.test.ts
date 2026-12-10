@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commandFromInput, createInput } from '../../src/platform/input';
+import { WHEEL_STEP_PX, commandFromInput, createInput } from '../../src/platform/input';
 import type { InputState } from '../../src/platform/input';
 import { createGameLoop, splitFrameCommand } from '../../src/platform/loop';
 import type { Command } from '../../src/sim/types';
@@ -252,5 +252,93 @@ describe('game loop firePressed consumption (fix 1a)', () => {
     expect(cmds).toHaveLength(0);
     cb!(50); // three steps
     expect(cmds.map((c) => c.firePressed === true)).toEqual([true, false, false]);
+  });
+});
+
+describe('mouse wheel weapon cycle', () => {
+  const wheel = (deltaY: number, deltaMode = 0): Event => ev('wheel', { deltaY, deltaMode });
+  function lockedSetup() {
+    const s = setup();
+    (s.doc as unknown as { pointerLockElement: unknown }).pointerLockElement = s.target;
+    return s;
+  }
+
+  it('commandFromInput sets cycle only once the accumulator reaches WHEEL_STEP_PX', () => {
+    expect(commandFromInput(state({ wheel: WHEEL_STEP_PX - 1 }), 1).cycle).toBeUndefined();
+    expect(commandFromInput(state({ wheel: WHEEL_STEP_PX }), 1).cycle).toBe(1);
+    expect(commandFromInput(state({ wheel: -WHEEL_STEP_PX }), 1).cycle).toBe(-1);
+    expect('cycle' in commandFromInput(state(), 1)).toBe(false);
+  });
+
+  it('one typical mouse notch gives exactly one step: Chrome/Edge 100 px, Firefox 3 lines', () => {
+    const { target, input } = lockedSetup();
+    for (const [dy, mode] of [
+      [100, 0],
+      [3, 1],
+      [-100, 0],
+      [-3, 1],
+    ] as const) {
+      target.dispatchEvent(wheel(dy, mode));
+      expect(input.consumeCommand(1).cycle).toBe(Math.sign(dy));
+      expect(input.consumeCommand(1).cycle).toBeUndefined();
+    }
+  });
+
+  it('a page unit counts as a full step', () => {
+    const { target, input } = lockedSetup();
+    target.dispatchEvent(wheel(1, 2));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+  });
+
+  it('small trackpad deltas add up to one step and keep the remainder', () => {
+    const { target, input } = lockedSetup();
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.6));
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.6));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+    expect(input.state.wheel).toBeCloseTo(WHEEL_STEP_PX * 0.2);
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.8));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+  });
+
+  it('at most one step per command, however far the wheel went', () => {
+    const { target, input } = lockedSetup();
+    target.dispatchEvent(wheel(100));
+    target.dispatchEvent(wheel(100));
+    target.dispatchEvent(wheel(100));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+  });
+
+  it('opposite directions cancel out', () => {
+    const { target, input } = lockedSetup();
+    target.dispatchEvent(wheel(100));
+    target.dispatchEvent(wheel(-100));
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+  });
+
+  it('the wheel counts only while pointer-locked', () => {
+    const { target, input } = setup();
+    target.dispatchEvent(wheel(100));
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+    expect(input.state.wheel).toBe(0);
+  });
+
+  it('blur drops a partial wheel accumulator', () => {
+    const { target, win, input } = lockedSetup();
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.9));
+    win.dispatchEvent(ev('blur'));
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.2));
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.9));
+    input.onBlur();
+    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.2));
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+  });
+
+  it('later sub-steps of a frame drop cycle', () => {
+    const cmd: Command = { ...IDLE, cycle: 1 };
+    expect(splitFrameCommand(cmd, 0).cycle).toBe(1);
+    expect(splitFrameCommand(cmd, 1).cycle).toBeUndefined();
   });
 });

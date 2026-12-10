@@ -18,6 +18,8 @@ export interface Command {
   firePressed?: boolean;
   use: boolean;
   select?: WeaponId;
+  /** Mouse wheel step: 1 = next owned weapon in slot order, -1 = previous, wrapping. Ignored when `select` is set. */
+  cycle?: -1 | 1;
 }
 
 export interface Loadout {
