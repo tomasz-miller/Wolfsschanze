@@ -19,6 +19,7 @@ npm run build                    # tsc --noEmit && vite build
 npx vitest run tests/sim/doors.test.ts             # one file
 npx vitest run tests/sim/doors.test.ts -t "door"   # tests whose name matches
 BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render benchmark, skipped otherwise
+npm run test:e2e                 # builds, serves dist on :4173 (vite preview), runs the Chromium smoke test (Chromium is installed)
 ```
 
 A step is done only when `npm test`, `npm run typecheck` and `npm run build` all exit 0. `npm run test:e2e` (Playwright) needs Chromium, about 150 MB, so ask Tomasz before `npx playwright install chromium`.
