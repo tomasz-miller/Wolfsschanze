@@ -4,12 +4,20 @@ import { BOSS_DOGS_ALIVE, REACTION } from '../tuning';
 import type { AiState, Enemy, World } from '../types';
 
 /**
+ * States in which an enemy is fighting (R2): the only ones in which it holds a squad order. Attack and pain are moments
+ * of a fight, so an order survives them and is resumed in chase.
+ */
+export const FIGHTING_STATES: ReadonlySet<AiState> = new Set<AiState>(['alerted', 'chase', 'search', 'attack', 'pain']);
+
+/**
  * Enters a state; any jam or stall bookkeeping (the give-way count `yields` included) from the previous state is
  * dropped, and so are the wander spot and pause (outside search). The alarm run target `runTo` survives only
  * runToAlarm and pain: a runner put in pain keeps its goal and holds the runner slot until the pain ends (see
  * updatePain); every other state, death included, clears it.
  * `returnHome` survives only search: any other state (chase on sight, alerted on a shot, the return itself) ends the
  * pending return to duty, so an enemy that later loses the player searches and stands as before (Task 13b).
+ * A squad `order` survives only the fighting states (FIGHTING_STATES): death, a return to duty or a run for the alarm
+ * ends it (Task 3a).
  */
 export function setState(e: Enemy, s: AiState): void {
   e.state = s;
@@ -25,6 +33,7 @@ export function setState(e: Enemy, s: AiState): void {
     e.pause = 0;
     e.returnHome = false;
   }
+  if (!FIGHTING_STATES.has(s)) delete e.order;
 }
 
 /**

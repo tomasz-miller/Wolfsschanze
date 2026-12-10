@@ -1,18 +1,18 @@
 import { DT } from '../../core/fixedStep';
-import { ORDER_TTL } from '../tuning';
-import type { Aggression, AiState, Enemy, OrderId, SquadAdvice, World } from '../types';
+import type { Vec2 } from '../../core/math';
+import { AGGR_HOLD, CHASE_HOLD_DIST, ORDER_TTL } from '../tuning';
+import type { Aggression, Enemy, OrderId, SquadAdvice, World } from '../types';
+import { isWalkable } from './pathfind';
+import { FIGHTING_STATES } from './state';
 
 export type { ActiveOrder, Aggression, OrderId, SquadAdvice } from '../types';
 
 /** Every order, in the order the cumulative draw walks them. */
 export const ORDER_IDS: readonly OrderId[] = ['hold', 'push', 'flank', 'ambush', 'fallBack', 'raiseAlarm'];
 
-/** States in which a member is fighting; attack and pain are moments of a fight, so a pair mid-shot still counts. */
-const FIGHTING: ReadonlySet<AiState> = new Set<AiState>(['alerted', 'chase', 'search', 'attack', 'pain']);
-
 /** The boss and the dogs he releases fight on their own and never form or join a squad. */
 const inSquads = (e: Enemy): boolean => e.kind !== 'boss' && e.owner === undefined;
-const fighting = (e: Enemy): boolean => inSquads(e) && FIGHTING.has(e.state);
+const fighting = (e: Enemy): boolean => inSquads(e) && FIGHTING_STATES.has(e.state);
 
 /** An alert pair is one squad named after its lower id (also after one of them died); a lone enemy is its own. */
 export function squadOf(_world: World, e: Enemy): number {
@@ -73,4 +73,57 @@ export function applyAdvice(world: World, advice: readonly SquadAdvice[]): void 
     }
     world.events.push({ t: 'orderChosen', squad: a.squad, order: kind });
   }
+}
+
+/** Ends `e`'s order once the world reaches its `until` tick; run at the start of the enemy's FSM tick (Task 3a). */
+export function expireOrder(world: World, e: Enemy): void {
+  if (e.order !== undefined && world.tick >= e.order.until) delete e.order;
+}
+
+/**
+ * Distance at which a chasing guard or soldier holds (Task 3a): `push` scales CHASE_HOLD_DIST by
+ * AGGR_HOLD[aggression], `fallBack` holds at the cautious distance. No order, `raiseAlarm` (until it is resolved) and,
+ * until Task 3b carries them out, `flank` and `ambush` keep CHASE_HOLD_DIST.
+ */
+export function chaseHoldDist(e: Enemy): number {
+  const o = e.order;
+  if (o?.kind === 'push') return CHASE_HOLD_DIST * AGGR_HOLD[o.aggression];
+  if (o?.kind === 'fallBack') return CHASE_HOLD_DIST * AGGR_HOLD[0];
+  return CHASE_HOLD_DIST;
+}
+
+/** 4-neighbour offsets in the order east, south, west, north (ties go to the first, as in the FSM's chaseGoal). */
+const SIDES: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+];
+
+/**
+ * Where a `fallBack` leads (Task 3a): the centre of the empty, walkable 4-neighbour of the living partner's tile
+ * nearest to `e` (ties E, S, W, N); with the partner dead, missing or walled in, the centre of `e`'s home tile.
+ * Pure geometry, no rng: the result is stored once in `order.target`.
+ */
+export function fallBackTarget(world: World, e: Enemy): Vec2 {
+  const partner = e.partner === undefined ? undefined : world.enemies.find((x) => x.id === e.partner);
+  if (partner && partner.state !== 'dead') {
+    const tx = Math.floor(partner.pos.x);
+    const ty = Math.floor(partner.pos.y);
+    let best: Vec2 | undefined;
+    let bestD = Infinity;
+    for (const [ox, oy] of SIDES) {
+      const x = tx + ox;
+      const y = ty + oy;
+      if (!isWalkable(world, x, y) || world.grid.tile(x, y) !== 'empty') continue;
+      const c = { x: x + 0.5, y: y + 0.5 };
+      const d = Math.hypot(c.x - e.pos.x, c.y - e.pos.y);
+      if (d < bestD) {
+        best = c;
+        bestD = d;
+      }
+    }
+    if (best) return best;
+  }
+  return { x: Math.floor(e.home.pos.x) + 0.5, y: Math.floor(e.home.pos.y) + 0.5 };
 }

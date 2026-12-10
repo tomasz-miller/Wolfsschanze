@@ -153,3 +153,8 @@ export const WEAPON_PICKUP_AMMO = 10;
 
 /** Seconds a squad order drawn from tactical advice lasts (sim/ai/tactics.ts). */
 export const ORDER_TTL = 6;
+/**
+ * Chase hold distance factor per order aggression (cautious, normal, reckless): a `push` holds at
+ * CHASE_HOLD_DIST × AGGR_HOLD[aggression], a `fallBack` that chases at the cautious one (Task 3a).
+ */
+export const AGGR_HOLD = [1.6, 1, 0.6] as const;
