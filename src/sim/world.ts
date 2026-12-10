@@ -5,6 +5,7 @@ import type { ParsedLevel } from '../level/parse';
 import { FACING_ANGLE } from '../level/facing';
 import { updateAlarm } from './alarm';
 import { assignPartners, updateEnemies } from './ai/fsm';
+import { applyAdvice } from './ai/tactics';
 import { updateDoors } from './doors';
 import { movePlayer } from './movement';
 import { hearPlayerShots } from './noise';
@@ -96,12 +97,14 @@ export function createWorld(level: ParsedLevel, seed: number, loadout: Loadout):
 }
 
 /**
- * Advances the simulation by one fixed tick. Does nothing unless the game is still playing. Order: move → pickups
+ * Advances the simulation by one fixed tick. Does nothing unless the game is still playing. Order: squad advice
+ * (only when `cmd.tactics` is non-empty, so vanilla play draws no extra rng value) → move → pickups
  * (what the player walked onto this tick, R14b) → weapon → noise (enemies react to this tick's player shot before the
  * AI runs, R13b) → enemies → alarm → use → doors → pushwalls.
  */
 export function step(world: World, cmd: Command): void {
   if (world.status !== 'playing') return;
+  if (cmd.tactics && cmd.tactics.length > 0) applyAdvice(world, cmd.tactics);
   movePlayer(world, cmd);
   updatePickups(world);
   const weaponEvents = world.events.length;

@@ -135,7 +135,7 @@ export function routeEvents(events: SimEvent[], world: World, sink: AudioSink, r
         break;
       }
       default:
-        break; // bossDown: silent
+        break; // bossDown, orderChosen: silent
     }
   }
 }

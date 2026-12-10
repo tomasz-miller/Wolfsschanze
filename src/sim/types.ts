@@ -20,6 +20,30 @@ export interface Command {
   select?: WeaponId;
   /** Mouse wheel step: 1 = next owned weapon in slot order, -1 = previous, wrapping. Ignored when `select` is set. */
   cycle?: -1 | 1;
+  /** Squad advice from the tactical model (sim/ai/tactics.ts); absent or empty changes nothing, not even the rng. */
+  tactics?: SquadAdvice[];
+}
+
+/** Squad orders, in the order of ORDER_IDS (sim/ai/tactics.ts), which the order draw follows. */
+export type OrderId = 'hold' | 'push' | 'flank' | 'ambush' | 'fallBack' | 'raiseAlarm';
+/** 0 cautious, 1 normal, 2 reckless. */
+export type Aggression = 0 | 1 | 2;
+
+/** Probabilities for one squad's next order and aggression; validated and normalised by applyAdvice. */
+export interface SquadAdvice {
+  squad: number;
+  order: Partial<Record<OrderId, number>>;
+  aggression: [number, number, number];
+}
+
+/** An order drawn from squad advice, held by each fighting member until tick `until`. */
+export interface ActiveOrder {
+  kind: OrderId;
+  aggression: Aggression;
+  /** Computed by the FSM (Task 3); unset until then. */
+  target?: Vec2;
+  /** World tick at which the order expires. */
+  until: number;
 }
 
 export interface Loadout {
@@ -152,6 +176,8 @@ export interface Enemy {
   owner?: number;
   /** Boss only: his arena and the dog bookkeeping (sim/ai/bosses/ratzenhuber.ts). */
   boss?: BossState;
+  /** Squad order drawn by applyAdvice (sim/ai/tactics.ts); unset (never `undefined`-valued) when there is none. */
+  order?: ActiveOrder;
 }
 
 /** State of a boss beyond the common enemy fields (Task 16). */
@@ -197,7 +223,9 @@ export type SimEvent =
   | { t: 'bossDown' }
   | { t: 'exitLocked' }
   | { t: 'levelComplete' }
-  | { t: 'playerDied' };
+  | { t: 'playerDied' }
+  /** applyAdvice drew `order` for `squad` (hold included). No sound or view reacts to it. */
+  | { t: 'orderChosen'; squad: number; order: OrderId };
 
 export interface World {
   tick: number;

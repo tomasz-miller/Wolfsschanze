@@ -150,3 +150,6 @@ export const RATION_HEAL = 10;
 export const AMMO_PICKUP = 8;
 /** Rounds that come with a weapon pickup (lmg, hmg). */
 export const WEAPON_PICKUP_AMMO = 10;
+
+/** Seconds a squad order drawn from tactical advice lasts (sim/ai/tactics.ts). */
+export const ORDER_TTL = 6;

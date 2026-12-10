@@ -2,7 +2,7 @@ import { createRng } from '../../src/core/rng';
 import { LEVEL_1, TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
 import { hashWorld } from '../../src/sim/hash';
-import type { Command, World } from '../../src/sim/types';
+import type { Command, SquadAdvice, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from '../../src/sim/world';
 
 /** Pinned hashes of vanilla play (no tactical advice), taken from HEAD 150a2bd before any change to the sim. */
@@ -41,7 +41,12 @@ function* commands(which: 'level1' | 'test'): Generator<Command> {
   }
 }
 
-export function runVanilla(which: 'level1' | 'test'): VanillaRun {
+export interface VanillaOptions {
+  /** Called before every step; its result goes into the command as `tactics` (the field is set even when undefined). */
+  tactics?: (world: World, tick: number) => SquadAdvice[] | undefined;
+}
+
+export function runVanilla(which: 'level1' | 'test', opts: VanillaOptions = {}): VanillaRun {
   const world = createWorld(parseLevel(which === 'level1' ? LEVEL_1 : TEST_LEVEL), SEED, DEFAULT_LOADOUT);
   // God mode keeps the player alive for all ticks, so the whole script runs.
   world.player.god = true;
@@ -49,7 +54,8 @@ export function runVanilla(which: 'level1' | 'test'): VanillaRun {
   let sawChase = false;
   let sawAlarm = false;
   for (let i = 0; i < VANILLA_TICKS; i++) {
-    step(world, cmds.next().value as Command);
+    const cmd = cmds.next().value as Command;
+    step(world, opts.tactics ? { ...cmd, tactics: opts.tactics(world, i) } : cmd);
     takeEvents(world);
     if (world.enemies.some((e) => e.state === 'chase')) sawChase = true;
     if (world.alarm.active) sawAlarm = true;
