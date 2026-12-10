@@ -24,7 +24,7 @@ import {
 } from '../tuning';
 import type { Enemy, World } from '../types';
 import { updateRatzenhuber } from './bosses/ratzenhuber';
-import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
+import { attackReady, dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
 import { findPath, isDecorOnlyTile, isWalkable } from './pathfind';
 import { canSee, lineOfSight } from './perception';
 import { becomeAlerted, isOnDuty, setState, startChase } from './state';
@@ -370,6 +370,12 @@ function chaseGoal(world: World, p: Vec2): Vec2 {
   return best ?? centreOf(p);
 }
 
+/** True if a dog could bite the player this tick: cooldown ready, within DOG_MELEE_RANGE, line of sight. */
+function canBite(world: World, e: Enemy): boolean {
+  const p = world.player.pos;
+  return attackReady(e) && dist(e.pos, p) <= DOG_MELEE_RANGE && lineOfSight(world, e.pos, p);
+}
+
 function chase(world: World, e: Enemy): void {
   const p = world.player.pos;
   const sees = canSee(world, e);
@@ -378,6 +384,10 @@ function chase(world: World, e: Enemy): void {
     // A guard or soldier with its cooldown ready and the player in range stops to shoot (R12b).
     if (tryStartAttack(world, e)) return;
   }
+
+  // A fallBack on its way retreats instead of holding (R5); only a dog's ready bite in range comes first. Without a
+  // path the order is dropped here and the hold below already uses the vanilla distance.
+  if (e.order?.kind === 'fallBack' && !(e.kind === 'dog' && canBite(world, e)) && retreat(world, e)) return;
 
   // A dog closes in to bite range (R12c); the others hold at CHASE_HOLD_DIST, or where their squad order says.
   const hold = e.kind === 'dog' ? DOG_MELEE_RANGE : chaseHoldDist(e);
@@ -451,11 +461,27 @@ function walkOrder(world: World, e: Enemy, goal: Vec2): OrderWalk {
 }
 
 /**
+ * A fallBack not yet at its target (Task 3a, R5): works out `order.target` once (fallBackTarget, then plans at once)
+ * and walks there. Returns true when the walk took this tick; false once arrived, without a fallBack order, or when no
+ * path exists (the order is then deleted and the vanilla state goes on in the same tick).
+ */
+function retreat(world: World, e: Enemy): boolean {
+  const o = e.order;
+  if (o?.kind !== 'fallBack') return false;
+  if (!o.target) {
+    o.target = fallBackTarget(world, e);
+    dropPath(e);
+  }
+  if (e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, o.target)) return false;
+  return walkOrder(world, e, o.target) !== 'noPath';
+}
+
+/**
  * Moves a chasing or searching enemy for its squad order (Task 3a), after the reflexes have had their turn: a chaser
  * that sees the player shoots or bites when it can and holds within its hold distance (chaseHoldDist), a searcher that
  * sees the player chases. Returns true when the order took this tick; false leaves it to the vanilla state.
- * - fallBack: walk to `order.target` (fallBackTarget, worked out once, on the first tick here), then stand there facing
- *   `lastSeen` until the order expires.
+ * - fallBack: walk to `order.target` (retreat; a chaser does that before the hold check, R5), then stand there facing
+ *   `lastSeen` until the order expires; there a chaser holds at the cautious distance like any other.
  * - push: in chase only the hold distance changes. In a search with the alarm off it first walks to `lastSeen` (vanilla
  *   turns in place), then searches as usual; with the alarm on the vanilla search walks there anyway. It sets no
  *   `target`: it follows the live `lastSeen`.
@@ -465,13 +491,11 @@ function walkOrder(world: World, e: Enemy, goal: Vec2): OrderWalk {
 function followOrder(world: World, e: Enemy): boolean {
   const o = e.order;
   if (o?.kind === 'fallBack') {
-    if (!o.target) {
-      o.target = fallBackTarget(world, e);
-      dropPath(e);
-    }
-    const walk = walkOrder(world, e, o.target);
-    if (walk === 'arrived' && e.lastSeen) e.angle = angleTo(e.pos, e.lastSeen);
-    return walk !== 'noPath';
+    if (retreat(world, e)) return true;
+    if (e.order === undefined) return false; // no path: dropped, vanilla goes on
+    // Arrived: stand facing where the player was last seen.
+    if (e.lastSeen) e.angle = angleTo(e.pos, e.lastSeen);
+    return true;
   }
   if (o?.kind === 'push' && e.state === 'search' && !world.alarm.active && e.lastSeen) {
     const walk = walkOrder(world, e, centreOf(e.lastSeen));

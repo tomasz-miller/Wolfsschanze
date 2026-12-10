@@ -121,6 +121,29 @@ describe('tactical orders in the FSM (Task 3a)', () => {
     expect(b.pos).toEqual({ x: 2.5, y: 2.5 });
   });
 
+  it('fallBack retreats even with the player close and in sight', () => {
+    // Guard 1 is 2 tiles from the visible player, inside the cautious hold distance; its cooldown is not ready.
+    const make = (): World => {
+      const w = mk(HALL, [guard(2.5, 2.5, 'W'), guard(11.5, 2.5)], { x: 13.5, y: 2.5 });
+      const [b, a] = [w.enemies[0]!, w.enemies[1]!];
+      a.partner = b.id;
+      b.partner = a.id;
+      fight(w, a);
+      return w;
+    };
+    const plain = make();
+    const ordered = make();
+    const a = ordered.enemies[1]!;
+    give(a, 'fallBack');
+    const target = { x: 3.5, y: 2.5 };
+    const before = dist(a.pos, target);
+    run(plain, 30);
+    run(ordered, 30);
+    expect(a.order?.kind).toBe('fallBack');
+    expect(dist(a.pos, target)).toBeLessThan(before - 0.5);
+    expect(a.pos).not.toEqual(plain.enemies[1]!.pos);
+  });
+
   it('fallBack without a living partner walks to the post', () => {
     const w = mk(HALL, [guard(2.5, 2.5, 'W'), guard(8.5, 2.5)], { x: 14.5, y: 2.5 });
     const [b, a] = [w.enemies[0]!, w.enemies[1]!];
