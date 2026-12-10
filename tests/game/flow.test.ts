@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lockGranted, screenChange, type Effect } from '../../src/game/flow';
+import { lockGranted, loopChange, screenChange, type Effect } from '../../src/game/flow';
 import type { UiAction } from '../../src/ui/menu';
 import type { Screen } from '../../src/ui/screens';
 
@@ -71,5 +71,31 @@ describe('lockGranted', () => {
     expect(lockGranted('dead')).toEqual([]);
     expect(lockGranted('summary')).toEqual([]);
     for (const s of ['title', 'intro', 'paused', 'options'] as const) expect(lockGranted(s)).toEqual(['exitLock']);
+  });
+});
+
+describe('loopChange: the siren sounds only while playing', () => {
+  const screens: Screen[] = ['title', 'intro', 'playing', 'paused', 'dead', 'summary', 'options'];
+
+  it('leaving play (pause, death, summary) mutes the loops', () => {
+    expect(loopChange('playing', 'paused')).toEqual(['muteLoops']);
+    expect(loopChange('playing', 'dead')).toEqual(['muteLoops']);
+    expect(loopChange('playing', 'summary')).toEqual(['muteLoops']);
+  });
+
+  it('entering play (resume, intro, Continue, restart after death, next level) resumes them', () => {
+    for (const p of ['paused', 'intro', 'title', 'dead', 'summary'] as const) {
+      expect(loopChange(p, 'playing'), p).toEqual(['resumeLoops']);
+    }
+  });
+
+  it('no change of play, including a click that asks for the lock while playing, leaves them alone', () => {
+    for (const p of screens) {
+      for (const n of screens) {
+        const e = loopChange(p, n);
+        if (p === n || (p !== 'playing' && n !== 'playing')) expect(e, `${p}->${n}`).toEqual([]);
+        else expect(e, `${p}->${n}`).toEqual([n === 'playing' ? 'resumeLoops' : 'muteLoops']);
+      }
+    }
   });
 });

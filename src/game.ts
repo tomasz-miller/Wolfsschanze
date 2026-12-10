@@ -15,7 +15,7 @@ import { CAMPAIGN } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
 import { loadoutFromSearch } from './dev/loadout';
 import { devCheat, devFlags, giveAll, sessionStoreFor, smoothFrameMs, toggleGod } from './game/dev';
-import { FROZEN_SCREENS, lockGranted, screenChange, type Effect } from './game/flow';
+import { FROZEN_SCREENS, lockGranted, loopChange, screenChange, type Effect } from './game/flow';
 import { loadOptions, saveOptions, type Options } from './game/options';
 import { loadSave } from './game/save';
 import { createSession, type Session } from './game/session';
@@ -160,15 +160,21 @@ function run(effects: readonly Effect[]): void {
       case 'exitLock':
         if (locked()) document.exitPointerLock();
         break;
+      case 'muteLoops':
+        sink.loop('siren', false);
+        break;
+      case 'resumeLoops':
+        sink.loop('siren', session?.world.alarm.active === true);
+        break;
     }
   }
 }
 
-/** Applies an input's result: the new state, then the effects `screenChange` decides for it. */
+/** Applies an input's result: the new state, then the effects `screenChange` and `loopChange` decide for it. */
 function apply(r: UiResult): void {
   const prev = ui.screen;
   ui = r.ui;
-  run(screenChange(prev, ui.screen, r.action));
+  run([...screenChange(prev, ui.screen, r.action), ...loopChange(prev, ui.screen)]);
 }
 
 /**

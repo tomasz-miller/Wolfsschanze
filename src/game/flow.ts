@@ -6,7 +6,8 @@ import type { Screen } from '../ui/screens';
  * drop it, restart its level, go to its next level. `resetLevel`: fresh FlashTracker, HitConfirm, MessageTracker,
  * WinceTracker, footsteps, siren off. `applyOptions`: apply live and save. `refreshSave`: reread whether Continue is
  * offered. `blur`: input.onBlur(). `freeze`: render the world once more as the frozen frame. Lock: request it, or
- * release it if held.
+ * release it if held. Loops (`loopChange`): `muteLoops` silences the siren, `resumeLoops` sets it to the world's
+ * `alarm.active`.
  */
 export type Effect =
   | 'newSession'
@@ -20,7 +21,9 @@ export type Effect =
   | 'blur'
   | 'freeze'
   | 'requestLock'
-  | 'exitLock';
+  | 'exitLock'
+  | 'muteLoops'
+  | 'resumeLoops';
 
 /** Screens drawn over the frozen last frame of play. Death draws over the live death camera instead (game.ts, Task 18d). */
 export const FROZEN_SCREENS: readonly Screen[] = ['paused', 'dead', 'summary'];
@@ -62,6 +65,17 @@ export function screenChange(prev: Screen, next: Screen, action: UiAction | null
   if (next === 'playing' && (changed || action === 'lock')) e.push('requestLock');
   else if (changed && next !== 'playing' && !KEEPS_LOCK.includes(next)) e.push('exitLock');
   return e;
+}
+
+/**
+ * The loop effects of going from `prev` to `next`, run after those of `screenChange` (so after a session or level
+ * change): the siren is silent on every screen but `playing`, and comes back on entering play if the alarm is still on.
+ * Kept apart from `screenChange` so its effect lists stay as they are. A lock grant changes no screen and needs none.
+ */
+export function loopChange(prev: Screen, next: Screen): Effect[] {
+  if (prev === next) return [];
+  if (next === 'playing') return ['resumeLoops'];
+  return prev === 'playing' ? ['muteLoops'] : [];
 }
 
 /** The pointer lock was granted on `screen`: play starts with fresh input; a late grant elsewhere is released. */
