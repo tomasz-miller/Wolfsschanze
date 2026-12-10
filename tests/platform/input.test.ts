@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WHEEL_STEP_PX, commandFromInput, createInput } from '../../src/platform/input';
+import { WHEEL_COOLDOWN_MS, commandFromInput, createInput } from '../../src/platform/input';
 import type { InputState } from '../../src/platform/input';
 import { createGameLoop, splitFrameCommand } from '../../src/platform/loop';
 import type { Command } from '../../src/sim/types';
@@ -257,47 +257,124 @@ describe('game loop firePressed consumption (fix 1a)', () => {
 
 describe('mouse wheel weapon cycle', () => {
   const wheel = (deltaY: number, deltaMode = 0): Event => ev('wheel', { deltaY, deltaMode });
+  /** A wheel event with a given timeStamp (ms); Event.timeStamp is a read-only getter, so define it. */
+  const wheelAt = (timeStamp: number, deltaY: number): Event => {
+    const e = ev('wheel', { deltaY, deltaMode: 0 });
+    Object.defineProperty(e, 'timeStamp', { value: timeStamp });
+    return e;
+  };
   function lockedSetup() {
     const s = setup();
     (s.doc as unknown as { pointerLockElement: unknown }).pointerLockElement = s.target;
     return s;
   }
+  /** Dispatches each [timeStamp, deltaY] and consumes one command after it (one frame each); returns the steps taken. */
+  function steps(events: ReadonlyArray<readonly [number, number]>): number[] {
+    const { target, input } = lockedSetup();
+    const out: number[] = [];
+    for (const [t, dy] of events) {
+      target.dispatchEvent(wheelAt(t, dy));
+      const c = input.consumeCommand(1).cycle;
+      if (c !== undefined) out.push(c);
+    }
+    return out;
+  }
 
-  it('commandFromInput sets cycle only once the accumulator reaches WHEEL_STEP_PX', () => {
-    expect(commandFromInput(state({ wheel: WHEEL_STEP_PX - 1 }), 1).cycle).toBeUndefined();
-    expect(commandFromInput(state({ wheel: WHEEL_STEP_PX }), 1).cycle).toBe(1);
-    expect(commandFromInput(state({ wheel: -WHEEL_STEP_PX }), 1).cycle).toBe(-1);
+  it('commandFromInput carries a pending wheel step as cycle', () => {
+    expect(commandFromInput(state({ wheel: 1 }), 1).cycle).toBe(1);
+    expect(commandFromInput(state({ wheel: -1 }), 1).cycle).toBe(-1);
     expect('cycle' in commandFromInput(state(), 1)).toBe(false);
   });
 
-  it('one typical mouse notch gives exactly one step: Chrome/Edge 100 px, Firefox 3 lines', () => {
+  it('WHEEL_COOLDOWN_MS is 150', () => {
+    expect(WHEEL_COOLDOWN_MS).toBe(150);
+  });
+
+  it('recorded slow notches (one ±4 px event each, 2-3 s apart) are one step each', () => {
+    expect(steps([[1000, 4]])).toEqual([1]);
+    expect(steps([[1000, -4]])).toEqual([-1]);
+    expect(
+      steps([
+        [1000, 4],
+        [3500, 4],
+        [5600, -4],
+      ]),
+    ).toEqual([1, 1, -1]);
+  });
+
+  it('recorded three slow notches 360-400 ms apart are three steps', () => {
+    expect(
+      steps([
+        [10000, 4],
+        [10360, 4],
+        [10760, 4],
+      ]),
+    ).toEqual([1, 1, 1]);
+  });
+
+  it('recorded fast flick (75/376/549/609 px, 20 ms apart) is one step', () => {
+    expect(
+      steps([
+        [20000, 75],
+        [20020, 376],
+        [20040, 549],
+        [20060, 609],
+      ]),
+    ).toEqual([1]);
+  });
+
+  it('an event 149 ms after the last step is ignored, one at 150 ms steps', () => {
+    expect(
+      steps([
+        [0, 4],
+        [149, 4],
+      ]),
+    ).toEqual([1]);
+    expect(
+      steps([
+        [0, 4],
+        [150, 4],
+      ]),
+    ).toEqual([1, 1]);
+  });
+
+  it('the cooldown runs from the event that stepped, not from ignored ones', () => {
+    expect(
+      steps([
+        [0, 4],
+        [100, 4],
+        [160, 4],
+      ]),
+    ).toEqual([1, 1]);
+  });
+
+  it('the opposite direction inside the cooldown is ignored', () => {
+    expect(
+      steps([
+        [0, 4],
+        [100, -4],
+      ]),
+    ).toEqual([1]);
+    expect(
+      steps([
+        [0, -4],
+        [100, 4],
+      ]),
+    ).toEqual([-1]);
+  });
+
+  it('magnitude and deltaMode do not matter, only the sign', () => {
     const { target, input } = lockedSetup();
-    for (const [dy, mode] of [
-      [100, 0],
-      [3, 1],
-      [-100, 0],
-      [-3, 1],
-    ] as const) {
-      target.dispatchEvent(wheel(dy, mode));
-      expect(input.consumeCommand(1).cycle).toBe(Math.sign(dy));
-      expect(input.consumeCommand(1).cycle).toBeUndefined();
-    }
+    target.dispatchEvent(wheel(0.01, 0));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+    input.onBlur();
+    target.dispatchEvent(wheel(-3, 1));
+    expect(input.consumeCommand(1).cycle).toBe(-1);
   });
 
   it('a page unit counts as a full step', () => {
     const { target, input } = lockedSetup();
     target.dispatchEvent(wheel(1, 2));
-    expect(input.consumeCommand(1).cycle).toBe(1);
-  });
-
-  it('small trackpad deltas add up to one step and keep the remainder', () => {
-    const { target, input } = lockedSetup();
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.6));
-    expect(input.consumeCommand(1).cycle).toBeUndefined();
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.6));
-    expect(input.consumeCommand(1).cycle).toBe(1);
-    expect(input.state.wheel).toBeCloseTo(WHEEL_STEP_PX * 0.2);
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.8));
     expect(input.consumeCommand(1).cycle).toBe(1);
   });
 
@@ -310,11 +387,20 @@ describe('mouse wheel weapon cycle', () => {
     expect(input.consumeCommand(1).cycle).toBeUndefined();
   });
 
-  it('opposite directions cancel out', () => {
+  it('two steps before one command keep the latest direction, still one step', () => {
     const { target, input } = lockedSetup();
-    target.dispatchEvent(wheel(100));
-    target.dispatchEvent(wheel(-100));
+    target.dispatchEvent(wheelAt(0, 4));
+    target.dispatchEvent(wheelAt(200, -4));
+    expect(input.consumeCommand(1).cycle).toBe(-1);
     expect(input.consumeCommand(1).cycle).toBeUndefined();
+  });
+
+  it('deltaY 0 does nothing and starts no cooldown', () => {
+    const { target, input } = lockedSetup();
+    target.dispatchEvent(wheelAt(0, 0));
+    expect('cycle' in input.consumeCommand(1)).toBe(false);
+    target.dispatchEvent(wheelAt(10, 4));
+    expect(input.consumeCommand(1).cycle).toBe(1);
   });
 
   it('the wheel counts only while pointer-locked', () => {
@@ -324,16 +410,35 @@ describe('mouse wheel weapon cycle', () => {
     expect(input.state.wheel).toBe(0);
   });
 
-  it('blur drops a partial wheel accumulator', () => {
+  it('unlocked events are ignored and start no cooldown', () => {
+    const { target, doc, input } = setup();
+    target.dispatchEvent(wheelAt(0, 4));
+    expect(input.consumeCommand(1).cycle).toBeUndefined();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    target.dispatchEvent(wheelAt(10, 4));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+  });
+
+  it('blur clears a pending step', () => {
     const { target, win, input } = lockedSetup();
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.9));
+    target.dispatchEvent(wheelAt(0, 4));
     win.dispatchEvent(ev('blur'));
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.2));
     expect(input.consumeCommand(1).cycle).toBeUndefined();
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.9));
+    target.dispatchEvent(wheelAt(1000, 4));
     input.onBlur();
-    target.dispatchEvent(wheel(WHEEL_STEP_PX * 0.2));
     expect(input.consumeCommand(1).cycle).toBeUndefined();
+  });
+
+  it('blur resets the cooldown', () => {
+    const { target, win, input } = lockedSetup();
+    target.dispatchEvent(wheelAt(0, 4));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+    win.dispatchEvent(ev('blur'));
+    target.dispatchEvent(wheelAt(50, 4));
+    expect(input.consumeCommand(1).cycle).toBe(1);
+    input.onBlur();
+    target.dispatchEvent(wheelAt(100, -4));
+    expect(input.consumeCommand(1).cycle).toBe(-1);
   });
 
   it('later sub-steps of a frame drop cycle', () => {
