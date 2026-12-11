@@ -6,7 +6,7 @@ Silicon and answers the game's squad questions (`order`, `aggression`). The game
 - Listens on `127.0.0.1` only (no option to change that), port 8765 by default. Requests whose `Host` is not
   `127.0.0.1:<port>` or `localhost:<port>`, or whose `Origin` is not allowed, get 403.
 - `GET /health` and `POST /v1/systemone` (`{state, questions}` in, the model card's answer shape out; body at most 64 KiB).
-- CORS only for the game's dev origins, `http://localhost:5173` and `http://127.0.0.1:5173` (add more with `--origin`).
+- CORS only for the game's dev origins, `http://localhost:5173` and `http://127.0.0.1:5173` (`--origin` replaces them; repeat it for every origin you need, the dev ones included).
   An `--origin` must match the `Origin` the browser sends exactly: scheme, host in lowercase and port (browsers leave
   out a scheme's default port); a trailing slash is dropped.
 - One engine thread loads the model and runs one decision at a time: with groundhog-1 a median of 0.96 s (p95 1.08 s)
