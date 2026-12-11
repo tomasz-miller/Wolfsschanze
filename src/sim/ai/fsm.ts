@@ -9,7 +9,6 @@ import { moveEnemyBy } from '../movement';
 import {
   ALARM_SEARCH_RADIUS,
   BLOCKED_REPATH_TIME,
-  CHASE_HOLD_DIST,
   DOG_MELEE_RANGE,
   ENEMY_RADIUS,
   ENEMY_SPEED,
@@ -23,12 +22,13 @@ import {
   SEARCH_TIME,
   SEARCH_TURN_SPEED,
 } from '../tuning';
-import type { Enemy, World } from '../types';
+import type { ActiveOrder, Enemy, World } from '../types';
 import { updateRatzenhuber } from './bosses/ratzenhuber';
-import { dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
+import { attackReady, dogBite, tryStartAttack, updateAttack, updatePain } from './combat';
 import { findPath, isDecorOnlyTile, isWalkable } from './pathfind';
 import { canSee, lineOfSight } from './perception';
 import { becomeAlerted, isOnDuty, setState, startChase } from './state';
+import { ambushSpot, chaseHoldDist, expireOrder, fallBackTarget, flankTarget, squadOf } from './tactics';
 
 /** Distance at which a path node counts as reached (the enemy is then snapped onto it). */
 const ARRIVE_EPS = 1e-6;
@@ -302,9 +302,13 @@ function patrol(world: World, e: Enemy): void {
   }
 }
 
-/** An alerted enemy that may run for the alarm switch once its reaction delay is over (R13c). */
+/**
+ * An enemy that may run for the alarm switch (R13c): an alerted one whose reaction delay is over, or (`ordered`) a
+ * holder of a squad `raiseAlarm` order (Task 3a). Both compete for the one runner slot in updateEnemies.
+ */
 interface RunCandidate extends AlarmRoute {
   e: Enemy;
+  ordered?: boolean;
 }
 
 /**
@@ -366,6 +370,12 @@ function chaseGoal(world: World, p: Vec2): Vec2 {
   return best ?? centreOf(p);
 }
 
+/** True if a dog could bite the player this tick: cooldown ready, within DOG_MELEE_RANGE, line of sight. */
+function canBite(world: World, e: Enemy): boolean {
+  const p = world.player.pos;
+  return attackReady(e) && dist(e.pos, p) <= DOG_MELEE_RANGE && lineOfSight(world, e.pos, p);
+}
+
 function chase(world: World, e: Enemy): void {
   const p = world.player.pos;
   const sees = canSee(world, e);
@@ -373,10 +383,17 @@ function chase(world: World, e: Enemy): void {
     e.lastSeen = { x: p.x, y: p.y };
     // A guard or soldier with its cooldown ready and the player in range stops to shoot (R12b).
     if (tryStartAttack(world, e)) return;
+    // An ambush is over once the player is in sight (R6); the chase goes on as vanilla.
+    if (e.order?.kind === 'ambush') delete e.order;
   }
 
-  // A dog closes in to bite range (R12c); the others hold at CHASE_HOLD_DIST.
-  const hold = e.kind === 'dog' ? DOG_MELEE_RANGE : CHASE_HOLD_DIST;
+  // A fallBack, flank or ambush on its way walks there instead of holding (R5, R6); only a dog's ready bite in range
+  // comes first. Without a path the order is dropped here (a flank without a spot becomes a push) and the hold below
+  // already uses the distance that applies now.
+  if (walksToTarget(e.order) && !(e.kind === 'dog' && canBite(world, e)) && goToTarget(world, e)) return;
+
+  // A dog closes in to bite range (R12c); the others hold at CHASE_HOLD_DIST, or where their squad order says.
+  const hold = e.kind === 'dog' ? DOG_MELEE_RANGE : chaseHoldDist(e);
   if (dist(e.pos, p) <= hold && lineOfSight(world, e.pos, p)) {
     // Close enough to fight: hold the position, face the player.
     e.angle = angleTo(e.pos, p);
@@ -387,6 +404,7 @@ function chase(world: World, e: Enemy): void {
     if (e.kind === 'dog') dogBite(world, e);
     return;
   }
+  if (followOrder(world, e)) return;
 
   const target = sees ? p : e.lastSeen;
   if (!target) {
@@ -412,6 +430,137 @@ function chase(world: World, e: Enemy): void {
     e.path = path.length > 0 ? path : [goal];
   }
   if (advance(world, e, goal) && !sees) setState(e, 'search');
+}
+
+/** How a walk to an order's goal went this tick (see walkOrder). */
+type OrderWalk = 'arrived' | 'walking' | 'gaveUp' | 'noPath';
+
+/**
+ * One tick of the walk to an order's `goal` tile, planned like chase: a path that does not end on the goal tile is
+ * planned again at most once per REPATH_INTERVAL, unlocked doors are opened on the way. 'arrived' once the path is
+ * walked out on the goal tile. Without a path ('noPath') the order is deleted before anything moved, so the caller
+ * goes on with the vanilla state in the same tick (repath reset, so it plans at once). Stuck behind another enemy or a
+ * decor footprint ('gaveUp') the order is deleted too, after this tick's move: the vanilla state takes over next tick.
+ */
+function walkOrder(world: World, e: Enemy, goal: Vec2): OrderWalk {
+  if (e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, goal)) return 'arrived';
+  const last = e.path[e.path.length - 1];
+  if ((last === undefined || !sameTile(last, goal)) && e.repath <= 0 && e.giveWay === 0) {
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, goal);
+    if (path === null) {
+      dropPath(e);
+      delete e.order;
+      return 'noPath';
+    }
+    e.path = path.length > 0 ? path : [goal];
+  }
+  if (advance(world, e, goal)) {
+    dropPath(e);
+    delete e.order;
+    return 'gaveUp';
+  }
+  return 'walking';
+}
+
+/** Orders that walk to a stored `order.target`: fallBack (Task 3a), flank and ambush (Task 3b). */
+function walksToTarget(o: ActiveOrder | undefined): boolean {
+  return o?.kind === 'fallBack' || o?.kind === 'flank' || o?.kind === 'ambush';
+}
+
+/**
+ * Works out `order.target` on the first tick that sees the order without one, and plans at once. fallBack:
+ * fallBackTarget; without a reachable spot beside the rally the order is deleted. flank: flankTarget from `lastSeen`; without a spot the order becomes a push in place (aggression and
+ * `until` kept), without `lastSeen` it is deleted. ambush: ambushSpot, which also sets `face`; without a door or spot
+ * the order is deleted (as hold).
+ */
+function planTarget(world: World, e: Enemy, o: ActiveOrder): void {
+  if (o.kind === 'fallBack') {
+    const t = fallBackTarget(world, e);
+    if (!t) {
+      delete e.order;
+      return;
+    }
+    o.target = t;
+  } else if (o.kind === 'flank') {
+    if (!e.lastSeen) {
+      delete e.order;
+      return;
+    }
+    const t = flankTarget(world, e, e.lastSeen);
+    if (!t) {
+      o.kind = 'push';
+      return;
+    }
+    o.target = t;
+  } else {
+    const spot = ambushSpot(world, e);
+    if (!spot) {
+      delete e.order;
+      return;
+    }
+    o.target = spot.target;
+    o.face = spot.face;
+  }
+  dropPath(e);
+}
+
+/**
+ * A fallBack, flank or ambush not yet at its target (Task 3a R5, Task 3b R6): works out the target once (planTarget)
+ * and walks there. Returns true when the walk took this tick; false once arrived, without such an order, when the
+ * target could not be worked out (the order is then deleted or a push), or when no path exists (the order is deleted).
+ * Whenever it returns false nothing has moved, so the vanilla state goes on in the same tick.
+ */
+function goToTarget(world: World, e: Enemy): boolean {
+  const o = e.order;
+  if (!o || !walksToTarget(o)) return false;
+  if (!o.target) planTarget(world, e, o);
+  if (e.order !== o || !walksToTarget(o) || !o.target) return false;
+  if (e.path.length === 0 && e.giveWay === 0 && sameTile(e.pos, o.target)) return false;
+  return walkOrder(world, e, o.target) !== 'noPath';
+}
+
+/**
+ * Moves a chasing or searching enemy for its squad order (Task 3a, 3b), after the reflexes have had their turn: a
+ * chaser that sees the player shoots or bites when it can and holds within its hold distance (chaseHoldDist), a
+ * searcher that sees the player chases. Returns true when the order took this tick; false leaves it to the vanilla state.
+ * - fallBack, flank, ambush: walk to `order.target` (goToTarget; a chaser does that before the hold check, R5, R6),
+ *   then stand there until the order expires, facing `lastSeen` (fallBack, flank) or the door (ambush, `face`); there a
+ *   chaser holds at its hold distance like any other. An ambush ends on sight of the player (chase, search).
+ * - push: in chase only the hold distance changes. In a search with the alarm off it first walks to `lastSeen` (vanilla
+ *   turns in place), then searches as usual; with the alarm on the vanilla search walks there anyway. It sets no
+ *   `target`: it follows the live `lastSeen`. A flank without a spot becomes a push and goes on here in the same tick.
+ * - hold never gets here (applyAdvice deletes the order); raiseAlarm is resolved in updateEnemies.
+ */
+function followOrder(world: World, e: Enemy): boolean {
+  if (walksToTarget(e.order)) {
+    if (goToTarget(world, e)) return true;
+    const arrived = e.order;
+    if (arrived && walksToTarget(arrived) && arrived.target) {
+      const at = arrived.face ?? e.lastSeen;
+      if (at) e.angle = angleTo(e.pos, at);
+      return true;
+    }
+    // Dropped (no path, no target) or turned into a push: vanilla, or push below, goes on.
+  }
+  const o = e.order;
+  if (o?.kind === 'push' && e.state === 'search' && !world.alarm.active && e.lastSeen) {
+    const walk = walkOrder(world, e, centreOf(e.lastSeen));
+    return walk === 'walking' || walk === 'gaveUp';
+  }
+  return false;
+}
+
+/**
+ * Holders of a `raiseAlarm` order, in id order, whose squad has a holder in chase or search this tick (Task 3a); a
+ * squad whose holders are all alerted, attacking or in pain keeps its order until one of them chases or searches.
+ */
+function raiseAlarmHolders(world: World): Enemy[] {
+  const holders = world.enemies.filter((e) => e.state !== 'dead' && e.order?.kind === 'raiseAlarm');
+  if (holders.length === 0) return holders;
+  const ready = new Set<number>();
+  for (const e of holders) if (e.state === 'chase' || e.state === 'search') ready.add(squadOf(world, e));
+  return holders.filter((e) => ready.has(squadOf(world, e)));
 }
 
 /**
@@ -617,9 +766,16 @@ function walkHome(world: World, e: Enemy): void {
 
 function search(world: World, e: Enemy): void {
   if (canSee(world, e)) {
+    if (e.order?.kind === 'ambush') delete e.order; // seen: the ambush is over (R6)
     const p = world.player.pos;
     e.lastSeen = { x: p.x, y: p.y };
     startChase(e);
+    return;
+  }
+  if (followOrder(world, e)) {
+    // While an order holds the search, its look-around timer stands at zero: once the order ends (expiry, arrival,
+    // drop) the search gets its full SEARCH_TIME where the enemy then is.
+    e.stateTime = 0;
     return;
   }
   if (world.alarm.active) {
@@ -648,6 +804,7 @@ export function updateEnemies(world: World): void {
   for (const e of world.enemies) {
     e.moved = false;
     if (e.state === 'dead') continue;
+    expireOrder(world, e);
     const before = e.state;
     e.repath = Math.max(0, e.repath - DT);
     e.cooldown = Math.max(0, e.cooldown - DT);
@@ -684,6 +841,9 @@ export function updateEnemies(world: World): void {
         search(world, e);
         break;
       case 'attack':
+        // Only sight starts an attack (tryStartAttack), so an ambusher in attack has seen the player: the order lasted
+        // the reflex's first tick and ends now (R6).
+        if (e.order?.kind === 'ambush') delete e.order;
         updateAttack(world, e);
         break;
       case 'pain':
@@ -694,6 +854,16 @@ export function updateEnemies(world: World): void {
     }
     if (e.state === before) e.stateTime += DT;
   }
+  // A squad order to raise the alarm (Task 3a) sends a chasing or searching guard or soldier that could run for it
+  // into the same competition, so there is still at most one runner. Losers keep their state; every holder's order
+  // ends here (the runner's with runToAlarm), also when nobody can run (the alarm is on, someone runs, no switch near).
+  const raisers = raiseAlarmHolders(world);
+  for (const e of raisers) {
+    if ((e.state !== 'chase' && e.state !== 'search') || !mayRunForAlarm(world, e)) continue;
+    const route = alarmRoute(world, e);
+    if (route) candidates.push({ e, ...route, ordered: true });
+  }
+  if (raisers.length > 0) candidates.sort((a, b) => a.e.id - b.e.id);
   if (candidates.length > 0) {
     // Candidates are in id order, so a strict comparison sends ties to the lower id. Lengths within LEN_EPS count as
     // a tie: the same steps summed in a different order can differ in the last bit.
@@ -706,11 +876,12 @@ export function updateEnemies(world: World): void {
         c.e.runTo = c.goal;
         c.e.path = c.path;
         c.e.repath = REPATH_INTERVAL;
-      } else {
+      } else if (!c.ordered) {
         startChase(c.e);
       }
     }
   }
+  for (const e of raisers) delete e.order;
   for (const p of alarmed) {
     if (isOnDuty(p) || p.state === 'search') becomeAlerted(world, p);
   }

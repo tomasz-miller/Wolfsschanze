@@ -1,4 +1,6 @@
 import { OPTION_RANGES } from '../game/options';
+import type { TacticsStatus } from '../tactics/client';
+import { LOG_ENTRIES, formatLogLines, type DecisionLogEntry } from '../tactics/log';
 import { layoutItems, type LaidItem, type UiState } from '../ui/menu';
 import { TEXT } from '../ui/text';
 import { drawText, textWidth } from './font';
@@ -88,12 +90,28 @@ function centred(fb: Framebuffer, ink: Ink, y: number, s: string, c: number, sca
   text(fb, ink, (SCREEN_W - textWidth(s, scale)) >> 1, y, s, c, scale);
 }
 
-function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[]): void {
+/** The Tactical AI status line under its toggle; nothing while it is off. */
+const TACTICS_STATUS: Readonly<Record<TacticsStatus, string | null>> = {
+  off: null,
+  checking: TEXT.tacticsChecking,
+  connected: TEXT.tacticsConnected,
+  noServer: TEXT.tacticsNoServer,
+  denied: TEXT.tacticsDenied,
+};
+
+function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[], tactics?: TacticsStatus): void {
   items.forEach((item, n) => {
     const selected = n === ui.sel && item.enabled;
-    text(fb, ink, item.x, item.y, item.label, !item.enabled ? ITEM_DISABLED : selected ? ITEM_SELECTED : ITEM_IDLE);
+    const colour = !item.enabled ? ITEM_DISABLED : selected ? ITEM_SELECTED : ITEM_IDLE;
+    text(fb, ink, item.x, item.y, item.label, colour);
     if (item.note && item.noteAt) text(fb, ink, item.noteAt.x, item.noteAt.y, item.note, ITEM_DISABLED);
     if (selected) rect(fb, item.x - 7, item.y + 3, 3, 1, ACCENT);
+    if (item.id === 'tacticalAi') {
+      const on = ui.options.tacticalAi === true;
+      if (item.valueAt) text(fb, ink, item.valueAt.x, item.valueAt.y, on ? TEXT.on : TEXT.off, colour);
+      const status = tactics ? TACTICS_STATUS[tactics] : null;
+      if (status && item.noteAt) text(fb, ink, item.noteAt.x, item.noteAt.y, status, ITEM_DISABLED);
+    }
     if (item.track && item.id in OPTION_RANGES) {
       const key = item.id as keyof typeof OPTION_RANGES;
       const [lo, hi] = OPTION_RANGES[key];
@@ -114,6 +132,8 @@ export interface ScreenInfo {
    * does not dim it, and shows its text only once `textVisible`. Without it death dims and shows the text at once.
    */
   deathCam?: { textVisible: boolean };
+  /** The Tactical AI advisor's status, shown under its toggle on the options screen; absent or 'off' shows nothing. */
+  tactics?: TacticsStatus;
 }
 
 /**
@@ -159,7 +179,7 @@ export function drawScreen(fb: Framebuffer, ui: UiState, info: ScreenInfo = {}):
       return;
     case 'options':
       centred(fb, ink, OPTIONS_HEADER_Y, TEXT.options, TEXT_INK, HEADER_SCALE);
-      drawItems(fb, ink, ui, layoutItems(ui));
+      drawItems(fb, ink, ui, layoutItems(ui), info.tactics);
       return;
     case 'dead':
       if (!deathCam || deathCam.textVisible) centred(fb, ink, DEAD_Y, TEXT.died, TEXT_INK);
@@ -188,4 +208,58 @@ const FRAME_TIME_Y = 2;
 /** Dev (F3): the smoothed frame time, e.g. "16.7 ms", small in the top-left corner of the view, with a shadow. */
 export function drawFrameTime(fb: Framebuffer, ms: number): void {
   text(fb, { shadow: true }, FRAME_TIME_X, FRAME_TIME_Y, `${ms.toFixed(1)} ${TEXT.devMs}`, TEXT_INK);
+}
+
+/** Top of the F4 header: the F3 readout's row, but right-aligned, so the two never meet. */
+const TACTICS_HEADER_Y = 2;
+const TACTICS_HEADER_MARGIN = 2;
+
+/** What the F4 header shows: the advisor status, the squads in a fight now, and the decisions logged since page load. */
+export interface TacticsHeader {
+  status: TacticsStatus;
+  squads: number;
+  total: number;
+}
+
+/** The status as the header names it (ASCII, the font has no other punctuation). */
+const HEADER_STATUS: Readonly<Record<TacticsStatus, string>> = {
+  off: 'off',
+  checking: 'checking',
+  connected: 'connected',
+  noServer: 'no server',
+  denied: 'blocked',
+};
+
+/** `AI <status>  squads <n>  decisions <total>`. */
+export function tacticsHeaderText(status: TacticsStatus, squads: number, total: number): string {
+  return `AI ${HEADER_STATUS[status]}  squads ${squads}  decisions ${total}`;
+}
+
+/**
+ * F4 (dev only): one line over the decision log, drawn even with no decisions, so the log reads as on and says why it
+ * is empty. Right-aligned to the view with a 2 px margin at row 2, in the log's ink and shadow.
+ */
+export function drawTacticsHeader(fb: Framebuffer, header: TacticsHeader): void {
+  const s = tacticsHeaderText(header.status, header.squads, header.total);
+  text(fb, { shadow: true }, SCREEN_W - TACTICS_HEADER_MARGIN - textWidth(s), TACTICS_HEADER_Y, s, TEXT_INK);
+}
+
+/** Top of the F4 decision log: under the F3 readout's rows, whether or not that is shown. */
+export const TACTICS_LOG_Y = 12;
+const TACTICS_LOG_X = 2;
+/** 7 glyph rows plus the descender row; 6 entries x 3 lines end at row 156 with the shadow, inside VIEW_H. */
+const TACTICS_LOG_LINE = 8;
+
+/**
+ * F4 (dev only): the last LOG_ENTRIES decisions, oldest at the top, three lines each (`formatLogLines`). Each entry's
+ * first line is in the accent colour, so entries read apart without a gap.
+ */
+export function drawTacticsLog(fb: Framebuffer, entries: readonly DecisionLogEntry[]): void {
+  let y = TACTICS_LOG_Y;
+  for (const e of entries.slice(-LOG_ENTRIES)) {
+    formatLogLines(e).forEach((line, i) => {
+      text(fb, { shadow: true }, TACTICS_LOG_X, y, line, i === 0 ? ACCENT : TEXT_INK);
+      y += TACTICS_LOG_LINE;
+    });
+  }
 }

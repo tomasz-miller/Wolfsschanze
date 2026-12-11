@@ -1,0 +1,54 @@
+{
+  "state": {
+    "situation": "1 of 1 alive, player in sight, 0 shots heard, alarm off, switch 5 steps away, 2 doors near.",
+    "members": [
+      {
+        "kind": "guard",
+        "health": 17,
+        "state": "chase",
+        "tile": [
+          5.5,
+          1.5
+        ],
+        "seesPlayer": true,
+        "lastSeen": [
+          3.5,
+          2.5
+        ],
+        "distanceToLastSeen": 2.2
+      }
+    ],
+    "playerSeenAt": [
+      3.5,
+      2.5
+    ],
+    "heardShotsLast3s": 0,
+    "alarm": "off",
+    "alarmSwitchSteps": 5,
+    "doorsWithin8": 2,
+    "partnerAlive": null
+  },
+  "questions": {
+    "order": {
+      "type": "choice",
+      "instructions": "Choose the squad order for the next few seconds of the gunfight.",
+      "criteria": {
+        "hold": "Keep fighting as now: chase, shoot, search.",
+        "push": "Close in on the player and press the attack.",
+        "flank": "Circle round to the player's last known spot from another side.",
+        "ambush": "Wait beside the nearest door and shoot whoever comes through.",
+        "fallBack": "Pull back to the partner or post and keep distance.",
+        "raiseAlarm": "Run to the alarm switch and raise the alarm."
+      }
+    },
+    "aggression": {
+      "type": "score",
+      "instructions": "How much risk the squad should take.",
+      "criteria": [
+        "Cautious: keep distance, stay alive.",
+        "Normal: fight steadily.",
+        "Reckless: get close, ignore losses."
+      ]
+    }
+  }
+}

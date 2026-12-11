@@ -21,6 +21,6 @@ describe('devCheat', () => {
     expect(devCheat('F2', true)).toBe('god');
     expect(devCheat('F3', true)).toBe('frameTime');
     for (const code of ['F1', 'F2', 'F3']) expect(devCheat(code, false)).toBeNull();
-    for (const code of ['F4', 'F12', 'KeyF', 'Digit1', 'Escape']) expect(devCheat(code, true)).toBeNull();
+    for (const code of ['F12', 'KeyF', 'Digit1', 'Escape']) expect(devCheat(code, true)).toBeNull();
   });
 });

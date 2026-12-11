@@ -150,3 +150,23 @@ export const RATION_HEAL = 10;
 export const AMMO_PICKUP = 8;
 /** Rounds that come with a weapon pickup (lmg, hmg). */
 export const WEAPON_PICKUP_AMMO = 10;
+
+/** Seconds a squad order drawn from tactical advice lasts (sim/ai/tactics.ts). */
+export const ORDER_TTL = 6;
+/**
+ * Chase hold distance factor per order aggression (cautious, normal, reckless): a `push` holds at
+ * CHASE_HOLD_DIST × AGGR_HOLD[aggression], a `fallBack` that chases at the cautious one (Task 3a).
+ */
+export const AGGR_HOLD = [1.6, 1, 0.6] as const;
+/** A `flank` spot lies this many tiles (tile centres, inclusive) from the centre of the `lastSeen` tile (Task 3b). */
+export const FLANK_DIST = [2, 5] as const;
+/**
+ * Margin of the flank reachability flood (tiles): it enters only tiles whose centre lies within max(FLANK_DIST[1], the
+ * enemy's distance from the lastSeen tile's centre) + this margin of that centre. A spot reachable only by a route that
+ * bends farther out is not found; with no spot found the flank becomes a push.
+ */
+export const FLANK_FLOOD_MARGIN = 2;
+/** An `ambush` uses an unlocked door at most this many 4-neighbour steps from the enemy's tile (Task 3b). */
+export const AMBUSH_DOOR_STEPS = 8;
+/** An ambusher waits this many tiles from its door along the door's axis (1 when that tile is taken). */
+export const AMBUSH_WAIT_DIST = 2;

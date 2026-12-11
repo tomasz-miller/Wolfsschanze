@@ -1,0 +1,102 @@
+# Tactics server
+
+An optional local decision server for the game's Tactical AI. It loads an MLX build of bison-1 or groundhog-1 on Apple
+Silicon and answers the game's squad questions (`order`, `aggression`). The game plays the same without it.
+
+- Listens on `127.0.0.1` only (no option to change that), port 8765 by default. Requests whose `Host` is not
+  `127.0.0.1:<port>` or `localhost:<port>`, or whose `Origin` is not allowed, get 403.
+- `GET /health` and `POST /v1/systemone` (`{state, questions}` in, the model card's answer shape out; body at most 64 KiB).
+- CORS only for the game's dev origins, `http://localhost:5173` and `http://127.0.0.1:5173` (`--origin` replaces them; repeat it for every origin you need, the dev ones included).
+  An `--origin` must match the `Origin` the browser sends exactly: scheme, host in lowercase and port (browsers leave
+  out a scheme's default port); a trailing slash is dropped.
+- One engine thread loads the model and runs one decision at a time: with groundhog-1 a median of 0.96 s (p95 1.08 s)
+  on an Apple M2 Max, with bison-1 6.06 s (p95 7.69 s), see Benchmark. At most 4 wait; more get 503 `busy`, and a
+  request that waits over 3 s (the game's own timeout) gets 503 `timeout`.
+- MLX runs a model only on the thread that loaded it (a decide on another thread raises "There is no Stream(gpu, 1) in
+  current thread"), so the server keeps load and decide on that one engine thread.
+
+**Trust:** the server runs Python code from the model repo's `engine/` folder (it imports only that package from the
+repo, and never puts the repo on `sys.path`). Only use a model repo you trust, at a revision you have checked. The
+revisions used and benchmarked here (2026-12-11):
+
+- `pratikgx/groundhog-1-MLX-4bit` at `a9674bc5a16ccad90d23a60ef1a54f7105479989`
+- `pratikgx/bison-1-MLX-4bit` at `700f4816253e26a75d41c2d2ce3958bd82c7ee18`
+
+## Install
+
+```bash
+cd tools/tactics-server
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Download a model
+
+Models live outside the repo, in `<models dir>/<org>/<repo>` (any directory of yours). Use groundhog-1 (about 13 GB;
+see Benchmark for why), pinned to the revision named under Trust:
+
+```bash
+hf download pratikgx/groundhog-1-MLX-4bit --revision a9674bc5a16ccad90d23a60ef1a54f7105479989 \
+  --local-dir "<models dir>/pratikgx/groundhog-1-MLX-4bit"
+```
+
+`pratikgx/bison-1-MLX-4bit` (16.1 GiB, 17.3 GB; `--revision 700f4816253e26a75d41c2d2ce3958bd82c7ee18`) is an option
+only for machines fast enough to answer within the game's 3 s timeout; on an M2 Max it is not.
+
+## Run
+
+```bash
+WOLFS_TACTICS_MODEL="<models dir>/pratikgx/groundhog-1-MLX-4bit" python3 server.py
+# or: python3 server.py --model <path> [--port 8765] [--origin URL ...]
+```
+
+Loading takes a while; the server prints `serving ...` when it is ready. Then in the game open Options and switch
+Tactical AI on; the status line should read "Local AI connected".
+
+- With the dev server (`http://localhost:5173`) the page and the server are both on loopback, so Chrome should not
+  ask about local network access. The prompt matters only for a page served from another address: allow it there.
+  If it was blocked, the game shows "Browser blocked local access"; reset the permission in the site settings.
+- Safari is not supported.
+
+## Benchmark
+
+Times real decisions on three requests saved from the game (`fixtures/*.json`: a lone guard in chase, an alerted pair
+that heard shots, a pair with the alarm on and one member dead). In the venv, from `tools/tactics-server`:
+
+```bash
+python3 bench.py --model "<models dir>/pratikgx/groundhog-1-MLX-4bit" [--n 20] [--fixtures DIR] [--json]
+```
+
+`--model` defaults to `$WOLFS_TACTICS_MODEL`. It loads the model as the server does (nothing is printed while it
+loads), runs 1 warmup decision and then `n` timed ones, cycling through the fixtures in name order, and prints the
+model name, `n`, the median, p95 (nearest rank), min and max in seconds, the mean input tokens and the first fixture's
+`order` and `aggression` answers with their top probabilities as a sanity check. `--json` prints the same as one JSON
+object. A missing model or fixture directory exits 2, a load failure prints one line and exits 1.
+
+The fixtures are written by `tests/tactics/benchFixtures.test.ts`, which fails when they differ from what
+`buildRequest` gives today; regenerate them from the repo root with
+`WRITE_FIXTURES=1 npx vitest run tests/tactics/benchFixtures.test.ts`.
+
+### Results
+
+Apple M2 Max, 64 GB; `--n 20` after 1 warmup on the 3 fixtures, about 497 input tokens per request on average:
+
+| Model | Median | p95 | Load |
+|---|---|---|---|
+| `groundhog-1-MLX-4bit` | 0.958 s | 1.082 s | 5.8 s |
+| `bison-1-MLX-4bit` | 6.057 s | 7.691 s | 7.8 s |
+
+**Choice: groundhog-1.** The rule was bison-1 only if its median is at most 2 s. bison-1 is also over the game's 3 s
+request timeout, so on this machine it would never answer in time. Use bison-1 only on a machine where it benchmarks
+well under 3 s.
+
+## Test
+
+From the repo root (stdlib only, a fake engine, no mlx or model needed):
+
+```bash
+python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py
+```
+
+`npm test` does not run these.

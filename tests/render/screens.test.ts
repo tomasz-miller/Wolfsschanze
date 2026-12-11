@@ -13,6 +13,7 @@ import {
   TEXT_INK,
   drawScreen,
   wrapText,
+  type ScreenInfo,
 } from '../../src/render/screens';
 import { enterScreen, initialUi, layoutItems, type UiState } from '../../src/ui/menu';
 import type { Screen } from '../../src/ui/screens';
@@ -205,6 +206,70 @@ describe('drawScreen', () => {
   });
 });
 
+describe('drawScreen: Tactical AI toggle and status', () => {
+  const toggleOf = (u: UiState) => layoutItems(u).find((i) => i.id === 'tacticalAi')!;
+  const statusRow = (u: UiState) => ({ x: 0, y: toggleOf(u).noteAt!.y, w: SCREEN_W, h: GLYPH_H + 1 });
+
+  it('the toggle shows Off or On where the slider tracks are', () => {
+    const off = frame();
+    drawScreen(off, ui('options'));
+    expect(shows(off, TEXT.tacticalAi, ITEM_IDLE)).toBe(true);
+    expect(shows(off, TEXT.off, ITEM_IDLE)).toBe(true);
+    const on = frame();
+    drawScreen(on, ui('options', { options: { ...DEFAULT_OPTIONS, tacticalAi: true }, sel: 3 }));
+    expect(shows(on, TEXT.tacticalAi, ITEM_SELECTED)).toBe(true);
+    expect(shows(on, TEXT.on, ITEM_SELECTED)).toBe(true);
+  });
+
+  it('status line drawn for connected and absent for off', () => {
+    const u = ui('options', { options: { ...DEFAULT_OPTIONS, tacticalAi: true } });
+    const row = statusRow(u);
+    const back = layoutItems(u).find((i) => i.id === 'back')!.box;
+    expect(row.y >= toggleOf(u).box.y + toggleOf(u).box.h && row.y + row.h <= back.y).toBe(true);
+    const ink = (info: ScreenInfo): number => {
+      const fb = frame();
+      drawScreen(fb, u, info);
+      return count(fb, ITEM_DISABLED, row);
+    };
+    expect(ink({ tactics: 'connected' })).toBeGreaterThan(0);
+    expect(ink({ tactics: 'off' })).toBe(0);
+    expect(ink({})).toBe(0);
+    const fb = frame();
+    drawScreen(fb, u, { tactics: 'connected' });
+    expect(shows(fb, TEXT.tacticsConnected, ITEM_DISABLED)).toBe(true);
+  });
+
+  it('every status text is ASCII, drawn on the options screen only and inside the framebuffer', () => {
+    const texts = {
+      checking: TEXT.tacticsChecking,
+      connected: TEXT.tacticsConnected,
+      noServer: TEXT.tacticsNoServer,
+      denied: TEXT.tacticsDenied,
+    };
+    expect(Object.values(texts)).toEqual([
+      'Looking for local AI',
+      'Local AI connected',
+      'No local AI server',
+      'Browser blocked local access',
+    ]);
+    for (const [status, str] of Object.entries(texts)) {
+      expect(/^[\x20-\x7e]+$/.test(str)).toBe(true);
+      for (const from of ['title', 'paused'] as const) {
+        drawTextMock.mockClear();
+        const fb = frame();
+        drawScreen(fb, ui('options', { optionsFrom: from }), { tactics: status as ScreenInfo['tactics'] });
+        expect(shows(fb, str, ITEM_DISABLED), `${status} ${from}`).toBe(true);
+        for (const [, x, , s, , scale = 1] of drawTextMock.mock.calls) {
+          expect(x + textWidth(s, scale)).toBeLessThanOrEqual(SCREEN_W);
+        }
+      }
+      const p = frame();
+      drawScreen(p, ui('paused'), { tactics: status as ScreenInfo['tactics'] });
+      expect(shows(p, str, ITEM_DISABLED)).toBe(false);
+    }
+  });
+});
+
 describe('wrapText', () => {
   it('breaks at spaces so every line fits and no word is lost', () => {
     for (const para of TEXT.intro) {
@@ -213,5 +278,18 @@ describe('wrapText', () => {
       expect(lines.join(' ')).toBe(para);
     }
     expect(wrapText('short', 200)).toEqual(['short']);
+  });
+});
+
+describe('drawScreen: Tactical AI toggle label (spec criterion 6)', () => {
+  it('reads Off or On (local), and On (local) fits in the toggle row', () => {
+    expect(TEXT.off).toBe('Off');
+    expect(TEXT.on).toBe('On (local)');
+    const u = ui('options', { options: { ...DEFAULT_OPTIONS, tacticalAi: true }, sel: 3 });
+    const toggle = layoutItems(u).find((i) => i.id === 'tacticalAi')!;
+    expect(toggle.valueAt!.x + textWidth(TEXT.on)).toBeLessThanOrEqual(toggle.box.x + toggle.box.w);
+    const fb = frame();
+    drawScreen(fb, u);
+    expect(shows(fb, TEXT.on, ITEM_SELECTED)).toBe(true);
   });
 });
