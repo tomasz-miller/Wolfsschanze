@@ -9,7 +9,7 @@ import { SCREEN_H, SCREEN_W } from './render/framebuffer';
 import { WinceTracker } from './render/hud';
 import { FlashTracker } from './render/lighting';
 import { MessageTracker } from './render/messages';
-import { drawFrameTime, drawScreen, drawTacticsLog, type ScreenInfo } from './render/screens';
+import { drawFrameTime, drawScreen, drawTacticsHeader, drawTacticsLog, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { CAMPAIGN } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
@@ -21,6 +21,7 @@ import { loadSave } from './game/save';
 import { createSession, type Session } from './game/session';
 import { createTacticsHost } from './game/tactics';
 import { browserStore, memoryStore } from './platform/storage';
+import { squads } from './sim/ai/tactics';
 import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
 import { TacticsAdvisor } from './tactics/advisor';
 import { httpClient } from './tactics/client';
@@ -267,7 +268,11 @@ function screenInfo(): ScreenInfo {
 }
 const drawDev = (fb: Framebuffer): void => {
   if (showFrameTime) drawFrameTime(fb, frameMs);
-  if (DEV && showTacticsLog) drawTacticsLog(fb, tacticsLog.recent());
+  if (DEV && showTacticsLog) {
+    const fighting = session ? squads(session.world).length : 0;
+    drawTacticsHeader(fb, { status: tactics.status(), squads: fighting, total: tacticsLog.total });
+    drawTacticsLog(fb, tacticsLog.recent());
+  }
 };
 const drawUi = (fb: Framebuffer): void => {
   drawScreen(fb, ui, screenInfo());

@@ -210,6 +210,40 @@ export function drawFrameTime(fb: Framebuffer, ms: number): void {
   text(fb, { shadow: true }, FRAME_TIME_X, FRAME_TIME_Y, `${ms.toFixed(1)} ${TEXT.devMs}`, TEXT_INK);
 }
 
+/** Top of the F4 header: the F3 readout's row, but right-aligned, so the two never meet. */
+const TACTICS_HEADER_Y = 2;
+const TACTICS_HEADER_MARGIN = 2;
+
+/** What the F4 header shows: the advisor status, the squads in a fight now, and the decisions logged since page load. */
+export interface TacticsHeader {
+  status: TacticsStatus;
+  squads: number;
+  total: number;
+}
+
+/** The status as the header names it (ASCII, the font has no other punctuation). */
+const HEADER_STATUS: Readonly<Record<TacticsStatus, string>> = {
+  off: 'off',
+  checking: 'checking',
+  connected: 'connected',
+  noServer: 'no server',
+  denied: 'blocked',
+};
+
+/** `AI <status>  squads <n>  decisions <total>`. */
+export function tacticsHeaderText(status: TacticsStatus, squads: number, total: number): string {
+  return `AI ${HEADER_STATUS[status]}  squads ${squads}  decisions ${total}`;
+}
+
+/**
+ * F4 (dev only): one line over the decision log, drawn even with no decisions, so the log reads as on and says why it
+ * is empty. Right-aligned to the view with a 2 px margin at row 2, in the log's ink and shadow.
+ */
+export function drawTacticsHeader(fb: Framebuffer, header: TacticsHeader): void {
+  const s = tacticsHeaderText(header.status, header.squads, header.total);
+  text(fb, { shadow: true }, SCREEN_W - TACTICS_HEADER_MARGIN - textWidth(s), TACTICS_HEADER_Y, s, TEXT_INK);
+}
+
 /** Top of the F4 decision log: under the F3 readout's rows, whether or not that is shown. */
 export const TACTICS_LOG_Y = 12;
 const TACTICS_LOG_X = 2;

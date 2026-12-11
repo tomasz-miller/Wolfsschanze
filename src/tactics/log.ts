@@ -66,9 +66,16 @@ export function formatLogLines(e: DecisionLogEntry): string[] {
  */
 export class TacticsLog {
   private entries: DecisionLogEntry[] = [];
+  private recorded = 0;
+
+  /** Every decision recorded since this log was made (page load in the game; never reset, not capped). */
+  get total(): number {
+    return this.recorded;
+  }
 
   /** Keeps a copy of `e`; the oldest entry goes once there are more than LOG_ENTRIES. */
   record(e: DecisionLogEntry): void {
+    this.recorded++;
     this.entries.push({ ...e });
     if (this.entries.length > LOG_ENTRIES) this.entries.shift();
   }
