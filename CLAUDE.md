@@ -185,7 +185,7 @@ Things that are easy to break:
   - Dog (`dog.ts`, 32×24) is drawn from pixel maps plus coded legs. Its `shoot` is [snarl, bite] and no dog frame uses `FLASH_INDICES`.
   - Ratzenhuber (`ratzenhuber.ts`, 40×56) is drawn from pixel maps and primitives: greatcoat, crimson lapels, oversized cap, monocle. His cap badge is fictional: one upright key in a ring, all brass. An X or cross in a ring, or pale quarters round a dark cross, reads as real insignia at this size, so keep it a single key in one colour.
 - Only the fire frames of guard, soldier and boss carry `FLASH_INDICES` pixels, painted after the outline.
-- No image files and no generative-model images.
+- No image files and no generative-model images. The one exception is `docs/screenshot.png` for the README, a frame of the game's own renderer, rendered in Node.
 
 **Tactical AI (`src/tactics`, `tools/tactics-server`).** Outside the sim like audio: it may use timers and wall time, reads the world and never writes it; `src/sim` never imports `src/tactics`.
 - `buildRequest(world, squad)` (`state.ts`) sends only what the squad knows: `playerSeenAt` only while a living member `canSee` him, otherwise each member's own `lastSeen`; `heardShotsLast3s` counts player shots of the last `BURST_WINDOW` that any enemy heard (garrison-wide, not only this squad); `alarmSwitchSteps` and `doorsWithin8` come from floods over `isWalkable`; `partnerAlive` (null for a lone enemy). `parseAnswer` (`answer.ts`) turns the server's answer into `SquadAdvice` or null.
