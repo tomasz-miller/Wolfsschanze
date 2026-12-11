@@ -3,7 +3,7 @@
 An original first-person shooter for the browser: a CPU raycaster in TypeScript, drawn on Canvas 2D, with sound from
 Web Audio and no runtime dependencies. You play Roman Mielnik "Dąb", fighting through a guarded gatehouse to the lift.
 
-![Level 1, the guard room: a guard in warm lamplight, the pistol in hand and the HUD below](docs/screenshot.png)
+![Level 1, the guard room: two guards in warm lamplight, the pistol in hand and the HUD below](docs/screenshot.png)
 
 ## Features
 
@@ -23,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` and click the canvas to lock the mouse.
+Open `http://localhost:5173` and choose New Game. The mouse locks when play starts; if it does not, click the view.
 
 | Action | Control |
 | --- | --- |
