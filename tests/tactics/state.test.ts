@@ -135,6 +135,27 @@ describe('squad state (Task 4)', () => {
     expect(buildRequest(rooms(), 0).state.doorsWithin8).toBe(0);
   });
 
+  it('a closed locked door blocks the alarm route and is not counted, as enemies plan', () => {
+    // The only way from the guard to the switch at (9,2) runs through the brass door at (4,2).
+    const grid = ['##########', '#...#....#', '#...B....A', '#...#....#', '##########'];
+    const objects: LevelObject[] = [{ type: 'enemy', kind: 'guard', x: 1.5, y: 2.5, facing: 'E' }];
+    const w = createWorld(parseLevel({ id: 't', name: 'T', grid, objects, player: { x: 6, y: 2, facing: 'W' } }), 1, DEFAULT_LOADOUT);
+    w.enemies[0]!.state = 'chase';
+    const door = w.doors.find((d) => d.x === 4 && d.y === 2)!;
+    expect(door.lock).toBe('brass');
+
+    const closed = buildRequest(w, 0).state;
+    expect(closed.alarmSwitchSteps).toBeNull();
+    expect(closed.doorsWithin8).toBe(0);
+
+    // Held open, the runner can pass: (1,2) → … → (8,2), the tile in front of the switch.
+    door.open = 1;
+    door.state = 'open';
+    const open = buildRequest(w, 0).state;
+    expect(open.alarmSwitchSteps).toBe(7);
+    expect(open.doorsWithin8).toBe(1);
+  });
+
   it('situation is a short English summary of the fields', () => {
     const s = buildRequest(rooms(), 0).state;
     expect(typeof s.situation).toBe('string');

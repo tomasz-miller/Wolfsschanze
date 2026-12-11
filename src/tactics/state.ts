@@ -23,9 +23,12 @@ export interface SquadState {
   /** Player firearm shots of the last 3 s that an enemy heard (counts only, no positions). */
   heardShotsLast3s: number;
   alarm: 'on' | 'off';
-  /** BFS steps from the nearest living member to the tile in front of the nearest alarm switch; null without one. */
+  /**
+   * BFS steps, over the tiles enemies plan with, from the nearest living member to the tile in front of the nearest
+   * alarm switch; null without a switch or a route.
+   */
   alarmSwitchSteps: number | null;
-  /** Door tiles within DOOR_STEPS BFS steps of any living member. */
+  /** Doors enemies can pass (unlocked, or locked but open) within DOOR_STEPS BFS steps of any living member. */
   doorsWithin8: number;
   /** An alert pair: whether both are alive; null for a lone enemy. */
   partnerAlive: boolean | null;
@@ -90,8 +93,11 @@ const isDoor = (world: World, x: number, y: number): boolean => {
   return t === 'door' || t === 'brassDoor' || t === 'ironDoor';
 };
 
-/** Squad BFS: where enemies can plan to walk (decor blocks), with every door passable, locked or not. */
-const open = (world: World) => (x: number, y: number): boolean => isWalkable(world, x, y) || isDoor(world, x, y);
+/**
+ * Squad BFS: where enemies plan to walk (isWalkable, as A*): solid decor blocks, unlocked doors pass, a locked door
+ * only while it is open at least DOOR_PASSABLE_OPEN.
+ */
+const open = (world: World) => (x: number, y: number): boolean => isWalkable(world, x, y);
 
 /** The boss and the dogs he releases never form or join a squad (as squads() in sim/ai/tactics.ts). */
 const inSquads = (e: Enemy): boolean => e.kind !== 'boss' && e.owner === undefined;
