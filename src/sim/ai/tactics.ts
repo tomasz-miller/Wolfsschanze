@@ -116,32 +116,68 @@ const SIDES: readonly (readonly [number, number])[] = [
   [0, -1],
 ];
 
+/** Two distances to the threat closer than this count as a tie (the lower id then holds). */
+const DIST_EPS = 1e-9;
+
 /**
- * Where a `fallBack` leads (Task 3a): the centre of the empty, walkable 4-neighbour of the living partner's tile
- * nearest to `e` (ties E, S, W, N); with the partner dead, missing or walled in, the centre of `e`'s home tile.
- * Pure geometry, no rng: the result is stored once in `order.target`.
+ * Where a `fallBack` leads (Task 3a; one rally point per squad since the final review). The threat is `e`'s own
+ * `lastSeen`, else the living partner's. With a living partner the squad gathers at one point: when the partner already
+ * has a fallBack target, the rally is that target; otherwise the member farther from the threat holds (its target is
+ * the centre of its own tile; on a tie the lower id holds) and the other walks beside it. Without a known threat the
+ * partner is the rally, as before. Beside the rally means the centre of a 4-neighbour of the rally
+ * tile that is empty floor, walkable, reached from `e` by a 4-neighbour flood over walkable tiles (A* reaches the same
+ * tiles) and not the threat tile; `e`'s own tile if it is one of them, else the nearest to `e` of those not nearer the
+ * threat than `e` is now (all of them if none is), ties E, S, W, N. Undefined when no such tile exists (the order is
+ * then dropped). With the partner dead or missing, the centre of `e`'s home tile. Pure geometry, no rng: the result is
+ * stored once in `order.target`. It uses only what the enemies know (`lastSeen`), never the player's true position.
  */
-export function fallBackTarget(world: World, e: Enemy): Vec2 {
+export function fallBackTarget(world: World, e: Enemy): Vec2 | undefined {
   const partner = livingPartner(world, e);
-  if (partner) {
-    const tx = Math.floor(partner.pos.x);
-    const ty = Math.floor(partner.pos.y);
-    let best: Vec2 | undefined;
-    let bestD = Infinity;
-    for (const [ox, oy] of SIDES) {
-      const x = tx + ox;
-      const y = ty + oy;
-      if (!isWalkable(world, x, y) || world.grid.tile(x, y) !== 'empty') continue;
-      const c = { x: x + 0.5, y: y + 0.5 };
-      const d = Math.hypot(c.x - e.pos.x, c.y - e.pos.y);
-      if (d < bestD) {
-        best = c;
-        bestD = d;
-      }
-    }
-    if (best) return best;
+  if (!partner) return { x: Math.floor(e.home.pos.x) + 0.5, y: Math.floor(e.home.pos.y) + 0.5 };
+  const threat = e.lastSeen ?? partner.lastSeen;
+  const planned = partner.order?.kind === 'fallBack' ? partner.order.target : undefined;
+  if (!planned && threat) {
+    const mine = Math.hypot(e.pos.x - threat.x, e.pos.y - threat.y);
+    const theirs = Math.hypot(partner.pos.x - threat.x, partner.pos.y - threat.y);
+    const holds = mine > theirs + DIST_EPS || (Math.abs(mine - theirs) <= DIST_EPS && e.id < partner.id);
+    if (holds) return { x: Math.floor(e.pos.x) + 0.5, y: Math.floor(e.pos.y) + 0.5 };
   }
-  return { x: Math.floor(e.home.pos.x) + 0.5, y: Math.floor(e.home.pos.y) + 0.5 };
+  return besideRally(world, e, planned ?? partner.pos, threat);
+}
+
+/** The tile beside `rally` that `e` falls back to (see fallBackTarget), or undefined. */
+function besideRally(world: World, e: Enemy, rally: Vec2, threat: Vec2 | undefined): Vec2 | undefined {
+  const { width, height } = world.grid;
+  const tx = Math.floor(rally.x);
+  const ty = Math.floor(rally.y);
+  const ex = Math.floor(e.pos.x);
+  const ey = Math.floor(e.pos.y);
+  const threatTile = (x: number, y: number): boolean =>
+    threat !== undefined && x === Math.floor(threat.x) && y === Math.floor(threat.y);
+  const toThreat = (p: Vec2): number => (threat ? Math.hypot(p.x - threat.x, p.y - threat.y) : Infinity);
+  const reach = flood(world, e.pos, width * height, (x, y) => isWalkable(world, x, y));
+  const now = toThreat(e.pos);
+  let best: Vec2 | undefined;
+  let bestD = Infinity;
+  let bestBack = false;
+  for (const [ox, oy] of SIDES) {
+    const x = tx + ox;
+    const y = ty + oy;
+    if (x < 0 || y < 0 || x >= width || y >= height) continue;
+    if (!isWalkable(world, x, y) || world.grid.tile(x, y) !== 'empty' || threatTile(x, y)) continue;
+    if (reach[y * width + x]! < 0) continue;
+    const c = { x: x + 0.5, y: y + 0.5 };
+    if (x === ex && y === ey) return c;
+    // A tile not nearer the threat than `e` is now always beats one that is.
+    const back = !(toThreat(c) < now);
+    const d = Math.hypot(c.x - e.pos.x, c.y - e.pos.y);
+    if ((back && !bestBack) || (back === bestBack && d < bestD)) {
+      best = c;
+      bestD = d;
+      bestBack = back;
+    }
+  }
+  return best;
 }
 
 /** Two flank angles closer than this count as a tie (row-major order then decides). */

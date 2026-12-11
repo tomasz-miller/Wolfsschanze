@@ -470,13 +470,18 @@ function walksToTarget(o: ActiveOrder | undefined): boolean {
 
 /**
  * Works out `order.target` on the first tick that sees the order without one, and plans at once. fallBack:
- * fallBackTarget. flank: flankTarget from `lastSeen`; without a spot the order becomes a push in place (aggression and
+ * fallBackTarget; without a reachable spot beside the rally the order is deleted. flank: flankTarget from `lastSeen`; without a spot the order becomes a push in place (aggression and
  * `until` kept), without `lastSeen` it is deleted. ambush: ambushSpot, which also sets `face`; without a door or spot
  * the order is deleted (as hold).
  */
 function planTarget(world: World, e: Enemy, o: ActiveOrder): void {
   if (o.kind === 'fallBack') {
-    o.target = fallBackTarget(world, e);
+    const t = fallBackTarget(world, e);
+    if (!t) {
+      delete e.order;
+      return;
+    }
+    o.target = t;
   } else if (o.kind === 'flank') {
     if (!e.lastSeen) {
       delete e.order;

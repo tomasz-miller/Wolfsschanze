@@ -316,3 +316,65 @@ describe('tactical orders in the FSM (Task 3a)', () => {
     expect(hashWorld(held)).toBe(hashWorld(plain));
   });
 });
+
+describe('fallBack: one rally point per squad', () => {
+  // A long open hall, three rows high (x 1..18).
+  const LONG_HALL = ['####################', ...Array.from({ length: 3 }, () => '#..................#'), '####################'];
+
+  it('both members falling back meet, and neither moves towards lastSeen', () => {
+    // The pair chases a visible, idle player at x 17.5: A 5 tiles from it, B 15. Both get fallBack.
+    const w = mk(LONG_HALL, [guard(12.5, 2.5, 'E'), guard(2.5, 2.5, 'E')], { x: 17.5, y: 2.5 });
+    const [a, b] = [w.enemies[0]!, w.enemies[1]!];
+    a.partner = b.id;
+    b.partner = a.id;
+    for (const g of [a, b]) {
+      fight(w, g);
+      give(g, 'fallBack');
+    }
+    const seen = { ...w.player.pos };
+    const start = [dist(a.pos, seen), dist(b.pos, seen)];
+    const nearest = [...start];
+    for (let i = 0; i < 600; i++) {
+      run(w, 1);
+      nearest[0] = Math.min(nearest[0]!, dist(a.pos, seen));
+      nearest[1] = Math.min(nearest[1]!, dist(b.pos, seen));
+    }
+    expect(a.order?.kind).toBe('fallBack');
+    expect(b.order?.kind).toBe('fallBack');
+    // B, the one farther from the threat, holds; A walks beside it.
+    expect(b.order?.target).toEqual({ x: 2.5, y: 2.5 });
+    expect(dist(a.pos, b.pos)).toBeLessThanOrEqual(1.5);
+    expect(nearest[0]).toBeGreaterThanOrEqual(start[0]! - 1e-9);
+    expect(nearest[1]).toBeGreaterThanOrEqual(start[1]! - 1e-9);
+  });
+
+  it('the member farther from the threat holds also when it is the lower id', () => {
+    const w = mk(LONG_HALL, [guard(2.5, 2.5, 'E'), guard(12.5, 2.5, 'E')], { x: 17.5, y: 2.5 });
+    const [b, a] = [w.enemies[0]!, w.enemies[1]!];
+    a.partner = b.id;
+    b.partner = a.id;
+    for (const g of [a, b]) {
+      fight(w, g);
+      give(g, 'fallBack');
+    }
+    run(w, 600);
+    expect(b.order?.target).toEqual({ x: 2.5, y: 2.5 });
+    expect(b.pos).toEqual({ x: 2.5, y: 2.5 });
+    expect(a.order?.target).toEqual({ x: 3.5, y: 2.5 });
+    expect(tileOf(a.pos)).toEqual([3, 2]);
+  });
+
+  it('the spot beside the partner is never the lastSeen tile', () => {
+    // B (the partner, farther from lastSeen) at (5,2); A 0.7 east of lastSeen (6,2), which is the side nearest A.
+    const w = mk(HALL, [guard(5.5, 2.5, 'W'), guard(7.2, 2.5, 'W')], { x: 13.5, y: 1.5 });
+    const [b, a] = [w.enemies[0]!, w.enemies[1]!];
+    a.partner = b.id;
+    b.partner = a.id;
+    fight(w, a);
+    a.lastSeen = { x: 6.5, y: 2.5 };
+    give(a, 'fallBack');
+    run(w, 1);
+    // Of the other sides, S and N tie on distance; S comes first.
+    expect(a.order?.target).toEqual({ x: 5.5, y: 3.5 });
+  });
+});
