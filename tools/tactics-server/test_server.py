@@ -595,11 +595,53 @@ class CliTest(unittest.TestCase):
             try:
                 engine = server.load_engine(repo)
                 self.assertEqual(engine.model_dir, os.path.realpath(repo))
-                self.assertEqual(sys.path[0], os.path.realpath(repo))
+                self.assertNotIn(os.path.realpath(repo), sys.path)
             finally:
                 sys.path[:] = saved_path
                 for name in [m for m in sys.modules if m == 'engine' or m.startswith('engine.')]:
                     del sys.modules[name]
+
+    def test_load_engine_keeps_stray_top_level_modules_from_shadowing_imports(self):
+        # A model repo whose engine package imports relatively (as the real one does) and a stray colorsys.py at the
+        # top of the repo: neither the engine's own `import colorsys` nor a later one may pick up the stray file.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, 'groundhog-1-MLX-4bit')
+            os.makedirs(os.path.join(repo, 'engine'))
+            files = {
+                os.path.join('engine', '__init__.py'): 'from .engine_mlx import DecisionEngine\n',
+                os.path.join('engine', 'helper.py'): 'NAME = "helper"\n',
+                os.path.join('engine', 'engine_mlx.py'): (
+                    'import colorsys\n'
+                    'from .helper import NAME\n'
+                    'STDLIB = not hasattr(colorsys, "SHADOWED")\n'
+                    'class DecisionEngine:\n'
+                    '    def __init__(self, model_dir):\n'
+                    '        self.model_dir = model_dir\n'
+                ),
+                'colorsys.py': 'SHADOWED = True\n',
+            }
+            for name, text in files.items():
+                with open(os.path.join(repo, name), 'w') as f:
+                    f.write(text)
+            saved_path = list(sys.path)
+            saved_colorsys = sys.modules.pop('colorsys', None)
+            try:
+                engine = server.load_engine(repo)
+                self.assertEqual(engine.model_dir, os.path.realpath(repo))
+                module = sys.modules['engine.engine_mlx']
+                self.assertEqual(module.NAME, 'helper')
+                self.assertTrue(module.STDLIB)
+                self.assertNotIn(os.path.realpath(repo), sys.path)
+                sys.modules.pop('colorsys', None)
+                import colorsys
+                self.assertFalse(hasattr(colorsys, 'SHADOWED'))
+            finally:
+                sys.path[:] = saved_path
+                for name in [m for m in sys.modules if m == 'engine' or m.startswith('engine.')]:
+                    del sys.modules[name]
+                sys.modules.pop('colorsys', None)
+                if saved_colorsys is not None:
+                    sys.modules['colorsys'] = saved_colorsys
 
     def test_load_engine_rejects_a_dir_without_an_engine_package(self):
         with tempfile.TemporaryDirectory() as tmp:

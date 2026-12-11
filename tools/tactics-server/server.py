@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
@@ -414,13 +416,40 @@ def check_model_dir(root: str) -> None:
         raise SystemExit(2)
 
 
+def import_engine(root: str) -> Any:
+    """Import the model repo's engine/ package by path, as `engine`, and return its engine_mlx module.
+
+    The repo never goes on sys.path: only `engine` and its submodules (found through the package's own __path__) come
+    from it, so a stray top-level module there (a json.py, say) cannot shadow any later import.
+    """
+    pkg = os.path.join(root, 'engine')
+    init = os.path.join(pkg, '__init__.py')
+    if os.path.isfile(init):
+        spec = importlib.util.spec_from_file_location('engine', init, submodule_search_locations=[pkg])
+    else:  # No __init__.py: a namespace package, as Python would import it from sys.path.
+        spec = importlib.machinery.ModuleSpec('engine', None, is_package=True)
+        spec.submodule_search_locations = [pkg]
+    if spec is None:
+        raise ImportError(f'cannot import the engine package from {pkg}')
+    for name in [m for m in sys.modules if m == 'engine' or m.startswith('engine.')]:
+        del sys.modules[name]
+    module = importlib.util.module_from_spec(spec)
+    sys.modules['engine'] = module
+    try:
+        if spec.loader is not None:
+            spec.loader.exec_module(module)
+        return importlib.import_module('engine.engine_mlx')
+    except BaseException:
+        for name in [m for m in sys.modules if m == 'engine' or m.startswith('engine.')]:
+            del sys.modules[name]
+        raise
+
+
 def load_engine(model_dir: str) -> Any:
     """Import DecisionEngine from the model repo's own engine/ package and load the model (slow, once)."""
     root = os.path.realpath(os.path.expanduser(model_dir))
     check_model_dir(root)
-    sys.path.insert(0, root)
-    module = importlib.import_module('engine.engine_mlx')
-    return module.DecisionEngine(root)
+    return import_engine(root).DecisionEngine(root)
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:

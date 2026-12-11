@@ -7,13 +7,20 @@ Silicon and answers the game's squad questions (`order`, `aggression`). The game
   `127.0.0.1:<port>` or `localhost:<port>`, or whose `Origin` is not allowed, get 403.
 - `GET /health` and `POST /v1/systemone` (`{state, questions}` in, the model card's answer shape out; body at most 64 KiB).
 - CORS only for the game's dev origins, `http://localhost:5173` and `http://127.0.0.1:5173` (add more with `--origin`).
+  An `--origin` must match the `Origin` the browser sends exactly: scheme, host in lowercase and port (browsers leave
+  out a scheme's default port); a trailing slash is dropped.
 - One engine thread loads the model and runs one decision at a time: with groundhog-1 a median of 0.96 s (p95 1.08 s)
   on an Apple M2 Max, with bison-1 6.06 s (p95 7.69 s), see Benchmark. At most 4 wait; more get 503 `busy`, and a
   request that waits over 3 s (the game's own timeout) gets 503 `timeout`.
 - MLX runs a model only on the thread that loaded it (a decide on another thread raises "There is no Stream(gpu, 1) in
   current thread"), so the server keeps load and decide on that one engine thread.
 
-**Trust:** the server runs Python code from the model repo's `engine/` folder. Only use a model repo you trust.
+**Trust:** the server runs Python code from the model repo's `engine/` folder (it imports only that package from the
+repo, and never puts the repo on `sys.path`). Only use a model repo you trust, at a revision you have checked. The
+revisions used and benchmarked here (2026-12-11):
+
+- `pratikgx/groundhog-1-MLX-4bit` at `a9674bc5a16ccad90d23a60ef1a54f7105479989`
+- `pratikgx/bison-1-MLX-4bit` at `700f4816253e26a75d41c2d2ce3958bd82c7ee18`
 
 ## Install
 
@@ -26,20 +33,21 @@ pip install -r requirements.txt
 
 ## Download a model
 
-Models live outside the repo, in `/Users/tomasz/Projekty/LLMs/<org>/<repo>`. Use groundhog-1 (about 13 GB; see
-Benchmark for why):
+Models live outside the repo, in `<models dir>/<org>/<repo>` (any directory of yours). Use groundhog-1 (about 13 GB;
+see Benchmark for why), pinned to the revision named under Trust:
 
 ```bash
-hf download pratikgx/groundhog-1-MLX-4bit --local-dir /Users/tomasz/Projekty/LLMs/pratikgx/groundhog-1-MLX-4bit
+hf download pratikgx/groundhog-1-MLX-4bit --revision a9674bc5a16ccad90d23a60ef1a54f7105479989 \
+  --local-dir "<models dir>/pratikgx/groundhog-1-MLX-4bit"
 ```
 
-`pratikgx/bison-1-MLX-4bit` (16.1 GiB, 17.3 GB) is an option only for machines fast enough to answer within the
-game's 3 s timeout; on an M2 Max it is not.
+`pratikgx/bison-1-MLX-4bit` (16.1 GiB, 17.3 GB; `--revision 700f4816253e26a75d41c2d2ce3958bd82c7ee18`) is an option
+only for machines fast enough to answer within the game's 3 s timeout; on an M2 Max it is not.
 
 ## Run
 
 ```bash
-WOLFS_TACTICS_MODEL=/Users/tomasz/Projekty/LLMs/pratikgx/groundhog-1-MLX-4bit python3 server.py
+WOLFS_TACTICS_MODEL="<models dir>/pratikgx/groundhog-1-MLX-4bit" python3 server.py
 # or: python3 server.py --model <path> [--port 8765] [--origin URL ...]
 ```
 
@@ -57,7 +65,7 @@ Times real decisions on three requests saved from the game (`fixtures/*.json`: a
 that heard shots, a pair with the alarm on and one member dead). In the venv, from `tools/tactics-server`:
 
 ```bash
-python3 bench.py --model /Users/tomasz/Projekty/LLMs/pratikgx/groundhog-1-MLX-4bit [--n 20] [--fixtures DIR] [--json]
+python3 bench.py --model "<models dir>/pratikgx/groundhog-1-MLX-4bit" [--n 20] [--fixtures DIR] [--json]
 ```
 
 `--model` defaults to `$WOLFS_TACTICS_MODEL`. It loads the model as the server does (nothing is printed while it
