@@ -156,9 +156,10 @@ describe('flank and ambush orders in the FSM (Task 3b)', () => {
   });
 
   it('ambush ignores a locked door and picks the nearest unlocked one, one tile off when two is taken', () => {
-    // lastSeen by the brass door at (6,2), held open so it is walkable and nearest: the unlocked door at (6,5) is the
-    // nearest the guard may use.
-    const w = mk(DOORS, [guard(2.5, 7.5)], { x: 1.5, y: 10.5 });
+    // lastSeen by the brass door at (6,2), held open so it is walkable, within 8 steps of the guard (6) and the
+    // nearest door to lastSeen (3 steps, against 6 for (6,5)): only the lock rules it out, so the unlocked door at
+    // (6,5) is the nearest the guard may use.
+    const w = mk(DOORS, [guard(2.5, 4.5)], { x: 1.5, y: 10.5 });
     const brass = w.doors.find((d) => d.lock === 'brass')!;
     Object.assign(brass, { state: 'open', open: 1, timer: 0 });
     const g = w.enemies[0]!;
