@@ -1,12 +1,13 @@
-import { OPTION_RANGES, clampOptions, type Options } from '../game/options';
+import { OPTION_RANGES, clampOptions, withTacticalAi, type Options } from '../game/options';
 import { DEATH_TEXT_SEC } from '../render/deathCam';
 import { GLYPH_H, textWidth } from '../render/font';
 import { SCREEN_W } from '../render/framebuffer';
 import { menuItems, nextScreen, type MenuItem, type Screen } from './screens';
 import { TEXT } from './text';
 
-export type OptionKey = keyof Options;
-export type ItemId = MenuItem['id'] | 'resume' | 'quit' | 'back' | OptionKey;
+/** The three sliders of the options screen. */
+export type OptionKey = 'gamma' | 'sensitivity' | 'volume';
+export type ItemId = MenuItem['id'] | 'resume' | 'quit' | 'back' | OptionKey | 'tacticalAi';
 
 /** A rectangle in framebuffer pixels. */
 export interface Box {
@@ -18,7 +19,9 @@ export interface Box {
 
 /**
  * A menu item where it is drawn: label top-left (x, y), the box the mouse hits, a slider's track, and where its note
- * (if any) is drawn: top-left `noteAt`, on its own line under the label. The note is never hit by the mouse.
+ * (if any) is drawn: top-left `noteAt`, on its own line under the label. The note is never hit by the mouse. The
+ * Tactical AI toggle has no track: its value (Off/On) goes at `valueAt`, where the tracks are, and its status line
+ * (drawn from the advisor's status, not part of the layout) at `noteAt`, under its box.
  */
 export interface LaidItem {
   id: ItemId;
@@ -26,6 +29,7 @@ export interface LaidItem {
   enabled: boolean;
   note?: string;
   noteAt?: { x: number; y: number };
+  valueAt?: { x: number; y: number };
   x: number;
   y: number;
   box: Box;
@@ -77,7 +81,7 @@ const NOTE_LINE = GLYPH_H + 4;
 /** First item row on the title (below the title) and on the pause screen (below its header). */
 const TITLE_ITEMS_Y = 92;
 const PAUSE_ITEMS_Y = 70;
-/** Options rows: label at OPT_LABEL_X, slider track at TRACK_X. */
+/** Options rows: label at OPT_LABEL_X, slider track (or the toggle's value) at TRACK_X. */
 const OPT_ROWS_Y = 56;
 const OPT_GAP = 16;
 const OPT_LABEL_X = 64;
@@ -85,6 +89,10 @@ const OPT_ROW_X = 52;
 const OPT_ROW_W = 216;
 const TRACK_X = 180;
 const TRACK_W = 80;
+/** The toggle's status line starts this far below its label, just under its box. */
+const OPT_STATUS_DY = OPT_GAP;
+/** Back sits this far below the toggle's label: past the status line and a gap. */
+const OPT_BACK_DY = 2 * OPT_GAP + 8;
 const OPT_KEYS: readonly OptionKey[] = ['gamma', 'sensitivity', 'volume'];
 const OPT_LABELS: Readonly<Record<OptionKey, string>> = {
   gamma: TEXT.brightness,
@@ -148,7 +156,11 @@ export function layoutItems(ui: Pick<UiState, 'screen' | 'hasSave'>): LaidItem[]
         return item;
       };
       const items = OPT_KEYS.map((k, n) => row(k, OPT_LABELS[k], OPT_ROWS_Y + n * OPT_GAP, true));
-      items.push(row('back', TEXT.back, OPT_ROWS_Y + OPT_KEYS.length * OPT_GAP + 8, false));
+      const toggleY = OPT_ROWS_Y + OPT_KEYS.length * OPT_GAP;
+      const toggle = row('tacticalAi', TEXT.tacticalAi, toggleY, false);
+      toggle.valueAt = { x: TRACK_X, y: toggleY };
+      toggle.noteAt = { x: OPT_LABEL_X, y: toggleY + OPT_STATUS_DY };
+      items.push(toggle, row('back', TEXT.back, toggleY + OPT_BACK_DY, false));
       return items;
     }
     default:
@@ -178,6 +190,11 @@ export function enterFromPlay(ui: UiState, screen: Screen, now: number): UiState
 const isOption = (id: ItemId): id is OptionKey => (OPT_KEYS as readonly string[]).includes(id);
 /** Rounds away float noise, so steps land on whole hundredths. */
 const tidy = (v: number): number => Math.round(v * 1000) / 1000;
+
+/** Flips Tactical AI; the game applies and saves it like a slider change. */
+function toggleTactics(ui: UiState): UiResult {
+  return { ui: { ...ui, options: withTacticalAi(ui.options, ui.options.tacticalAi !== true) }, action: 'options' };
+}
 
 function withOption(ui: UiState, key: OptionKey, value: number): UiResult {
   const options = clampOptions({ ...ui.options, [key]: tidy(value) });
@@ -218,6 +235,8 @@ function activate(ui: UiState, id: ItemId, now: number): UiResult {
       return go(ui, nextScreen(s, 'back'), now, 'quit');
     case 'back':
       return go(ui, nextScreen(s, 'back', ui.optionsFrom), now);
+    case 'tacticalAi':
+      return toggleTactics(ui);
     default:
       return { ui, action: null };
   }
@@ -233,9 +252,9 @@ function anyKey(ui: UiState, fresh: boolean, now: number): UiResult {
 
 /**
  * A keydown (`code` = KeyboardEvent.code) at time `now`. Menus: arrows up/down select (wrapping, skipping Preview),
- * Enter or Space activate, left/right step a slider, Esc goes back (options), resumes (pause, after the guard) or does
- * nothing (title). Intro, death and summary: any fresh key after the guard but modifiers, Caps Lock, Fn and F-keys.
- * Playing (only without the pointer lock): Esc pauses.
+ * Enter or Space activate, left/right step a slider or flip the Tactical AI toggle (not on key repeat), Esc goes
+ * back (options), resumes (pause, after the guard) or does nothing (title). Intro, death and summary: any fresh key
+ * after the guard but modifiers, Caps Lock, Fn and F-keys. Playing (only without the pointer lock): Esc pauses.
  */
 export function uiKey(ui: UiState, code: string, repeat: boolean, now: number): UiResult {
   const s = ui.screen;
@@ -250,6 +269,8 @@ export function uiKey(ui: UiState, code: string, repeat: boolean, now: number): 
       return { ui: move(ui, 1), action: null };
     case 'ArrowLeft':
     case 'ArrowRight':
+      // The toggle flips once per press; a held arrow would flap it.
+      if (item?.id === 'tacticalAi') return repeat ? { ui, action: null } : toggleTactics(ui);
       if (!item || !isOption(item.id)) return { ui, action: null };
       return withOption(ui, item.id, ui.options[item.id] + (code === 'ArrowRight' ? 1 : -1) * OPTION_STEP[item.id]);
     case 'Enter':
@@ -279,8 +300,9 @@ const inside = (b: Box, x: number, y: number): boolean => x >= b.x && x < b.x + 
 
 /**
  * The mouse at framebuffer pixel (x, y), `click` for a left button press. Menus: hovering an enabled item selects it,
- * a click activates it; a click on a slider's track sets the value from the position. Intro, death and summary: a
- * click after the guard goes on. Playing (only without the pointer lock): a click asks for the lock.
+ * a click activates it (anywhere on the Tactical AI box flips it); a click on a slider's track sets the value from the
+ * position. Intro, death and summary: a click after the guard goes on. Playing (only without the pointer lock): a
+ * click asks for the lock.
  */
 export function uiPointer(ui: UiState, x: number, y: number, click: boolean, now: number): UiResult {
   const s = ui.screen;

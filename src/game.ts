@@ -19,8 +19,11 @@ import { FROZEN_SCREENS, lockGranted, loopChange, screenChange, type Effect } fr
 import { loadOptions, saveOptions, type Options } from './game/options';
 import { loadSave } from './game/save';
 import { createSession, type Session } from './game/session';
+import { createTacticsHost } from './game/tactics';
 import { browserStore, memoryStore } from './platform/storage';
 import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
+import { TacticsAdvisor } from './tactics/advisor';
+import { httpClient } from './tactics/client';
 import { enterFromPlay, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen } from './ui/screens';
 import { summaryRows } from './ui/summary';
@@ -85,10 +88,18 @@ let lastFrameSec = 0;
 /** Seconds on the clock the render time uses, for input event times. */
 const now = (): number => performance.now() / 1000;
 let ui: UiState = initialUi(loadOptions(store), hasSave(), now());
+/**
+ * Tactical AI: squad advice from the local decision server. With the option Off (the default) the advisor is never
+ * enabled, so nothing touches the network; the same in dev sessions.
+ */
+const tactics = createTacticsHost(new TacticsAdvisor(httpClient()));
+/** Set by readCommand, which the loop calls once per frame right before the frame's first sim step. */
+let firstStepOfFrame = false;
 
 function applyOptions(o: Options): void {
   renderer.gamma = o.gamma;
   sink.setVolume(o.volume);
+  tactics.setEnabled(o.tacticalAi === true);
 }
 applyOptions(ui.options);
 
@@ -117,6 +128,7 @@ function resetLevelState(): void {
   sink.loop('siren', false);
   footsteps.reset();
   deathAt = null;
+  tactics.levelChanged();
 }
 
 /** Runs effects from `screenChange` or `lockGranted`, in order. */
@@ -237,8 +249,9 @@ document.addEventListener('pointerlockchange', () => {
 });
 window.addEventListener('blur', () => leavePlaying('esc'));
 
-/** Screen extras: the summary's level name and rows. */
+/** Screen extras: the summary's level name and rows, the Tactical AI status on the options screen. */
 function screenInfo(): ScreenInfo {
+  if (ui.screen === 'options') return { tactics: tactics.status() };
   if (ui.screen !== 'summary' || !session) return {};
   const world = session.world;
   return { summary: { name: world.level.source.name, rows: summaryRows(world.stats, session.levelTimeSec) } };
@@ -252,12 +265,18 @@ const drawUi = (fb: Framebuffer): void => {
 };
 
 const loop = createGameLoop({
-  readCommand: () => input.consumeCommand(ui.options.sensitivity),
+  readCommand: () => {
+    firstStepOfFrame = true;
+    return input.consumeCommand(ui.options.sensitivity);
+  },
   step: (cmd) => {
+    // Squad advice rides only on the first step of a frame, like the frame's other one-shot fields.
+    const first = firstStepOfFrame;
+    firstStepOfFrame = false;
     if (!session) return;
     const world = session.world;
     if (world.status === 'playing') {
-      step(world, cmd);
+      step(world, first ? tactics.withAdvice(cmd, world) : cmd);
       const events = takeEvents(world);
       flashes.trackFlashes(events, world.tick);
       hits.track(events);
@@ -265,6 +284,7 @@ const loop = createGameLoop({
       wince.track(events, renderTime);
       routeEvents(events, world, sink);
       footsteps.update(world, sink);
+      tactics.afterStep(world);
     }
     if (world.status !== 'playing') leavePlaying(world.status === 'dead' ? 'died' : 'levelComplete');
   },

@@ -1,4 +1,5 @@
 import { OPTION_RANGES } from '../game/options';
+import type { TacticsStatus } from '../tactics/client';
 import { layoutItems, type LaidItem, type UiState } from '../ui/menu';
 import { TEXT } from '../ui/text';
 import { drawText, textWidth } from './font';
@@ -88,12 +89,28 @@ function centred(fb: Framebuffer, ink: Ink, y: number, s: string, c: number, sca
   text(fb, ink, (SCREEN_W - textWidth(s, scale)) >> 1, y, s, c, scale);
 }
 
-function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[]): void {
+/** The Tactical AI status line under its toggle; nothing while it is off. */
+const TACTICS_STATUS: Readonly<Record<TacticsStatus, string | null>> = {
+  off: null,
+  checking: TEXT.tacticsChecking,
+  connected: TEXT.tacticsConnected,
+  noServer: TEXT.tacticsNoServer,
+  denied: TEXT.tacticsDenied,
+};
+
+function drawItems(fb: Framebuffer, ink: Ink, ui: UiState, items: LaidItem[], tactics?: TacticsStatus): void {
   items.forEach((item, n) => {
     const selected = n === ui.sel && item.enabled;
-    text(fb, ink, item.x, item.y, item.label, !item.enabled ? ITEM_DISABLED : selected ? ITEM_SELECTED : ITEM_IDLE);
+    const colour = !item.enabled ? ITEM_DISABLED : selected ? ITEM_SELECTED : ITEM_IDLE;
+    text(fb, ink, item.x, item.y, item.label, colour);
     if (item.note && item.noteAt) text(fb, ink, item.noteAt.x, item.noteAt.y, item.note, ITEM_DISABLED);
     if (selected) rect(fb, item.x - 7, item.y + 3, 3, 1, ACCENT);
+    if (item.id === 'tacticalAi') {
+      const on = ui.options.tacticalAi === true;
+      if (item.valueAt) text(fb, ink, item.valueAt.x, item.valueAt.y, on ? TEXT.on : TEXT.off, colour);
+      const status = tactics ? TACTICS_STATUS[tactics] : null;
+      if (status && item.noteAt) text(fb, ink, item.noteAt.x, item.noteAt.y, status, ITEM_DISABLED);
+    }
     if (item.track && item.id in OPTION_RANGES) {
       const key = item.id as keyof typeof OPTION_RANGES;
       const [lo, hi] = OPTION_RANGES[key];
@@ -114,6 +131,8 @@ export interface ScreenInfo {
    * does not dim it, and shows its text only once `textVisible`. Without it death dims and shows the text at once.
    */
   deathCam?: { textVisible: boolean };
+  /** The Tactical AI advisor's status, shown under its toggle on the options screen; absent or 'off' shows nothing. */
+  tactics?: TacticsStatus;
 }
 
 /**
@@ -159,7 +178,7 @@ export function drawScreen(fb: Framebuffer, ui: UiState, info: ScreenInfo = {}):
       return;
     case 'options':
       centred(fb, ink, OPTIONS_HEADER_Y, TEXT.options, TEXT_INK, HEADER_SCALE);
-      drawItems(fb, ink, ui, layoutItems(ui));
+      drawItems(fb, ink, ui, layoutItems(ui), info.tactics);
       return;
     case 'dead':
       if (!deathCam || deathCam.textVisible) centred(fb, ink, DEAD_Y, TEXT.died, TEXT_INK);

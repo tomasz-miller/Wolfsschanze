@@ -143,8 +143,8 @@ describe('pause menu', () => {
 describe('options menu', () => {
   it('lists the three sliders and Back', () => {
     const items = layoutItems(at('options'));
-    expect(items.map((i) => i.id)).toEqual(['gamma', 'sensitivity', 'volume', 'back']);
-    expect(items.map((i) => i.label)).toEqual(['Brightness', 'Mouse sensitivity', 'Volume', 'Back']);
+    expect(items.map((i) => i.id)).toEqual(['gamma', 'sensitivity', 'volume', 'tacticalAi', 'back']);
+    expect(items.map((i) => i.label)).toEqual(['Brightness', 'Mouse sensitivity', 'Volume', 'Tactical AI', 'Back']);
     expect(items.slice(0, 3).every((i) => i.track)).toBe(true);
     expect(items[3]!.track).toBeUndefined();
   });
@@ -209,6 +209,48 @@ describe('options menu', () => {
     expect(Math.abs(mid / 0.05 - Math.round(mid / 0.05))).toBeLessThan(1e-9);
     const g = layoutItems(ui).find((i) => i.id === 'gamma')!.track!;
     expect(uiPointer(ui, g.x + g.w - 1, g.y, true, LATE).ui.options.gamma).toBe(OPTION_RANGES.gamma[1]);
+  });
+});
+
+describe('options menu: Tactical AI toggle', () => {
+  it('menu toggle is reachable by keys and mouse', () => {
+    const ui = keys(at('options'), 'ArrowDown', 'ArrowDown', 'ArrowDown');
+    expect(selId(ui)).toBe('tacticalAi');
+    const item = layoutItems(ui)[ui.sel]!;
+    expect(item.label).toBe('Tactical AI');
+    expect(item.track).toBeUndefined();
+    for (const code of ['Enter', 'Space', 'ArrowLeft', 'ArrowRight']) {
+      const on = uiKey(ui, code, false, LATE);
+      expect([on.action, on.ui.options.tacticalAi], code).toEqual(['options', true]);
+      expect(on.ui.screen).toBe('options');
+      const off = uiKey(on.ui, code, false, LATE);
+      expect(off.action, code).toBe('options');
+      expect('tacticalAi' in off.ui.options, code).toBe(false);
+    }
+    const click = uiPointer(at('options'), ...centre(item.box), true, LATE);
+    expect([click.action, click.ui.options.tacticalAi, selId(click.ui)]).toEqual(['options', true, 'tacticalAi']);
+    const unclick = uiPointer(click.ui, item.box.x + 1, item.box.y + 1, true, LATE);
+    expect(unclick.action).toBe('options');
+    expect(unclick.ui.options.tacticalAi === true).toBe(false);
+    // Back is still the next row and still works.
+    const back = keys(ui, 'ArrowDown');
+    expect(selId(back)).toBe('back');
+    expect(uiKey(back, 'Enter', false, LATE).ui.screen).toBe('title');
+  });
+
+  it('a held arrow does not flap the toggle', () => {
+    const ui = keys(at('options'), 'ArrowDown', 'ArrowDown', 'ArrowDown');
+    expect(uiKey(ui, 'ArrowRight', true, LATE)).toEqual({ ui, action: null });
+  });
+
+  it('moving a slider keeps the toggle on', () => {
+    const ui = at('options', { options: { ...DEFAULT_OPTIONS, tacticalAi: true } });
+    const r = uiKey(ui, 'ArrowRight', false, LATE);
+    expect(r.action).toBe('options');
+    expect(r.ui.options.gamma).toBeCloseTo(1.05, 10);
+    expect(r.ui.options.tacticalAi).toBe(true);
+    const vol = layoutItems(ui).find((i) => i.id === 'volume')!.track!;
+    expect(uiPointer(ui, vol.x, vol.y + 1, true, LATE).ui.options.tacticalAi).toBe(true);
   });
 });
 
