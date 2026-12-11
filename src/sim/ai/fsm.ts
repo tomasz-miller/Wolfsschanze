@@ -772,7 +772,12 @@ function search(world: World, e: Enemy): void {
     startChase(e);
     return;
   }
-  if (followOrder(world, e)) return;
+  if (followOrder(world, e)) {
+    // While an order holds the search, its look-around timer stands at zero: once the order ends (expiry, arrival,
+    // drop) the search gets its full SEARCH_TIME where the enemy then is.
+    e.stateTime = 0;
+    return;
+  }
   if (world.alarm.active) {
     alarmSearch(world, e);
     return;

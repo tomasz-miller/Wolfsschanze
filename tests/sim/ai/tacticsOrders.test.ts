@@ -10,7 +10,7 @@ import { damageEnemy } from '../../../src/sim/ai/combat';
 import { setState, startChase } from '../../../src/sim/ai/state';
 import { applyAdvice } from '../../../src/sim/ai/tactics';
 import { hashWorld } from '../../../src/sim/hash';
-import { AGGR_HOLD, CHASE_HOLD_DIST, ORDER_TTL } from '../../../src/sim/tuning';
+import { AGGR_HOLD, CHASE_HOLD_DIST, ORDER_TTL, SEARCH_TIME } from '../../../src/sim/tuning';
 import type { Aggression, AiState, Enemy, OrderId, SimEvent, World } from '../../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../../src/sim/world';
 
@@ -376,5 +376,50 @@ describe('fallBack: one rally point per squad', () => {
     run(w, 1);
     // Of the other sides, S and N tie on distance; S comes first.
     expect(a.order?.target).toEqual({ x: 5.5, y: 3.5 });
+  });
+});
+
+describe('push in a search keeps the search timer for after the order', () => {
+  // A long hall (x 1..18) with the player sealed in a pocket below it, so the search never sees him.
+  const LONG_POCKET = [
+    '####################',
+    ...Array.from({ length: 3 }, () => '#..................#'),
+    '####################',
+    '#..#################',
+    '####################',
+  ];
+  const SEARCH_TICKS = Math.round(SEARCH_TIME / DT);
+
+  /** Ticks the guard stays in search after `done(g)` first holds. */
+  function searchAfter(lastSeen: Vec2, done: (g: Enemy) => boolean): { ticks: number; at: [number, number] } {
+    const w = mk(LONG_POCKET, [guard(2.5, 2.5, 'W')], { x: 1.5, y: 5.5 });
+    const g = w.enemies[0]!;
+    setState(g, 'search');
+    g.lastSeen = { ...lastSeen };
+    give(g, 'push', 1, w.tick + Math.round(ORDER_TTL / DT));
+    let guardTicks = 0;
+    while (!done(g) && guardTicks++ < 2000) run(w, 1);
+    expect(g.state).toBe('search');
+    const at = tileOf(g.pos);
+    let ticks = 0;
+    while (g.state === 'search' && ticks < 2000) {
+      run(w, 1);
+      ticks++;
+    }
+    expect(g.state).toBe('stand');
+    return { ticks, at };
+  }
+
+  it('when the order expires mid-walk', () => {
+    const { ticks, at } = searchAfter({ x: 17.5, y: 2.5 }, (g) => g.order === undefined);
+    expect(at[0]).toBeGreaterThan(5);
+    expect(at[0]).toBeLessThan(17);
+    expect(ticks).toBeGreaterThanOrEqual(SEARCH_TICKS - 1);
+  });
+
+  it('when the walk arrives', () => {
+    const { ticks, at } = searchAfter({ x: 7.5, y: 2.5 }, (g) => tileOf(g.pos)[0] === 7 && g.path.length === 0);
+    expect(at).toEqual([7, 2]);
+    expect(ticks).toBeGreaterThanOrEqual(SEARCH_TICKS - 1);
   });
 });
