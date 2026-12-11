@@ -185,9 +185,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if self._status is not None:
                 ms = (time.perf_counter() - self._t0) * 1000
-                method = _printable(getattr(self, 'command', '') or '-', 16)
-                path = _printable(urlsplit(getattr(self, 'path', '') or '-').path or '-')
-                self.server.log(f'{method} {path} {self._status} {ms:.0f}ms')
+                self.server.log(f'{self._label()} {self._status} {ms:.0f}ms')
+
+    def _label(self) -> str:
+        """Method and path of the current request, printable, for the log."""
+        method = _printable(getattr(self, 'command', '') or '-', 16)
+        path = _printable(urlsplit(getattr(self, 'path', '') or '-').path or '-')
+        return f'{method} {path}'
 
     def send_response(self, code: int, message: Optional[str] = None) -> None:
         self._status = int(code)
@@ -233,9 +237,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Vary', 'Origin')
         for name, value in headers:
             self.send_header(name, value)
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
+        try:
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # The client has gone, e.g. the game aborted at its own timeout (R18): one line, no traceback. The request
+            # line is still written by handle_one_request.
+            self.close_connection = True
+            self.server.log(f'{self._label()} client gone')
 
     def _route(self) -> Optional[str]:
         path = urlsplit(self.path).path

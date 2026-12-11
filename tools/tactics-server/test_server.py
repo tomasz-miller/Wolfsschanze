@@ -224,6 +224,65 @@ class DecideTest(ServerCase):
         self.assertFalse(any('do-not-log-me' in l for l in self.logs))
 
 
+class _GoneWriter:
+    """Stands in for a handler's wfile whose client has gone: write number `fail_at` (1-based) raises `error`."""
+
+    def __init__(self, real, error, fail_at):
+        self._real = real
+        self._error = error
+        self._fail_at = fail_at
+        self._writes = 0
+
+    def write(self, data):
+        self._writes += 1
+        if self._writes >= self._fail_at:
+            raise self._error('client gone')
+        return self._real.write(data)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+class ClientGoneTest(ServerCase):
+    """R18: a client that aborted before the response is written costs one log line, never a traceback."""
+
+    def setUp(self):
+        super().setUp()
+        self.done = threading.Semaphore(0)
+        shutdown_request = self.srv.shutdown_request
+
+        def counted(request):  # Runs after handle_error, at the very end of every connection's thread.
+            shutdown_request(request)
+            self.done.release()
+        self.srv.shutdown_request = counted
+
+    def test_write_to_a_gone_client_logs_one_line_and_the_server_keeps_serving(self):
+        cases = [(BrokenPipeError, 1, 'headers'), (ConnectionResetError, 1, 'headers'),
+                 (BrokenPipeError, 2, 'body'), (ConnectionResetError, 2, 'body')]
+        for error, fail_at, where in cases:
+            with self.subTest(error=error.__name__, where=where):
+                self.logs.clear()
+                setup = server.Handler.setup
+
+                def gone_setup(handler, error=error, fail_at=fail_at):
+                    setup(handler)
+                    handler.wfile = _GoneWriter(handler.wfile, error, fail_at)
+                stderr = io.StringIO()
+                with mock.patch.object(server.Handler, 'setup', gone_setup), mock.patch('sys.stderr', stderr):
+                    with self.assertRaises((http.client.HTTPException, ConnectionError)):
+                        self.post({'state': {}, 'questions': QUESTIONS})
+                    self.assertTrue(self.done.acquire(timeout=5))
+                self.assertNotIn('Traceback', stderr.getvalue())
+                self.assertEqual(stderr.getvalue(), '')
+                self.assertEqual([l for l in self.logs if 'client gone' in l], ['POST /v1/systemone client gone'])
+                self.assertEqual(len([l for l in self.logs if l.startswith('POST /v1/systemone 200 ')]), 1)
+
+                status, _, body = self.post({'state': {}, 'questions': QUESTIONS})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body), ANSWER)
+                self.assertTrue(self.done.acquire(timeout=5))
+
+
 class RoutingTest(ServerCase):
     def test_unknown_path_gives_404_json(self):
         status, headers, body = self.request('GET', '/nope')

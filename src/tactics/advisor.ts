@@ -5,7 +5,10 @@ import { HttpStatusError, type LoopbackPermission, type TacticsClient, type Tact
 import type { DecisionLogEntry } from './log';
 import { buildRequest, type DecisionRequest } from './state';
 
-/** A squad asks again at the earliest this many sim ticks after its previous request (2 s). */
+/**
+ * A squad asks again at the earliest this many sim ticks after its previous request (2 s). A minimum gap only: with
+ * one request in flight across all squads (R18), a squad may wait longer for its turn.
+ */
 export const REQUEST_PERIOD_TICKS = 120;
 /** An answer to a request sent more than this many sim ticks before `take` is dropped (4 s). */
 export const ANSWER_MAX_AGE_TICKS = 240;
@@ -61,9 +64,11 @@ function vanillaOf(world: World, squad: number): DecisionLogEntry['vanilla'] {
 
 /**
  * Decides when squads ask the decision server and hands ready advice to the game (Task 5). Outside the sim: it reads
- * the world but never changes it. Scheduling is in sim ticks, so a paused game (no `tick`/`take` calls, `world.tick`
- * standing) never stacks requests. Every async continuation checks that its flight (or probe) is still the current
- * one before writing anything, so answers after `enable(false)`, `startLevel` or their own timeout are ignored.
+ * the world but never changes it. At most one request is in flight across all squads (R18): the server decides one at
+ * a time, so parallel requests would only queue there and pass its deadline. Scheduling is in sim ticks, so a paused
+ * game (no `tick`/`take` calls, `world.tick` standing) never stacks requests. Every async continuation checks that its
+ * flight (or probe) is still the current one before writing anything, so answers after `enable(false)`, `startLevel`
+ * or their own timeout are ignored.
  */
 export class TacticsAdvisor {
   status: TacticsStatus = 'off';
@@ -74,7 +79,9 @@ export class TacticsAdvisor {
   private probe = 0;
   /** The health check in flight, if any; aborted by enable() and by a startLevel re-probe. */
   private healthProbe: HealthProbe | undefined;
-  private readonly inFlight = new Map<number, Flight>();
+  /** The one request in flight, for any squad (R18). */
+  private flight: Flight | undefined;
+  /** Sim tick of each squad's latest request in this epoch. */
   private readonly lastSent = new Map<number, number>();
   private readonly ready = new Map<number, Ready>();
   private readonly now: () => number;
@@ -112,16 +119,21 @@ export class TacticsAdvisor {
     }
   }
 
-  /** After a sim step: asks for each squad in a fight that has no request in flight and whose period has passed. */
+  /**
+   * After a sim step, while no request is in flight: asks for one squad in a fight whose period has passed. A squad not
+   * asked in this epoch goes first (lowest id), otherwise the one with the oldest `lastSent` (ties to the lower id).
+   */
   tick(world: World): void {
-    if (!this.enabled || this.status !== 'connected') return;
-    for (const squad of squads(world)) {
-      if (this.inFlight.has(squad)) continue;
-      const last = this.lastSent.get(squad);
-      if (last !== undefined && world.tick - last < REQUEST_PERIOD_TICKS) continue;
+    if (!this.enabled || this.status !== 'connected' || this.flight) return;
+    const last = (squad: number): number => this.lastSent.get(squad) ?? -Infinity;
+    const due = squads(world)
+      .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS)
+      .sort((a, b) => last(a) - last(b) || a - b);
+    for (const squad of due) {
       const request = buildRequest(world, squad);
       if (request.state.members.length === 0) continue;
       this.send(world, squad, request);
+      return;
     }
   }
 
@@ -157,11 +169,11 @@ export class TacticsAdvisor {
       controller,
       timer: undefined,
     };
-    this.inFlight.set(squad, flight);
+    this.flight = flight;
     this.lastSent.set(squad, world.tick);
     flight.timer = this.setTimer(() => {
       // Timeout: free the slot first, so the abort's rejection finds a stale flight and writes nothing.
-      if (this.inFlight.get(squad) === flight) this.drop(flight);
+      if (this.flight === flight) this.drop(flight);
     }, REQUEST_TIMEOUT_MS);
 
     let answer: Promise<unknown>;
@@ -176,10 +188,10 @@ export class TacticsAdvisor {
     );
   }
 
-  /** True while `flight` is still the squad's current request; settles it (slot and timer freed) if so. */
+  /** True while `flight` is still the request in flight; settles it (slot and timer freed) if so. */
   private claim(flight: Flight): boolean {
-    if (!this.enabled || flight.epoch !== this.epoch || this.inFlight.get(flight.squad) !== flight) return false;
-    this.inFlight.delete(flight.squad);
+    if (!this.enabled || flight.epoch !== this.epoch || this.flight !== flight) return false;
+    this.flight = undefined;
     this.clearTimer(flight.timer);
     return true;
   }
@@ -195,24 +207,20 @@ export class TacticsAdvisor {
     if (!this.claim(flight)) return;
     if (err instanceof HttpStatusError || flight.controller.signal.aborted) return;
     if (err instanceof Error && err.name === 'AbortError') return;
-    // A network failure: the server is gone. Stop asking until the next level or enable(true) (P3).
+    // A network failure: the server is gone. Stop asking until the next level or enable(true) (P3). The claim above
+    // has freed the only slot, so there is nothing else to abort.
     this.status = 'noServer';
-    this.abortAll();
   }
 
-  /** Frees the squad's slot, stops its timer and aborts its fetch. */
+  /** Frees the slot, stops the flight's timer and aborts its fetch. */
   private drop(flight: Flight): void {
-    this.inFlight.delete(flight.squad);
+    this.flight = undefined;
     this.clearTimer(flight.timer);
     flight.controller.abort();
   }
 
-  private abortAll(): void {
-    for (const f of [...this.inFlight.values()]) this.drop(f);
-  }
-
   private reset(): void {
-    this.abortAll();
+    if (this.flight) this.drop(this.flight);
     this.ready.clear();
     this.lastSent.clear();
   }

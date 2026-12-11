@@ -77,6 +77,12 @@ function fakeTimers() {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
+/** The squad a call asks for: TEST_LEVEL's squads are lone guards, found by the member's tile at send time. */
+function squadAsked(w: World, c: Call): number {
+  const [x, y] = c.req.state.members[0]!.tile;
+  return w.enemies.find((e) => Math.abs(e.pos.x - x) <= 0.05 && Math.abs(e.pos.y - y) <= 0.05)!.id;
+}
+
 const answer = (hold = 1) => ({
   answers: {
     order: { probabilities: { hold, push: 1 - hold } },
@@ -93,6 +99,17 @@ async function connected(log?: (e: DecisionLogEntry) => void, now?: () => number
   a.startLevel(1);
   expect(a.status).toBe('connected');
   return { a, ...fake, timers };
+}
+
+/** Ticks at the current world tick until no squad asks any more, answering each request before the next tick. */
+async function askAll(a: TacticsAdvisor, calls: Call[], w: World): Promise<void> {
+  for (;;) {
+    const n = calls.length;
+    a.tick(w);
+    if (calls.length === n) return;
+    calls[n]!.resolve(answer());
+    await flush();
+  }
 }
 
 describe('TacticsAdvisor (Task 5)', () => {
@@ -129,36 +146,104 @@ describe('TacticsAdvisor (Task 5)', () => {
     expect(slow.calls.length).toBe(0);
   });
 
-  it('one request in flight per squad', async () => {
+  it('one request in flight across all squads (R18)', async () => {
     const { a, calls } = await connected();
     const w = world();
     a.tick(w);
-    expect(calls.length).toBe(3);
+    expect(calls.length).toBe(1); // three squads in a fight, one request
     expect(calls.every((c) => c.req.state.members.length === 1)).toBe(true);
+    expect(squadAsked(w, calls[0]!)).toBe(0);
 
-    w.tick = 200; // past the period: only the requests in flight hold the squads back
+    w.tick = 200; // past the period: only the request in flight holds the other squads back
     a.tick(w);
-    expect(calls.length).toBe(3);
+    expect(calls.length).toBe(1);
 
-    calls[1]!.resolve(answer());
+    calls[0]!.resolve(answer());
     await flush();
     w.tick = 201;
     a.tick(w);
-    expect(calls.length).toBe(4); // only squad 1 asks again
-    expect(a.take(w).map((s) => s.squad)).toEqual([1]);
+    expect(calls.length).toBe(2); // the answer frees the slot: the next squad asks
+    expect(squadAsked(w, calls[1]!)).toBe(1);
+    expect(a.take(w).map((s) => s.squad)).toEqual([0]);
+  });
+
+  it('picks never-asked squads first in id order, then the oldest lastSent, ties to the lower id (R18)', async () => {
+    const { a, calls } = await connected();
+    const w = world();
+    const ask = async (tick: number): Promise<number | undefined> => {
+      w.tick = tick;
+      const n = calls.length;
+      a.tick(w);
+      if (calls.length === n) return undefined;
+      expect(calls.length).toBe(n + 1);
+      calls[n]!.resolve(answer());
+      await flush();
+      return squadAsked(w, calls[n]!);
+    };
+    w.enemies[2]!.state = 'stand'; // squad 2 joins the fight later
+    expect(await ask(0)).toBe(0);
+    expect(await ask(0)).toBe(1);
+    expect(await ask(0)).toBeUndefined();
+    expect(await ask(119)).toBeUndefined();
+    expect(await ask(120)).toBe(0); // squads 0 and 1 both last asked at 0: the lower id
+    w.enemies[2]!.state = 'chase';
+    expect(await ask(200)).toBe(2); // never asked in this epoch: before squad 1, waiting since tick 0
+    expect(await ask(210)).toBe(1);
+    expect(await ask(340)).toBe(0); // lastSent 120
+    expect(await ask(340)).toBe(2); // lastSent 200, before squad 1 (210) despite the higher id
+    expect(await ask(340)).toBe(1);
+    expect(await ask(340)).toBeUndefined();
+  });
+
+  it('the per-squad period holds with a free slot and a single squad (R18)', async () => {
+    const { a, calls } = await connected();
+    const w = world();
+    w.enemies[1]!.state = 'stand';
+    w.enemies[2]!.state = 'stand';
+    a.tick(w);
+    expect(calls.length).toBe(1);
+    calls[0]!.resolve(answer());
+    await flush();
+    for (let t = 0; t < 120; t++) {
+      w.tick = t;
+      a.tick(w);
+    }
+    expect(calls.length).toBe(1);
+    w.tick = 120;
+    a.tick(w);
+    expect(calls.length).toBe(2);
+    expect(squadAsked(w, calls[1]!)).toBe(0);
+  });
+
+  it('a timeout or an HTTP error frees the global slot and another squad goes next (R18)', async () => {
+    const { a, calls, timers } = await connected();
+    const w = world();
+    a.tick(w);
+    expect(calls.length).toBe(1);
+    timers.fireAll(); // squad 0 times out
+    expect(calls[0]!.signal.aborted).toBe(true);
+    a.tick(w);
+    expect(calls.length).toBe(2);
+    expect(squadAsked(w, calls[1]!)).toBe(1);
+    calls[0]!.reject(new DOMException('aborted', 'AbortError')); // the stale rejection writes nothing
+    calls[1]!.reject(new HttpStatusError(503));
+    await flush();
+    expect(a.status).toBe('connected');
+    a.tick(w);
+    expect(calls.length).toBe(3);
+    expect(squadAsked(w, calls[2]!)).toBe(2);
   });
 
   it('respects the 120-tick period', async () => {
     const { a, calls } = await connected();
     const w = world();
-    a.tick(w);
-    for (const c of calls) c.resolve(answer());
-    await flush();
+    await askAll(a, calls, w);
+    expect(calls.length).toBe(3);
     w.tick = 119;
     a.tick(w);
     expect(calls.length).toBe(3);
     w.tick = 120;
-    a.tick(w);
+    await askAll(a, calls, w);
     expect(calls.length).toBe(6);
   });
 
@@ -166,9 +251,7 @@ describe('TacticsAdvisor (Task 5)', () => {
     const w = world();
     {
       const { a, calls } = await connected();
-      a.tick(w);
-      for (const c of calls) c.resolve(answer());
-      await flush();
+      await askAll(a, calls, w);
       w.tick = 240;
       expect(a.take(w).map((s) => s.squad)).toEqual([0, 1, 2]);
       expect(a.take(w)).toEqual([]); // taken once
@@ -176,9 +259,7 @@ describe('TacticsAdvisor (Task 5)', () => {
     {
       w.tick = 0;
       const { a, calls } = await connected();
-      a.tick(w);
-      for (const c of calls) c.resolve(answer());
-      await flush();
+      await askAll(a, calls, w);
       w.tick = 241;
       expect(a.take(w)).toEqual([]);
       w.tick = 240; // never comes back once dropped
@@ -191,31 +272,38 @@ describe('TacticsAdvisor (Task 5)', () => {
     const w = world();
     w.tick = 1000;
     a.tick(w);
-    expect(calls.length).toBe(3);
-
-    // Paused: no tick or take calls and world.tick stands still. Squad 0 answers, squad 1 times out (wall time runs
-    // on), squad 2 stays in flight.
+    expect(calls.length).toBe(1);
     calls[0]!.resolve(answer(0.25));
     await flush();
+    a.tick(w);
+    expect(calls.length).toBe(2); // squad 1, still in flight when the game pauses
+
+    // Paused: no tick or take calls and world.tick stands still. Squad 1 times out (wall time runs on).
     const late1 = calls[1]!;
+    expect(timers.count()).toBe(1); // squad 0's timer was cleared on its answer
     timers.fireAll();
     expect(late1.signal.aborted).toBe(true);
-    expect(calls[2]!.signal.aborted).toBe(true); // squad 2's timer fired too (squad 0's was cleared on its answer)
     late1.resolve(answer()); // too late, after its own timeout
     await flush();
     expect(a.status).toBe('connected');
 
-    // Resume a few ticks later: nothing new is sent before 120 ticks after the last send.
+    // Resume a few ticks later: only the squad never asked goes; the others wait 120 ticks after their own send.
     w.tick = 1005;
     a.tick(w);
     expect(calls.length).toBe(3);
+    expect(squadAsked(w, calls[2]!)).toBe(2);
     const got = a.take(w);
     expect(got.map((s) => s.squad)).toEqual([0]);
     expect(got[0]!.order.hold).toBe(0.25);
+    calls[2]!.resolve(answer());
+    await flush();
 
+    w.tick = 1119;
+    a.tick(w);
+    expect(calls.length).toBe(3);
     w.tick = 1120;
     a.tick(w);
-    expect(calls.length).toBe(6);
+    expect(calls.length).toBe(4);
   });
 
   it('a request still in flight after the pause is answered once, without a second request', async () => {
@@ -225,10 +313,10 @@ describe('TacticsAdvisor (Task 5)', () => {
     // Long pause, world time stands; the answer arrives before the timeout. Resume much later in wall time only.
     w.tick = 130;
     a.tick(w);
-    expect(calls.length).toBe(3); // still in flight: no second request even past the period
-    calls[2]!.resolve(answer());
+    expect(calls.length).toBe(1); // still in flight: no second request even past the period
+    calls[0]!.resolve(answer());
     await flush();
-    expect(a.take(w).map((s) => s.squad)).toEqual([2]);
+    expect(a.take(w).map((s) => s.squad)).toEqual([0]);
   });
 
   it('a network error stops requests until the next level', async () => {
@@ -238,16 +326,13 @@ describe('TacticsAdvisor (Task 5)', () => {
     calls[0]!.reject(new TypeError('Failed to fetch'));
     await flush();
     expect(a.status).toBe('noServer');
-    expect(calls[1]!.signal.aborted).toBe(true); // the rest is dropped too
-    calls[1]!.resolve(answer());
-    await flush();
     expect(a.take(w)).toEqual([]);
 
     for (let t = 120; t < 1200; t += 120) {
       w.tick = t;
       a.tick(w);
     }
-    expect(calls.length).toBe(3);
+    expect(calls.length).toBe(1);
     expect(healthCalls()).toBe(1);
 
     a.startLevel(2); // one re-probe
@@ -256,7 +341,7 @@ describe('TacticsAdvisor (Task 5)', () => {
     expect(a.status).toBe('connected');
     w.tick = 0;
     a.tick(w);
-    expect(calls.length).toBe(6);
+    expect(calls.length).toBe(2);
 
     a.startLevel(3); // connected: no probe
     expect(healthCalls()).toBe(2);
@@ -269,10 +354,10 @@ describe('TacticsAdvisor (Task 5)', () => {
     a.tick(w);
     calls[0]!.resolve(answer());
     await flush();
+    a.tick(w); // squad 1, in flight at the level change
     a.startLevel(2); // ready answer of epoch 1 is cleared
     expect(calls[1]!.signal.aborted).toBe(true);
     calls[1]!.resolve(answer());
-    calls[2]!.reject(new TypeError('Failed to fetch')); // an old failure changes no status either
     await flush();
     expect(a.status).toBe('connected');
     expect(a.take(w)).toEqual([]);
@@ -280,7 +365,15 @@ describe('TacticsAdvisor (Task 5)', () => {
 
     // The period restarts with the level: the new epoch asks at once.
     a.tick(w);
-    expect(calls.length).toBe(6);
+    expect(calls.length).toBe(3);
+    expect(squadAsked(w, calls[2]!)).toBe(0);
+    a.startLevel(3);
+    expect(calls[2]!.signal.aborted).toBe(true);
+    calls[2]!.reject(new TypeError('Failed to fetch')); // an old failure changes no status either
+    await flush();
+    expect(a.status).toBe('connected');
+    a.tick(w);
+    expect(calls.length).toBe(4);
   });
 
   it('a timeout aborts the request and frees the slot without a status change', async () => {
@@ -288,8 +381,8 @@ describe('TacticsAdvisor (Task 5)', () => {
     const w = world();
     const before = timers.delays().length;
     a.tick(w);
-    expect(timers.count()).toBe(3);
-    expect(timers.delays().slice(before)).toEqual([REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS]);
+    expect(timers.count()).toBe(1);
+    expect(timers.delays().slice(before)).toEqual([REQUEST_TIMEOUT_MS]);
     expect(REQUEST_TIMEOUT_MS).toBe(3000);
     timers.fireAll();
     expect(calls.every((c) => c.signal.aborted)).toBe(true);
@@ -298,7 +391,7 @@ describe('TacticsAdvisor (Task 5)', () => {
     expect(a.status).toBe('connected');
     w.tick = 120;
     a.tick(w);
-    expect(calls.length).toBe(6);
+    expect(calls.length).toBe(2);
   });
 
   it('switching off mid-flight ignores the late answer', async () => {
@@ -308,11 +401,26 @@ describe('TacticsAdvisor (Task 5)', () => {
     a.tick(w);
     calls[0]!.resolve(answer());
     await flush();
+    a.tick(w); // squad 1, in flight when switched off
     a.enable(false);
     expect(a.status).toBe('off');
     expect(calls[1]!.signal.aborted).toBe(true);
     expect(timers.count()).toBe(0);
     calls[1]!.resolve(answer());
+    await flush();
+    expect(a.status).toBe('off');
+    expect(a.take(w)).toEqual([]);
+    expect(entries).toEqual([]);
+
+    // A late network failure after switching off changes no status either.
+    a.enable(true);
+    await flush();
+    a.startLevel(1);
+    expect(a.status).toBe('connected');
+    a.tick(w);
+    expect(calls.length).toBe(3);
+    a.enable(false);
+    expect(calls[2]!.signal.aborted).toBe(true);
     calls[2]!.reject(new TypeError('Failed to fetch'));
     await flush();
     expect(a.status).toBe('off');
@@ -325,14 +433,19 @@ describe('TacticsAdvisor (Task 5)', () => {
     const w = world();
     a.tick(w);
     calls[0]!.reject(new HttpStatusError(500));
+    await flush();
+    a.tick(w);
     calls[1]!.resolve({ nonsense: true });
+    await flush();
+    a.tick(w);
     calls[2]!.resolve(answer());
     await flush();
+    expect(calls.length).toBe(3);
     expect(a.status).toBe('connected');
     expect(a.take(w).map((s) => s.squad)).toEqual([2]);
     w.tick = 120;
     a.tick(w);
-    expect(calls.length).toBe(6);
+    expect(calls.length).toBe(4);
   });
 
   it('logs each answer handed to the game once, with the vanilla intent at send time', async () => {
@@ -347,10 +460,15 @@ describe('TacticsAdvisor (Task 5)', () => {
     ];
     w.tick = 10;
     a.tick(w);
+    calls[0]!.reject(new HttpStatusError(500)); // squad 0 gets no answer, so nothing to log
+    await flush();
+    a.tick(w); // squad 1
     g1.state = 'search'; // changes after the send are not what the log shows
     g1.path = [];
     clock = 1042;
     calls[1]!.resolve(answer(0.6));
+    await flush();
+    a.tick(w); // squad 2
     calls[2]!.resolve(answer());
     await flush();
     expect(entries).toEqual([]); // logged when taken, not when the answer arrives
