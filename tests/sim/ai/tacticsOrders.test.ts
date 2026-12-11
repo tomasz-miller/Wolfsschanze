@@ -270,7 +270,10 @@ describe('tactical orders in the FSM (Task 3a)', () => {
     expect('order' in g).toBe(false);
   });
 
-  it('flank and ambush are ignored and kept until Task 3b', () => {
+  // Replaced in Task 3b: until then flank and ambush were ignored and kept. Now a flank walks to its own spot (no
+  // longer the vanilla chase) and an ambush with no door in the hall is dropped at once (vanilla). Details in
+  // tacticsFlankAmbush.test.ts.
+  it('flank and ambush are carried out from Task 3b', () => {
     const make = (): World => {
       const w = mk(POCKET_HALL, [guard(2.5, 2.5)], { x: 13.5, y: 2.5 });
       fight(w, w.enemies[0]!);
@@ -278,15 +281,20 @@ describe('tactical orders in the FSM (Task 3a)', () => {
     };
     const plain = make();
     run(plain, 400);
-    for (const kind of ['flank', 'ambush'] as const) {
-      const w = make();
-      const g = w.enemies[0]!;
-      give(g, kind, 2);
-      run(w, 400);
-      expect(g.order?.kind, kind).toBe(kind);
-      expect(g.pos, kind).toEqual(plain.enemies[0]!.pos);
-      expect(g.state, kind).toBe(plain.enemies[0]!.state);
-    }
+    const flank = make();
+    const f = flank.enemies[0]!;
+    give(f, 'flank', 2);
+    run(flank, 400);
+    expect(f.order?.kind).toBe('flank');
+    expect(f.order?.target).toBeDefined();
+    expect(f.pos).not.toEqual(plain.enemies[0]!.pos);
+    const ambush = make();
+    const a = ambush.enemies[0]!;
+    give(a, 'ambush', 2);
+    run(ambush, 400);
+    expect(a.order).toBeUndefined();
+    expect(a.pos).toEqual(plain.enemies[0]!.pos);
+    expect(a.state).toBe(plain.enemies[0]!.state);
   });
 
   it('hold leaves vanilla behaviour', () => {

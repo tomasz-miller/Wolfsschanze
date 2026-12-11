@@ -158,3 +158,11 @@ export const ORDER_TTL = 6;
  * CHASE_HOLD_DIST × AGGR_HOLD[aggression], a `fallBack` that chases at the cautious one (Task 3a).
  */
 export const AGGR_HOLD = [1.6, 1, 0.6] as const;
+/** A `flank` spot lies this many tiles (tile centres, inclusive) from the centre of the `lastSeen` tile (Task 3b). */
+export const FLANK_DIST = [2, 5] as const;
+/** The flank reachability flood stays within FLANK_DIST[1] of lastSeen, or the enemy's distance, plus this margin. */
+export const FLANK_FLOOD_MARGIN = 2;
+/** An `ambush` uses an unlocked door at most this many 4-neighbour steps from the enemy's tile (Task 3b). */
+export const AMBUSH_DOOR_STEPS = 8;
+/** An ambusher waits this many tiles from its door along the door's axis (1 when that tile is taken). */
+export const AMBUSH_WAIT_DIST = 2;

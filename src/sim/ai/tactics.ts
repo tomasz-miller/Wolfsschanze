@@ -1,8 +1,18 @@
 import { DT } from '../../core/fixedStep';
 import type { Vec2 } from '../../core/math';
-import { AGGR_HOLD, CHASE_HOLD_DIST, ORDER_TTL } from '../tuning';
-import type { Aggression, Enemy, OrderId, SquadAdvice, World } from '../types';
+import { flood } from '../flood';
+import {
+  AGGR_HOLD,
+  AMBUSH_DOOR_STEPS,
+  AMBUSH_WAIT_DIST,
+  CHASE_HOLD_DIST,
+  FLANK_DIST,
+  FLANK_FLOOD_MARGIN,
+  ORDER_TTL,
+} from '../tuning';
+import type { Aggression, Door, Enemy, OrderId, SquadAdvice, World } from '../types';
 import { isWalkable } from './pathfind';
+import { lineOfSight } from './perception';
 import { FIGHTING_STATES } from './state';
 
 export type { ActiveOrder, Aggression, OrderId, SquadAdvice } from '../types';
@@ -82,14 +92,20 @@ export function expireOrder(world: World, e: Enemy): void {
 
 /**
  * Distance at which a chasing guard or soldier holds (Task 3a): `push` scales CHASE_HOLD_DIST by
- * AGGR_HOLD[aggression], `fallBack` holds at the cautious distance. No order, `raiseAlarm` (until it is resolved) and,
- * until Task 3b carries them out, `flank` and `ambush` keep CHASE_HOLD_DIST.
+ * AGGR_HOLD[aggression], `fallBack` holds at the cautious distance. No order, `raiseAlarm` (until it is resolved),
+ * `flank` and `ambush` keep CHASE_HOLD_DIST (Task 3b: they walk to their target before the hold check).
  */
 export function chaseHoldDist(e: Enemy): number {
   const o = e.order;
   if (o?.kind === 'push') return CHASE_HOLD_DIST * AGGR_HOLD[o.aggression];
   if (o?.kind === 'fallBack') return CHASE_HOLD_DIST * AGGR_HOLD[0];
   return CHASE_HOLD_DIST;
+}
+
+/** `e`'s alert partner, if it has one and it is alive. */
+function livingPartner(world: World, e: Enemy): Enemy | undefined {
+  const partner = e.partner === undefined ? undefined : world.enemies.find((x) => x.id === e.partner);
+  return partner && partner.state !== 'dead' ? partner : undefined;
 }
 
 /** 4-neighbour offsets in the order east, south, west, north (ties go to the first, as in the FSM's chaseGoal). */
@@ -106,8 +122,8 @@ const SIDES: readonly (readonly [number, number])[] = [
  * Pure geometry, no rng: the result is stored once in `order.target`.
  */
 export function fallBackTarget(world: World, e: Enemy): Vec2 {
-  const partner = e.partner === undefined ? undefined : world.enemies.find((x) => x.id === e.partner);
-  if (partner && partner.state !== 'dead') {
+  const partner = livingPartner(world, e);
+  if (partner) {
     const tx = Math.floor(partner.pos.x);
     const ty = Math.floor(partner.pos.y);
     let best: Vec2 | undefined;
@@ -126,4 +142,114 @@ export function fallBackTarget(world: World, e: Enemy): Vec2 {
     if (best) return best;
   }
   return { x: Math.floor(e.home.pos.x) + 0.5, y: Math.floor(e.home.pos.y) + 0.5 };
+}
+
+/** Two flank angles closer than this count as a tie (row-major order then decides). */
+const ANGLE_EPS = 1e-9;
+
+/**
+ * Where a `flank` leads (Task 3b, R6): the centre of a tile `e` can reach (4-neighbour flood over walkable tiles, as A*
+ * treats them, kept within FLANK_DIST[1] of the lastSeen tile's centre, or `e`'s own distance from it if larger, plus
+ * FLANK_FLOOD_MARGIN) that is empty floor (no door), not the player's tile, FLANK_DIST from the centre `c` of the
+ * `lastSeen` tile and in line of sight of `c`. Of these the one with the largest angle between (tile - c) and
+ * (living partner - c), or (`e` - c) without one, so the pair closes in from two sides; ties go row-major. Undefined
+ * without a candidate. Pure geometry, no rng: the result is stored once in `order.target`.
+ */
+export function flankTarget(world: World, e: Enemy, lastSeen: Vec2): Vec2 | undefined {
+  const { width, height } = world.grid;
+  const lx = Math.floor(lastSeen.x);
+  const ly = Math.floor(lastSeen.y);
+  const c = { x: lx + 0.5, y: ly + 0.5 };
+  const ref = livingPartner(world, e)?.pos ?? e.pos;
+  const rx = ref.x - c.x;
+  const ry = ref.y - c.y;
+  const [near, far] = FLANK_DIST;
+  const radius = Math.max(far, Math.hypot(e.pos.x - c.x, e.pos.y - c.y)) + FLANK_FLOOD_MARGIN;
+  const reach = flood(
+    world,
+    e.pos,
+    width * height,
+    (x, y) => Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y) <= radius && isWalkable(world, x, y),
+  );
+  const px = Math.floor(world.player.pos.x);
+  const py = Math.floor(world.player.pos.y);
+  let best: Vec2 | undefined;
+  let bestAngle = -Infinity;
+  for (let y = Math.max(0, ly - far); y <= Math.min(height - 1, ly + far); y++) {
+    for (let x = Math.max(0, lx - far); x <= Math.min(width - 1, lx + far); x++) {
+      if (reach[y * width + x]! < 0 || world.grid.tile(x, y) !== 'empty' || (x === px && y === py)) continue;
+      const t = { x: x + 0.5, y: y + 0.5 };
+      const tx = t.x - c.x;
+      const ty = t.y - c.y;
+      const d = Math.hypot(tx, ty);
+      if (d < near || d > far || !lineOfSight(world, t, c)) continue;
+      const angle = Math.atan2(Math.abs(tx * ry - ty * rx), tx * rx + ty * ry);
+      if (angle > bestAngle + ANGLE_EPS) {
+        best = t;
+        bestAngle = angle;
+      }
+    }
+  }
+  return best;
+}
+
+/** True if the player or a living enemy other than `e` stands on the tile. */
+function taken(world: World, e: Enemy, x: number, y: number): boolean {
+  const on = (p: Vec2): boolean => Math.floor(p.x) === x && Math.floor(p.y) === y;
+  return on(world.player.pos) || world.enemies.some((o) => o !== e && o.state !== 'dead' && on(o.pos));
+}
+
+/**
+ * Where an `ambush` waits (Task 3b, R6). The door: an unlocked one (`lock` 'none', no key needed) within
+ * AMBUSH_DOOR_STEPS 4-neighbour steps of `e` over walkable tiles, the nearest to the lastSeen tile by the same flood
+ * (no lastSeen: to `e`), ties row-major. The spot: on `e`'s side of the door (the side whose neighbour `e` reaches
+ * without crossing the door, the nearer one if both, ties row-major), AMBUSH_WAIT_DIST tiles from the door along its
+ * axis (passage along x when its N and S neighbours are not empty, as the renderer and the knife draw it), or 1 tile
+ * when that one is not walkable empty floor or taken by another living actor. Returns the spot's and the door tile's
+ * centres, or undefined without a door or a walkable spot. Pure geometry, no rng.
+ */
+export function ambushSpot(world: World, e: Enemy): { target: Vec2; face: Vec2 } | undefined {
+  const { width } = world.grid;
+  const walk = (x: number, y: number): boolean => isWalkable(world, x, y);
+  const near = flood(world, e.pos, AMBUSH_DOOR_STEPS, walk);
+  let seen: Int16Array | undefined;
+  let door: Door | undefined;
+  let doorSteps = Infinity;
+  const doors = [...world.doors].sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const d of doors) {
+    if (d.lock !== 'none' || near[d.y * width + d.x]! < 0) continue;
+    seen ??= flood(world, e.lastSeen ?? e.pos, width * world.grid.height, walk);
+    const s = seen[d.y * width + d.x]!;
+    const steps = s < 0 ? Infinity : s;
+    if (door === undefined || steps < doorSteps) {
+      door = d;
+      doorSteps = steps;
+    }
+  }
+  if (!door) return undefined;
+  const { x: dx, y: dy } = door;
+  const alongX = world.grid.tile(dx, dy - 1) !== 'empty' && world.grid.tile(dx, dy + 1) !== 'empty';
+  const [ax, ay] = alongX ? [1, 0] : [0, 1];
+  const mine = flood(world, e.pos, AMBUSH_DOOR_STEPS, (x, y) => !(x === dx && y === dy) && walk(x, y));
+  const at = (x: number, y: number): number =>
+    x < 0 || y < 0 || x >= width || y >= world.grid.height ? -1 : mine[y * width + x]!;
+  let side = 0;
+  let sideSteps = Infinity;
+  for (const s of [-1, 1]) {
+    const v = at(dx + s * ax, dy + s * ay);
+    if (v >= 0 && v < sideSteps) {
+      side = s;
+      sideSteps = v;
+    }
+  }
+  if (side === 0) return undefined;
+  const floor = (x: number, y: number): boolean => world.grid.tile(x, y) === 'empty' && walk(x, y);
+  const fx = dx + side * ax * AMBUSH_WAIT_DIST;
+  const fy = dy + side * ay * AMBUSH_WAIT_DIST;
+  const nx = dx + side * ax;
+  const ny = dy + side * ay;
+  const face = { x: dx + 0.5, y: dy + 0.5 };
+  if (floor(fx, fy) && !taken(world, e, fx, fy)) return { target: { x: fx + 0.5, y: fy + 0.5 }, face };
+  if (floor(nx, ny)) return { target: { x: nx + 0.5, y: ny + 0.5 }, face };
+  return undefined;
 }

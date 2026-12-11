@@ -42,6 +42,8 @@ export interface ActiveOrder {
   aggression: Aggression;
   /** Computed by the FSM (Task 3); unset until then. */
   target?: Vec2;
+  /** Where an `ambush` faces once at its target: the centre of its door tile (Task 3b). */
+  face?: Vec2;
   /** World tick at which the order expires. */
   until: number;
 }
