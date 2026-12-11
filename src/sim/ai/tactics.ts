@@ -186,10 +186,11 @@ const ANGLE_EPS = 1e-9;
 /**
  * Where a `flank` leads (Task 3b, R6): the centre of a tile `e` can reach (4-neighbour flood over walkable tiles, as A*
  * treats them, kept within FLANK_DIST[1] of the lastSeen tile's centre, or `e`'s own distance from it if larger, plus
- * FLANK_FLOOD_MARGIN) that is empty floor (no door), not the player's tile, FLANK_DIST from the centre `c` of the
+ * FLANK_FLOOD_MARGIN) that is empty floor (no door), not the lastSeen tile, FLANK_DIST from the centre `c` of the
  * `lastSeen` tile and in line of sight of `c`. Of these the one with the largest angle between (tile - c) and
  * (living partner - c), or (`e` - c) without one, so the pair closes in from two sides; ties go row-major. Undefined
- * without a candidate. Pure geometry, no rng: the result is stored once in `order.target`.
+ * without a candidate. Pure geometry, no rng: the result is stored once in `order.target`. It uses only what the
+ * enemies know (`lastSeen`, the partner), never the player's true position.
  */
 export function flankTarget(world: World, e: Enemy, lastSeen: Vec2): Vec2 | undefined {
   const { width, height } = world.grid;
@@ -207,13 +208,11 @@ export function flankTarget(world: World, e: Enemy, lastSeen: Vec2): Vec2 | unde
     width * height,
     (x, y) => Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y) <= radius && isWalkable(world, x, y),
   );
-  const px = Math.floor(world.player.pos.x);
-  const py = Math.floor(world.player.pos.y);
   let best: Vec2 | undefined;
   let bestAngle = -Infinity;
   for (let y = Math.max(0, ly - far); y <= Math.min(height - 1, ly + far); y++) {
     for (let x = Math.max(0, lx - far); x <= Math.min(width - 1, lx + far); x++) {
-      if (reach[y * width + x]! < 0 || world.grid.tile(x, y) !== 'empty' || (x === px && y === py)) continue;
+      if (reach[y * width + x]! < 0 || world.grid.tile(x, y) !== 'empty' || (x === lx && y === ly)) continue;
       const t = { x: x + 0.5, y: y + 0.5 };
       const tx = t.x - c.x;
       const ty = t.y - c.y;
@@ -229,10 +228,17 @@ export function flankTarget(world: World, e: Enemy, lastSeen: Vec2): Vec2 | unde
   return best;
 }
 
-/** True if the player or a living enemy other than `e` stands on the tile. */
+/**
+ * True if the tile is where `e` last saw the player, where a living enemy other than `e` stands, or the target of the
+ * living partner's order (so a pair never heads for one tile). Never the player's true position: only what `e` knows.
+ */
 function taken(world: World, e: Enemy, x: number, y: number): boolean {
-  const on = (p: Vec2): boolean => Math.floor(p.x) === x && Math.floor(p.y) === y;
-  return on(world.player.pos) || world.enemies.some((o) => o !== e && o.state !== 'dead' && on(o.pos));
+  const on = (p: Vec2 | undefined): boolean => p !== undefined && Math.floor(p.x) === x && Math.floor(p.y) === y;
+  return (
+    on(e.lastSeen) ||
+    on(livingPartner(world, e)?.order?.target) ||
+    world.enemies.some((o) => o !== e && o.state !== 'dead' && on(o.pos))
+  );
 }
 
 /**
@@ -241,8 +247,9 @@ function taken(world: World, e: Enemy, x: number, y: number): boolean {
  * (no lastSeen: to `e`), ties row-major. The spot: on `e`'s side of the door (the side whose neighbour `e` reaches
  * without crossing the door, the nearer one if both, ties row-major), AMBUSH_WAIT_DIST tiles from the door along its
  * axis (passage along x when its N and S neighbours are not empty, as the renderer and the knife draw it), or 1 tile
- * when that one is not walkable empty floor or taken by another living actor. Returns the spot's and the door tile's
- * centres, or undefined without a door or a walkable spot. Pure geometry, no rng.
+ * when that one is not walkable empty floor or is taken (see taken: `lastSeen`, another living enemy, the partner's
+ * target). The 1-tile spot is used unless it is the partner's target. Returns the spot's and the door tile's centres,
+ * or undefined without a door or a walkable spot. Pure geometry, no rng.
  */
 export function ambushSpot(world: World, e: Enemy): { target: Vec2; face: Vec2 } | undefined {
   const { width } = world.grid;
@@ -286,6 +293,8 @@ export function ambushSpot(world: World, e: Enemy): { target: Vec2; face: Vec2 }
   const ny = dy + side * ay;
   const face = { x: dx + 0.5, y: dy + 0.5 };
   if (floor(fx, fy) && !taken(world, e, fx, fy)) return { target: { x: fx + 0.5, y: fy + 0.5 }, face };
-  if (floor(nx, ny)) return { target: { x: nx + 0.5, y: ny + 0.5 }, face };
+  const partnerTarget = livingPartner(world, e)?.order?.target;
+  const partners = partnerTarget !== undefined && Math.floor(partnerTarget.x) === nx && Math.floor(partnerTarget.y) === ny;
+  if (floor(nx, ny) && !partners) return { target: { x: nx + 0.5, y: ny + 0.5 }, face };
   return undefined;
 }

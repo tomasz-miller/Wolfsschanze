@@ -4,7 +4,9 @@ import type { Vec2 } from '../../../src/core/math';
 import { parseLevel } from '../../../src/level/parse';
 import type { LevelObject } from '../../../src/level/types';
 import { damageEnemy } from '../../../src/sim/ai/combat';
+import { canSee } from '../../../src/sim/ai/perception';
 import { setState, startChase } from '../../../src/sim/ai/state';
+import { ambushSpot, flankTarget } from '../../../src/sim/ai/tactics';
 import type { ActiveOrder, Aggression, Enemy, OrderId, World } from '../../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step } from '../../../src/sim/world';
 
@@ -260,5 +262,82 @@ describe('flank and ambush orders in the FSM (Task 3b)', () => {
       run(ordered, 60);
       expect(g.pos, kind).toEqual(plain.enemies[0]!.pos);
     }
+  });
+});
+
+describe('ambush and flank targets (final review)', () => {
+  it('pair members ambushing the same door wait on different tiles', () => {
+    const w = mk(DOORS, [guard(2.5, 5.5, 'W'), guard(2.5, 4.5, 'W')], { x: 1.5, y: 10.5 });
+    const [a, b] = [w.enemies[0]!, w.enemies[1]!];
+    pair(a, b);
+    for (const g of [a, b]) {
+      fight(g, { x: 9.5, y: 5.5 });
+      give(g, 'ambush');
+    }
+    run(w, 1);
+    expect(a.order?.target).toEqual({ x: 4.5, y: 5.5 });
+    expect(b.order?.target).toEqual({ x: 5.5, y: 5.5 });
+    run(w, 300);
+    expect(tileOf(a.pos)).toEqual([4, 5]);
+    expect(tileOf(b.pos)).toEqual([5, 5]);
+  });
+
+  // A horizontal wall at y 4 with an unlocked door at (3,4) and a gap at (6,4), so both sides of the door can be
+  // reached without crossing it; pocket at (1,9).
+  const WALL_DOOR = [
+    '############',
+    '#..........#',
+    '#..........#',
+    '#..........#',
+    '###D##.#####',
+    '#..........#',
+    '#..........#',
+    '#..........#',
+    '############',
+    '#.##########',
+    '############',
+  ];
+
+  it('ambush at a door in a horizontal wall waits along y, on the side the enemy reaches first', () => {
+    // North of the door: its north neighbour is 3 steps away, the south one 7 (through the gap).
+    const n = mk(WALL_DOOR, [guard(5.5, 2.5, 'W')], { x: 1.5, y: 9.5 });
+    const g = n.enemies[0]!;
+    fight(g, { x: 5.5, y: 6.5 });
+    give(g, 'ambush');
+    run(n, 300);
+    expect(g.order?.target).toEqual({ x: 3.5, y: 2.5 });
+    expect(g.order?.face).toEqual({ x: 3.5, y: 4.5 });
+    expect(tileOf(g.pos)).toEqual([3, 2]);
+    expect(facing(g, { x: 3.5, y: 4.5 })).toBeLessThan(1e-9);
+    // South of it: the south side, 2 tiles down.
+    const s = mk(WALL_DOOR, [guard(5.5, 6.5, 'W')], { x: 1.5, y: 9.5 });
+    const h = s.enemies[0]!;
+    fight(h, { x: 5.5, y: 1.5 });
+    give(h, 'ambush');
+    run(s, 300);
+    expect(h.order?.target).toEqual({ x: 3.5, y: 6.5 });
+    expect(tileOf(h.pos)).toEqual([3, 6]);
+  });
+
+  it('a flank or ambush target does not depend on where the unseen player truly is', () => {
+    // Flank: the spot east of lastSeen, with the player in the pocket or (unseen) standing on that very tile.
+    const flankWith = (player: Vec2): Vec2 | undefined => {
+      const w = mk(ROOM, [guard(2.5, 5.5, 'W')], player);
+      const g = w.enemies[0]!;
+      expect(canSee(w, g)).toBe(false);
+      return flankTarget(w, g, { x: 7.5, y: 5.5 });
+    };
+    expect(flankWith({ x: 1.5, y: 11.5 })).toEqual({ x: 9.5, y: 5.5 });
+    expect(flankWith({ x: 9.5, y: 5.5 })).toEqual({ x: 9.5, y: 5.5 });
+    // Ambush: the 2-tile spot by the lower door, with the player in the pocket or (unseen) standing on it.
+    const ambushWith = (player: Vec2): Vec2 | undefined => {
+      const w = mk(DOORS, [guard(2.5, 5.5, 'N')], player);
+      const g = w.enemies[0]!;
+      g.lastSeen = { x: 9.5, y: 8.5 };
+      expect(canSee(w, g)).toBe(false);
+      return ambushSpot(w, g)?.target;
+    };
+    expect(ambushWith({ x: 1.5, y: 10.5 })).toEqual({ x: 4.5, y: 8.5 });
+    expect(ambushWith({ x: 4.5, y: 8.5 })).toEqual({ x: 4.5, y: 8.5 });
   });
 });
