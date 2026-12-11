@@ -1,0 +1,230 @@
+import { squadOf, squads } from '../sim/ai/tactics';
+import type { SquadAdvice, World } from '../sim/types';
+import { parseAnswer } from './answer';
+import { HttpStatusError, type LoopbackPermission, type TacticsClient, type TacticsStatus } from './client';
+import type { DecisionLogEntry } from './log';
+import { buildRequest, type DecisionRequest } from './state';
+
+/** A squad asks again at the earliest this many sim ticks after its previous request (2 s). */
+export const REQUEST_PERIOD_TICKS = 120;
+/** An answer to a request sent more than this many sim ticks before `take` is dropped (4 s). */
+export const ANSWER_MAX_AGE_TICKS = 240;
+/** A request not answered within this much wall time is aborted. */
+export const REQUEST_TIMEOUT_MS = 3000;
+
+/** Wall-clock hooks, injectable for tests. Latency and timeouts are the only things measured in wall time. */
+export interface AdvisorClock {
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
+interface Flight {
+  squad: number;
+  epoch: number;
+  sentTick: number;
+  sentAt: number;
+  request: DecisionRequest;
+  vanilla: DecisionLogEntry['vanilla'];
+  controller: AbortController;
+  timer: unknown;
+}
+
+interface Ready {
+  advice: SquadAdvice;
+  flight: Flight;
+  latencyMs: number;
+}
+
+/** The boss and his dogs never join a squad (as in sim/ai/tactics.ts). */
+const inSquads = (e: World['enemies'][number]): boolean => e.kind !== 'boss' && e.owner === undefined;
+
+/** What the plain FSM is doing for each living member of `squad`, in id order. */
+function vanillaOf(world: World, squad: number): DecisionLogEntry['vanilla'] {
+  return world.enemies
+    .filter((e) => inSquads(e) && e.state !== 'dead' && squadOf(world, e) === squad)
+    .sort((a, b) => a.id - b.id)
+    .map((e) => {
+      const last = e.path[e.path.length - 1];
+      return last ? { id: e.id, state: e.state, goal: { x: last.x, y: last.y } } : { id: e.id, state: e.state };
+    });
+}
+
+/**
+ * Decides when squads ask the decision server and hands ready advice to the game (Task 5). Outside the sim: it reads
+ * the world but never changes it. Scheduling is in sim ticks, so a paused game (no `tick`/`take` calls, `world.tick`
+ * standing) never stacks requests. Every async continuation checks that its flight (or probe) is still the current
+ * one before writing anything, so answers after `enable(false)`, `startLevel` or their own timeout are ignored.
+ */
+export class TacticsAdvisor {
+  status: TacticsStatus = 'off';
+
+  private enabled = false;
+  private epoch = 0;
+  /** Bumped by every probe start and by enable(false); a probe result for an older value is ignored. */
+  private probe = 0;
+  private readonly inFlight = new Map<number, Flight>();
+  private readonly lastSent = new Map<number, number>();
+  private readonly ready = new Map<number, Ready>();
+  private readonly now: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimer: (handle: unknown) => void;
+
+  constructor(
+    private readonly client: TacticsClient,
+    private readonly log?: (e: DecisionLogEntry) => void,
+    clock: AdvisorClock = {},
+  ) {
+    this.now = clock.now ?? (() => performance.now());
+    this.setTimer = clock.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+    this.clearTimer = clock.clearTimer ?? ((h) => globalThis.clearTimeout(h as ReturnType<typeof setTimeout>));
+  }
+
+  /** On: drop everything, then one permission check and one health check. Off: abort and drop everything. */
+  enable(on: boolean): void {
+    this.reset();
+    this.enabled = on;
+    this.probe++;
+    if (on) void this.check();
+    else this.status = 'off';
+  }
+
+  /** A new level (or restart): drops requests, answers and periods of the previous epoch; re-probes after a failure. */
+  startLevel(epoch: number): void {
+    this.epoch = epoch;
+    this.reset();
+    if (this.enabled && this.status === 'noServer') {
+      this.probe++;
+      void this.check();
+    }
+  }
+
+  /** After a sim step: asks for each squad in a fight that has no request in flight and whose period has passed. */
+  tick(world: World): void {
+    if (!this.enabled || this.status !== 'connected') return;
+    for (const squad of squads(world)) {
+      if (this.inFlight.has(squad)) continue;
+      const last = this.lastSent.get(squad);
+      if (last !== undefined && world.tick - last < REQUEST_PERIOD_TICKS) continue;
+      const request = buildRequest(world, squad);
+      if (request.state.members.length === 0) continue;
+      this.send(world, squad, request);
+    }
+  }
+
+  /** Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped. */
+  take(world: World): SquadAdvice[] {
+    const out: SquadAdvice[] = [];
+    for (const squad of [...this.ready.keys()].sort((a, b) => a - b)) {
+      const r = this.ready.get(squad)!;
+      this.ready.delete(squad);
+      if (world.tick - r.flight.sentTick > ANSWER_MAX_AGE_TICKS) continue;
+      out.push(r.advice);
+      this.log?.({
+        tick: world.tick,
+        squad,
+        latencyMs: r.latencyMs,
+        request: r.flight.request,
+        probs: r.advice,
+        vanilla: r.flight.vanilla,
+      });
+    }
+    return out;
+  }
+
+  private send(world: World, squad: number, request: DecisionRequest): void {
+    const controller = new AbortController();
+    const flight: Flight = {
+      squad,
+      epoch: this.epoch,
+      sentTick: world.tick,
+      sentAt: this.now(),
+      request,
+      vanilla: vanillaOf(world, squad),
+      controller,
+      timer: undefined,
+    };
+    this.inFlight.set(squad, flight);
+    this.lastSent.set(squad, world.tick);
+    flight.timer = this.setTimer(() => {
+      // Timeout: free the slot first, so the abort's rejection finds a stale flight and writes nothing.
+      if (this.inFlight.get(squad) === flight) this.drop(flight);
+    }, REQUEST_TIMEOUT_MS);
+
+    let answer: Promise<unknown>;
+    try {
+      answer = this.client.decide(request, controller.signal);
+    } catch (err) {
+      answer = Promise.reject(err);
+    }
+    answer.then(
+      (json) => this.settled(flight, json),
+      (err: unknown) => this.failed(flight, err),
+    );
+  }
+
+  /** True while `flight` is still the squad's current request; settles it (slot and timer freed) if so. */
+  private claim(flight: Flight): boolean {
+    if (!this.enabled || flight.epoch !== this.epoch || this.inFlight.get(flight.squad) !== flight) return false;
+    this.inFlight.delete(flight.squad);
+    this.clearTimer(flight.timer);
+    return true;
+  }
+
+  private settled(flight: Flight, json: unknown): void {
+    if (!this.claim(flight)) return;
+    const advice = parseAnswer(json, flight.squad);
+    if (!advice) return;
+    this.ready.set(flight.squad, { advice, flight, latencyMs: this.now() - flight.sentAt });
+  }
+
+  private failed(flight: Flight, err: unknown): void {
+    if (!this.claim(flight)) return;
+    if (err instanceof HttpStatusError || flight.controller.signal.aborted) return;
+    if (err instanceof Error && err.name === 'AbortError') return;
+    // A network failure: the server is gone. Stop asking until the next level or enable(true) (P3).
+    this.status = 'noServer';
+    this.abortAll();
+  }
+
+  /** Frees the squad's slot, stops its timer and aborts its fetch. */
+  private drop(flight: Flight): void {
+    this.inFlight.delete(flight.squad);
+    this.clearTimer(flight.timer);
+    flight.controller.abort();
+  }
+
+  private abortAll(): void {
+    for (const f of [...this.inFlight.values()]) this.drop(f);
+  }
+
+  private reset(): void {
+    this.abortAll();
+    this.ready.clear();
+    this.lastSent.clear();
+  }
+
+  private async check(): Promise<void> {
+    const probe = this.probe;
+    this.status = 'checking';
+    let perm: LoopbackPermission = 'unknown';
+    try {
+      perm = (await this.client.permission?.()) ?? 'unknown';
+    } catch {
+      perm = 'unknown';
+    }
+    if (probe !== this.probe) return;
+    if (perm === 'denied') {
+      this.status = 'denied';
+      return;
+    }
+    let ok = false;
+    try {
+      ok = (await this.client.health()) === true;
+    } catch {
+      ok = false;
+    }
+    if (probe !== this.probe) return;
+    this.status = ok ? 'connected' : 'noServer';
+  }
+}
