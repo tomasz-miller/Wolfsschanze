@@ -184,13 +184,14 @@ function besideRally(world: World, e: Enemy, rally: Vec2, threat: Vec2 | undefin
 const ANGLE_EPS = 1e-9;
 
 /**
- * Where a `flank` leads (Task 3b, R6): the centre of a tile `e` can reach (4-neighbour flood over walkable tiles, as A*
- * treats them, kept within FLANK_DIST[1] of the lastSeen tile's centre, or `e`'s own distance from it if larger, plus
- * FLANK_FLOOD_MARGIN) that is empty floor (no door), not the lastSeen tile, FLANK_DIST from the centre `c` of the
- * `lastSeen` tile and in line of sight of `c`. Of these the one with the largest angle between (tile - c) and
- * (living partner - c), or (`e` - c) without one, so the pair closes in from two sides; ties go row-major. Undefined
- * without a candidate. Pure geometry, no rng: the result is stored once in `order.target`. It uses only what the
- * enemies know (`lastSeen`, the partner), never the player's true position.
+ * Where a `flank` leads (Task 3b, R6). With `c` the centre of the `lastSeen` tile: the centre of a tile `e` can reach
+ * that is empty floor (no door), not the lastSeen tile, FLANK_DIST from `c` and in line of sight of `c`. Reach is a
+ * 4-neighbour flood over walkable tiles (as A* treats them) that enters only tiles whose centre lies within
+ * max(FLANK_DIST[1], `e`'s distance from `c`) + FLANK_FLOOD_MARGIN of `c`, so a spot reachable only by a route bending
+ * farther out is missed. Of the candidates the one with the largest angle between (tile - c) and (living partner - c),
+ * or (`e` - c) without one, so the pair closes in from two sides; ties go row-major. Undefined without a candidate.
+ * Pure geometry, no rng: the result is stored once in `order.target`. It uses only what the enemies know (`lastSeen`,
+ * the partner), never the player's true position.
  */
 export function flankTarget(world: World, e: Enemy, lastSeen: Vec2): Vec2 | undefined {
   const { width, height } = world.grid;

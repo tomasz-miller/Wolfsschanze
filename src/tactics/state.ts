@@ -20,7 +20,10 @@ export interface SquadState {
   members: MemberState[];
   /** The player's position, present only while a living member `canSee` him. */
   playerSeenAt?: [number, number];
-  /** Player firearm shots of the last 3 s that an enemy heard (counts only, no positions). */
+  /**
+   * Player firearm shots of the last 3 s (BURST_WINDOW) that any enemy heard, counts only, no positions. Garrison-wide
+   * knowledge by design: a shot heard by an enemy of another squad counts too, as it does for the alarm burst.
+   */
   heardShotsLast3s: number;
   alarm: 'on' | 'off';
   /**
@@ -153,6 +156,7 @@ export function buildRequest(world: World, squad: number): DecisionRequest {
     };
   });
 
+  // Garrison-wide: `heard` is set when any enemy heard the shot, not only a member of this squad.
   let heard = 0;
   for (const s of world.playerShots) if (s.heard && world.tick - s.tick < HEARD_TICKS) heard++;
 

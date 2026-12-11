@@ -160,7 +160,11 @@ export const ORDER_TTL = 6;
 export const AGGR_HOLD = [1.6, 1, 0.6] as const;
 /** A `flank` spot lies this many tiles (tile centres, inclusive) from the centre of the `lastSeen` tile (Task 3b). */
 export const FLANK_DIST = [2, 5] as const;
-/** The flank reachability flood stays within FLANK_DIST[1] of lastSeen, or the enemy's distance, plus this margin. */
+/**
+ * Margin of the flank reachability flood (tiles): it enters only tiles whose centre lies within max(FLANK_DIST[1], the
+ * enemy's distance from the lastSeen tile's centre) + this margin of that centre. A spot reachable only by a route that
+ * bends farther out is not found; with no spot found the flank becomes a push.
+ */
 export const FLANK_FLOOD_MARGIN = 2;
 /** An `ambush` uses an unlocked door at most this many 4-neighbour steps from the enemy's tile (Task 3b). */
 export const AMBUSH_DOOR_STEPS = 8;

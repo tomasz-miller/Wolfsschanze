@@ -5,7 +5,10 @@ import { hashWorld } from '../../src/sim/hash';
 import type { Command, SimEvent, SquadAdvice, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from '../../src/sim/world';
 
-/** Pinned hashes of vanilla play (no tactical advice), taken from HEAD 150a2bd before any change to the sim. */
+/**
+ * Pinned hashes of vanilla play (no tactical advice), taken at the branch's merge-base with main (256af0d), before any
+ * change to the sim.
+ */
 export const GOLDEN_HASH: Record<'level1' | 'test', string> = {
   level1: 'dcc956b0',
   test: 'cde9fdcc',
