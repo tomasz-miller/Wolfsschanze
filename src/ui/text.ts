@@ -22,7 +22,7 @@ export const TEXT = {
   volume: 'Volume',
   tacticalAi: 'Tactical AI',
   off: 'Off',
-  on: 'On',
+  on: 'On (local)',
   tacticsChecking: 'Looking for local AI',
   tacticsConnected: 'Local AI connected',
   tacticsNoServer: 'No local AI server',

@@ -280,3 +280,16 @@ describe('wrapText', () => {
     expect(wrapText('short', 200)).toEqual(['short']);
   });
 });
+
+describe('drawScreen: Tactical AI toggle label (spec criterion 6)', () => {
+  it('reads Off or On (local), and On (local) fits in the toggle row', () => {
+    expect(TEXT.off).toBe('Off');
+    expect(TEXT.on).toBe('On (local)');
+    const u = ui('options', { options: { ...DEFAULT_OPTIONS, tacticalAi: true }, sel: 3 });
+    const toggle = layoutItems(u).find((i) => i.id === 'tacticalAi')!;
+    expect(toggle.valueAt!.x + textWidth(TEXT.on)).toBeLessThanOrEqual(toggle.box.x + toggle.box.w);
+    const fb = frame();
+    drawScreen(fb, u);
+    expect(shows(fb, TEXT.on, ITEM_SELECTED)).toBe(true);
+  });
+});
