@@ -222,6 +222,7 @@ Things that are easy to break:
 **Git.**
 - Commits stay local and use Conventional Commits, with **no AI attribution** (no Co-Authored-By, no "Generated with").
 - No push, PR or comment without explicit approval.
+- `main` is protected by the GitHub ruleset "Protect main" (no bypass): changes land only through a squash-merged PR, with the CI jobs `check`, `e2e` and `tactics-server` (`.github/workflows/ci.yml`) as required checks. Renaming, splitting or removing one of those jobs blocks every PR until the ruleset's required status checks are changed to match, so change both together.
 
 **Code and tests.**
 - Dev deps are pinned exactly (`typescript 7.0.2`, `vite 8.4.1`, `vitest 5.1.2`, `@playwright/test 1.65.2`). Add no dependency without asking.
