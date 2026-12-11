@@ -9,7 +9,7 @@ import { SCREEN_H, SCREEN_W } from './render/framebuffer';
 import { WinceTracker } from './render/hud';
 import { FlashTracker } from './render/lighting';
 import { MessageTracker } from './render/messages';
-import { drawFrameTime, drawScreen, type ScreenInfo } from './render/screens';
+import { drawFrameTime, drawScreen, drawTacticsLog, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { CAMPAIGN } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
@@ -24,6 +24,7 @@ import { browserStore, memoryStore } from './platform/storage';
 import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
 import { TacticsAdvisor } from './tactics/advisor';
 import { httpClient } from './tactics/client';
+import { TacticsLog, type DecisionLogEntry } from './tactics/log';
 import { enterFromPlay, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen } from './ui/screens';
 import { summaryRows } from './ui/summary';
@@ -84,6 +85,8 @@ let deathAt: number | null = null;
 let showFrameTime = false;
 let frameMs = 0;
 let lastFrameSec = 0;
+/** Dev (F4): show the last tactical decisions next to what the plain FSM was doing. */
+let showTacticsLog = false;
 
 /** Seconds on the clock the render time uses, for input event times. */
 const now = (): number => performance.now() / 1000;
@@ -92,7 +95,12 @@ let ui: UiState = initialUi(loadOptions(store), hasSave(), now());
  * Tactical AI: squad advice from the local decision server. With the option Off (the default) the advisor is never
  * enabled, so nothing touches the network; the same in dev sessions.
  */
-const tactics = createTacticsHost(new TacticsAdvisor(httpClient()));
+const tacticsLog = new TacticsLog();
+const logDecision = (e: DecisionLogEntry): void => {
+  tacticsLog.record(e);
+  if (DEV) console.debug('[tactics]', e);
+};
+const tactics = createTacticsHost(new TacticsAdvisor(httpClient(), logDecision));
 /** Set by readCommand, which the loop calls once per frame right before the frame's first sim step. */
 let firstStepOfFrame = false;
 
@@ -208,9 +216,9 @@ function fbPoint(e: MouseEvent): [number, number] {
 }
 
 /**
- * Dev cheats (`devCheat`: F1-F3, only with `?dev`): F1 every weapon and full ammo, F2 god mode on/off (both confirmed
- * by a message, both need a session), F3 the frame-time readout. Returns true for a cheat key, which then reaches
- * neither the screens nor the browser.
+ * Dev cheats (`devCheat`: F1-F4, only with `?dev`): F1 every weapon and full ammo, F2 god mode on/off (both confirmed
+ * by a message, both need a session), F3 the frame-time readout, F4 the tactical decision log. Returns true for a
+ * cheat key, which then reaches neither the screens nor the browser.
  */
 function devKey(e: KeyboardEvent): boolean {
   const cheat = devCheat(e.code, DEV);
@@ -219,6 +227,7 @@ function devKey(e: KeyboardEvent): boolean {
   if (e.repeat) return true;
   const player = session?.world.player;
   if (cheat === 'frameTime') showFrameTime = !showFrameTime;
+  else if (cheat === 'tacticsLog') showTacticsLog = !showTacticsLog;
   else if (player && cheat === 'giveAll') {
     giveAll(player);
     messages.show(TEXT.devAllWeapons, renderTime);
@@ -258,6 +267,7 @@ function screenInfo(): ScreenInfo {
 }
 const drawDev = (fb: Framebuffer): void => {
   if (showFrameTime) drawFrameTime(fb, frameMs);
+  if (DEV && showTacticsLog) drawTacticsLog(fb, tacticsLog.recent());
 };
 const drawUi = (fb: Framebuffer): void => {
   drawScreen(fb, ui, screenInfo());
@@ -283,6 +293,7 @@ const loop = createGameLoop({
       messages.track(events, renderTime);
       wince.track(events, renderTime);
       routeEvents(events, world, sink);
+      tacticsLog.track(events);
       footsteps.update(world, sink);
       tactics.afterStep(world);
     }

@@ -1,5 +1,6 @@
 import { OPTION_RANGES } from '../game/options';
 import type { TacticsStatus } from '../tactics/client';
+import { LOG_ENTRIES, formatLogLines, type DecisionLogEntry } from '../tactics/log';
 import { layoutItems, type LaidItem, type UiState } from '../ui/menu';
 import { TEXT } from '../ui/text';
 import { drawText, textWidth } from './font';
@@ -207,4 +208,24 @@ const FRAME_TIME_Y = 2;
 /** Dev (F3): the smoothed frame time, e.g. "16.7 ms", small in the top-left corner of the view, with a shadow. */
 export function drawFrameTime(fb: Framebuffer, ms: number): void {
   text(fb, { shadow: true }, FRAME_TIME_X, FRAME_TIME_Y, `${ms.toFixed(1)} ${TEXT.devMs}`, TEXT_INK);
+}
+
+/** Top of the F4 decision log: under the F3 readout's rows, whether or not that is shown. */
+export const TACTICS_LOG_Y = 12;
+const TACTICS_LOG_X = 2;
+/** 7 glyph rows plus the descender row; 6 entries x 3 lines end at row 156 with the shadow, inside VIEW_H. */
+const TACTICS_LOG_LINE = 8;
+
+/**
+ * F4 (dev only): the last LOG_ENTRIES decisions, oldest at the top, three lines each (`formatLogLines`). Each entry's
+ * first line is in the accent colour, so entries read apart without a gap.
+ */
+export function drawTacticsLog(fb: Framebuffer, entries: readonly DecisionLogEntry[]): void {
+  let y = TACTICS_LOG_Y;
+  for (const e of entries.slice(-LOG_ENTRIES)) {
+    formatLogLines(e).forEach((line, i) => {
+      text(fb, { shadow: true }, TACTICS_LOG_X, y, line, i === 0 ? ACCENT : TEXT_INK);
+      y += TACTICS_LOG_LINE;
+    });
+  }
 }

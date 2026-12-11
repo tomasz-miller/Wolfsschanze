@@ -21,12 +21,14 @@ export function sessionStoreFor(
   return flags.loadout || flags.levels || flags.dev ? mem : real;
 }
 
-export type DevCheat = 'giveAll' | 'god' | 'frameTime';
+export type DevCheat = 'giveAll' | 'god' | 'frameTime' | 'tacticsLog';
 
-/** The cheat of key `code`: F1, F2, F3, and only when dev is enabled; null for every other key, or without `?dev`. */
+const CHEATS: Readonly<Record<string, DevCheat>> = { F1: 'giveAll', F2: 'god', F3: 'frameTime', F4: 'tacticsLog' };
+
+/** The cheat of key `code`: F1-F4, and only when dev is enabled; null for every other key, or without `?dev`. */
 export function devCheat(code: string, enabled: boolean): DevCheat | null {
-  if (!enabled) return null;
-  return code === 'F1' ? 'giveAll' : code === 'F2' ? 'god' : code === 'F3' ? 'frameTime' : null;
+  if (!enabled || !Object.hasOwn(CHEATS, code)) return null;
+  return CHEATS[code]!;
 }
 
 /** What main.ts loads: the sprite sheet for `?dev=sprites`, the game for anything else (`?dev` plays with cheats). */

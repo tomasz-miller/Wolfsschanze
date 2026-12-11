@@ -2,7 +2,7 @@ import { createRng } from '../../src/core/rng';
 import { LEVEL_1, TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
 import { hashWorld } from '../../src/sim/hash';
-import type { Command, SquadAdvice, World } from '../../src/sim/types';
+import type { Command, SimEvent, SquadAdvice, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from '../../src/sim/world';
 
 /** Pinned hashes of vanilla play (no tactical advice), taken from HEAD 150a2bd before any change to the sim. */
@@ -44,6 +44,8 @@ function* commands(which: 'level1' | 'test'): Generator<Command> {
 export interface VanillaOptions {
   /** Called before every step; its result goes into the command as `tactics` (the field is set even when undefined). */
   tactics?: (world: World, tick: number) => SquadAdvice[] | undefined;
+  /** Called after every step with the tick's drained events (the one array `takeEvents` returned). */
+  onEvents?: (events: SimEvent[], world: World) => void;
 }
 
 export function runVanilla(which: 'level1' | 'test', opts: VanillaOptions = {}): VanillaRun {
@@ -56,7 +58,8 @@ export function runVanilla(which: 'level1' | 'test', opts: VanillaOptions = {}):
   for (let i = 0; i < VANILLA_TICKS; i++) {
     const cmd = cmds.next().value as Command;
     step(world, opts.tactics ? { ...cmd, tactics: opts.tactics(world, i) } : cmd);
-    takeEvents(world);
+    const events = takeEvents(world);
+    opts.onEvents?.(events, world);
     if (world.enemies.some((e) => e.state === 'chase')) sawChase = true;
     if (world.alarm.active) sawAlarm = true;
   }
