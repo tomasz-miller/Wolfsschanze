@@ -1,0 +1,4 @@
+# Runtime of the model repo's engine/ package (versions from the bison-1 / groundhog-1 MLX model card).
+# transformers is installed by mlx-lm; it gets pinned from `pip freeze` after the first approved install.
+mlx==0.32.4
+mlx-lm==0.32.2
