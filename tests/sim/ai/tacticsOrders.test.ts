@@ -423,3 +423,29 @@ describe('push in a search keeps the search timer for after the order', () => {
     expect(ticks).toBeGreaterThanOrEqual(SEARCH_TICKS - 1);
   });
 });
+
+describe('raiseAlarm and the one-runner rule', () => {
+  it('raiseAlarm while another enemy already runs for the switch makes no second runner', () => {
+    // Guard 0 already runs for the switch from the far west end; guard 1, near the switch, chases with raiseAlarm.
+    const w = mk(SWITCH_HALL, [guard(2.5, 1.5, 'E'), guard(8.5, 3.5, 'W')], { x: 1.5, y: 5.5 }, 9);
+    const [runner, raiser] = [w.enemies[0]!, w.enemies[1]!];
+    setState(runner, 'runToAlarm');
+    runner.runTo = { x: 10.5, y: 3.5 };
+    fight(w, raiser);
+    raiser.lastSeen = { x: 2.5, y: 2.5 };
+    give(raiser, 'raiseAlarm');
+    expect(w.alarm.active).toBe(false);
+    run(w, 1);
+    expect(runner.state).toBe('runToAlarm');
+    expect(raiser.state).toBe('chase');
+    expect(raiser.order).toBeUndefined();
+    let alarms = 0;
+    for (let i = 0; i < 600; i++) {
+      alarms += run(w, 1).filter((e) => e.t === 'alarm').length;
+      expect(w.enemies.filter((e) => e.state === 'runToAlarm').length).toBeLessThanOrEqual(1);
+      expect(raiser.state).not.toBe('runToAlarm');
+    }
+    // The first runner got there.
+    expect(alarms).toBe(1);
+  });
+});

@@ -48,22 +48,48 @@ export interface VanillaOptions {
   onEvents?: (events: SimEvent[], world: World) => void;
 }
 
-export function runVanilla(which: 'level1' | 'test', opts: VanillaOptions = {}): VanillaRun {
+/** One vanilla run, stepped one tick at a time by runVanilla and runVanillaAsync. */
+function vanillaRunner(which: 'level1' | 'test', opts: VanillaOptions) {
   const world = createWorld(parseLevel(which === 'level1' ? LEVEL_1 : TEST_LEVEL), SEED, DEFAULT_LOADOUT);
   // God mode keeps the player alive for all ticks, so the whole script runs.
   world.player.god = true;
   const cmds = commands(which);
   let sawChase = false;
   let sawAlarm = false;
+  return {
+    step(i: number): void {
+      const cmd = cmds.next().value as Command;
+      step(world, opts.tactics ? { ...cmd, tactics: opts.tactics(world, i) } : cmd);
+      const events = takeEvents(world);
+      opts.onEvents?.(events, world);
+      if (world.enemies.some((e) => e.state === 'chase')) sawChase = true;
+      if (world.alarm.active) sawAlarm = true;
+    },
+    result: (): VanillaRun => ({ world, sawChase, sawAlarm }),
+  };
+}
+
+export function runVanilla(which: 'level1' | 'test', opts: VanillaOptions = {}): VanillaRun {
+  const run = vanillaRunner(which, opts);
+  for (let i = 0; i < VANILLA_TICKS; i++) run.step(i);
+  return run.result();
+}
+
+/**
+ * runVanilla that awaits `between()` after every tick, so promise callbacks and timers (a TacticsAdvisor's answers,
+ * rejections and timeouts) run between ticks as they do between frames in the game.
+ */
+export async function runVanillaAsync(
+  which: 'level1' | 'test',
+  opts: VanillaOptions,
+  between: () => Promise<void>,
+): Promise<VanillaRun> {
+  const run = vanillaRunner(which, opts);
   for (let i = 0; i < VANILLA_TICKS; i++) {
-    const cmd = cmds.next().value as Command;
-    step(world, opts.tactics ? { ...cmd, tactics: opts.tactics(world, i) } : cmd);
-    const events = takeEvents(world);
-    opts.onEvents?.(events, world);
-    if (world.enemies.some((e) => e.state === 'chase')) sawChase = true;
-    if (world.alarm.active) sawAlarm = true;
+    run.step(i);
+    await between();
   }
-  return { world, sawChase, sawAlarm };
+  return run.result();
 }
 
 export function vanillaHash(which: 'level1' | 'test'): string {
