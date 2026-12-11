@@ -3,7 +3,12 @@ import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
 import type { World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld } from '../../src/sim/world';
-import { TacticsAdvisor } from '../../src/tactics/advisor';
+import {
+  HEALTH_PROMPT_TIMEOUT_MS,
+  HEALTH_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS,
+  TacticsAdvisor,
+} from '../../src/tactics/advisor';
 import { HttpStatusError, type TacticsClient } from '../../src/tactics/client';
 import type { DecisionLogEntry } from '../../src/tactics/log';
 import type { DecisionRequest } from '../../src/tactics/state';
@@ -23,13 +28,15 @@ interface Call {
 }
 
 /** A client whose decide promises the test settles by hand. */
-function fakeClient(opts: { health?: () => Promise<boolean>; permission?: TacticsClient['permission'] } = {}) {
+function fakeClient(
+  opts: { health?: (signal?: AbortSignal) => Promise<boolean>; permission?: TacticsClient['permission'] } = {},
+) {
   const calls: Call[] = [];
   let healthCalls = 0;
   const client: TacticsClient = {
-    health: () => {
+    health: (signal) => {
       healthCalls++;
-      return opts.health ? opts.health() : Promise.resolve(true);
+      return opts.health ? opts.health(signal) : Promise.resolve(true);
     },
     decide: (req, signal) => new Promise((resolve, reject) => calls.push({ req, signal, resolve, reject })),
     ...(opts.permission ? { permission: opts.permission } : {}),
@@ -37,22 +44,34 @@ function fakeClient(opts: { health?: () => Promise<boolean>; permission?: Tactic
   return { client, calls, healthCalls: () => healthCalls };
 }
 
-/** Injected timers: nothing fires until the test calls fireAll. */
+/**
+ * Injected timers on a virtual clock: nothing fires until the test calls advance or fireAll. `delays` lists the ms of
+ * every timer set, in order.
+ */
 function fakeTimers() {
-  const pending = new Map<number, () => void>();
+  const pending = new Map<number, { fn: () => void; due: number }>();
+  const delays: number[] = [];
   let next = 1;
+  let clock = 0;
+  const run = (ids: number[]): void => {
+    const fns = ids.map((id) => pending.get(id)!.fn);
+    for (const id of ids) pending.delete(id);
+    for (const f of fns) f();
+  };
   return {
-    setTimer: (fn: () => void, _ms: number): unknown => {
-      pending.set(next, fn);
+    setTimer: (fn: () => void, ms: number): unknown => {
+      delays.push(ms);
+      pending.set(next, { fn, due: clock + ms });
       return next++;
     },
     clearTimer: (h: unknown): void => void pending.delete(h as number),
-    fireAll(): void {
-      const fns = [...pending.values()];
-      pending.clear();
-      for (const f of fns) f();
+    fireAll: (): void => run([...pending.keys()]),
+    advance(ms: number): void {
+      clock += ms;
+      run([...pending].filter(([, t]) => t.due <= clock).map(([id]) => id));
     },
     count: () => pending.size,
+    delays: (): readonly number[] => delays,
   };
 }
 
@@ -267,8 +286,11 @@ describe('TacticsAdvisor (Task 5)', () => {
   it('a timeout aborts the request and frees the slot without a status change', async () => {
     const { a, calls, timers } = await connected();
     const w = world();
+    const before = timers.delays().length;
     a.tick(w);
     expect(timers.count()).toBe(3);
+    expect(timers.delays().slice(before)).toEqual([REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS]);
+    expect(REQUEST_TIMEOUT_MS).toBe(3000);
     timers.fireAll();
     expect(calls.every((c) => c.signal.aborted)).toBe(true);
     calls[0]!.reject(new DOMException('aborted', 'AbortError'));
@@ -368,5 +390,90 @@ describe('TacticsAdvisor (Task 5)', () => {
     c.enable(true);
     await flush();
     expect(c.status).toBe('noServer');
+  });
+  /** A client whose health() never settles on its own; the test can resolve it late. */
+  function hungHealth(permission?: TacticsClient['permission']) {
+    const signals: (AbortSignal | undefined)[] = [];
+    const resolvers: ((v: boolean) => void)[] = [];
+    const fake = fakeClient({
+      health: (signal) => {
+        signals.push(signal);
+        return new Promise((r) => resolvers.push(r));
+      },
+      ...(permission ? { permission } : {}),
+    });
+    return { ...fake, signals, resolvers };
+  }
+
+  it('a hung health probe gives noServer after 3 s when permission is granted', async () => {
+    const hung = hungHealth(() => Promise.resolve('granted'));
+    const timers = fakeTimers();
+    const a = new TacticsAdvisor(hung.client, undefined, timers);
+    a.enable(true);
+    await flush();
+    expect(hung.healthCalls()).toBe(1);
+    expect(timers.delays()).toEqual([HEALTH_TIMEOUT_MS]);
+    expect(HEALTH_TIMEOUT_MS).toBe(3000);
+    timers.advance(2999);
+    expect(a.status).toBe('checking');
+    timers.advance(1);
+    expect(a.status).toBe('noServer');
+    expect(hung.signals[0]!.aborted).toBe(true);
+    hung.resolvers[0]!(true); // a late answer of the timed-out probe writes nothing
+    await flush();
+    expect(a.status).toBe('noServer');
+
+    a.startLevel(2); // the next level probes again, as before
+    await flush();
+    expect(hung.healthCalls()).toBe(2);
+    expect(a.status).toBe('checking');
+  });
+
+  it('the probe waits 30 s while the permission may still be prompted', async () => {
+    for (const permission of [() => Promise.resolve('prompt' as const), undefined]) {
+      const hung = hungHealth(permission);
+      const timers = fakeTimers();
+      const a = new TacticsAdvisor(hung.client, undefined, timers);
+      a.enable(true);
+      await flush();
+      expect(timers.delays()).toEqual([HEALTH_PROMPT_TIMEOUT_MS]);
+      expect(HEALTH_PROMPT_TIMEOUT_MS).toBe(30000);
+      timers.advance(29999);
+      expect(a.status).toBe('checking');
+      expect(hung.signals[0]!.aborted).toBe(false);
+      timers.advance(1);
+      expect(a.status).toBe('noServer');
+      expect(hung.signals[0]!.aborted).toBe(true);
+    }
+  });
+
+  it('enable(false) aborts a pending health probe', async () => {
+    const hung = hungHealth();
+    const timers = fakeTimers();
+    const a = new TacticsAdvisor(hung.client, undefined, timers);
+    a.enable(true);
+    await flush();
+    a.enable(false);
+    expect(hung.signals[0]!.aborted).toBe(true);
+    expect(timers.count()).toBe(0);
+    expect(a.status).toBe('off');
+    hung.resolvers[0]!(true);
+    await flush();
+    expect(a.status).toBe('off');
+
+    // enable(true) again also aborts the probe it replaces.
+    a.enable(true);
+    await flush();
+    a.enable(true);
+    expect(hung.signals[1]!.aborted).toBe(true);
+    await flush();
+    expect(timers.count()).toBe(1);
+    hung.resolvers[1]!(true); // the replaced probe writes nothing
+    await flush();
+    expect(a.status).toBe('checking');
+    hung.resolvers[2]!(true);
+    await flush();
+    expect(a.status).toBe('connected');
+    expect(timers.count()).toBe(0); // settling clears the timer
   });
 });

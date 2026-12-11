@@ -56,6 +56,10 @@ describe('httpClient (Task 5)', () => {
     expect(await httpClient('http://h:1', good.fn).health()).toBe(true);
     expect(good.seen[0]!.url).toBe('http://h:1/health');
     expect(good.seen[0]!.init.targetAddressSpace).toBe('loopback');
+    expect(good.seen[0]!.init.mode).toBe('cors');
+    const ctl = new AbortController();
+    await httpClient('http://h:1', good.fn).health(ctl.signal);
+    expect(good.seen[1]!.init.signal).toBe(ctl.signal);
     expect(await httpClient('http://h:1', fakeFetch(200, { ok: false }).fn).health()).toBe(false);
     expect(await httpClient('http://h:1', fakeFetch(503, { ok: true }).fn).health()).toBe(false);
     const bad = ((): Promise<Response> => Promise.resolve(new Response('not json', { status: 200 }))) as typeof fetch;

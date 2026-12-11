@@ -4,8 +4,8 @@ export type TacticsStatus = 'off' | 'checking' | 'connected' | 'noServer' | 'den
 export type LoopbackPermission = 'granted' | 'denied' | 'prompt' | 'unknown';
 
 export interface TacticsClient {
-  /** True when the decision server answers its health check. */
-  health(): Promise<boolean>;
+  /** True when the decision server answers its health check; `signal` aborts the check. */
+  health(signal?: AbortSignal): Promise<boolean>;
   /**
    * The server's raw JSON answer (null for a body that is not JSON). Rejects with HttpStatusError on a non-ok status,
    * otherwise only on a network failure or an abort.
@@ -37,9 +37,9 @@ export function httpClient(
   const call = (path: string, init: LoopbackInit): Promise<Response> =>
     fetchFn(`${base}${path}`, { mode: 'cors', targetAddressSpace: 'loopback', ...init } as RequestInit);
   return {
-    async health() {
+    async health(signal) {
       try {
-        const res = await call('/health', { method: 'GET' });
+        const res = await call('/health', { method: 'GET', ...(signal ? { signal } : {}) });
         if (!res.ok) return false;
         const body: unknown = await res.json();
         return typeof body === 'object' && body !== null && (body as { ok?: unknown }).ok === true;

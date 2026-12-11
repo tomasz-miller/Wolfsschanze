@@ -11,6 +11,10 @@ export const REQUEST_PERIOD_TICKS = 120;
 export const ANSWER_MAX_AGE_TICKS = 240;
 /** A request not answered within this much wall time is aborted. */
 export const REQUEST_TIMEOUT_MS = 3000;
+/** A health check not answered within this much wall time gives 'noServer', when the loopback permission is granted. */
+export const HEALTH_TIMEOUT_MS = 3000;
+/** The same while the permission is 'prompt' or unknown: a Local Network Access prompt may hold the fetch meanwhile. */
+export const HEALTH_PROMPT_TIMEOUT_MS = 30000;
 
 /** Wall-clock hooks, injectable for tests. Latency and timeouts are the only things measured in wall time. */
 export interface AdvisorClock {
@@ -26,6 +30,11 @@ interface Flight {
   sentAt: number;
   request: DecisionRequest;
   vanilla: DecisionLogEntry['vanilla'];
+  controller: AbortController;
+  timer: unknown;
+}
+
+interface HealthProbe {
   controller: AbortController;
   timer: unknown;
 }
@@ -63,6 +72,8 @@ export class TacticsAdvisor {
   private epoch = 0;
   /** Bumped by every probe start and by enable(false); a probe result for an older value is ignored. */
   private probe = 0;
+  /** The health check in flight, if any; aborted by enable() and by a startLevel re-probe. */
+  private healthProbe: HealthProbe | undefined;
   private readonly inFlight = new Map<number, Flight>();
   private readonly lastSent = new Map<number, number>();
   private readonly ready = new Map<number, Ready>();
@@ -83,6 +94,7 @@ export class TacticsAdvisor {
   /** On: drop everything, then one permission check and one health check. Off: abort and drop everything. */
   enable(on: boolean): void {
     this.reset();
+    this.stopProbe();
     this.enabled = on;
     this.probe++;
     if (on) void this.check();
@@ -94,6 +106,7 @@ export class TacticsAdvisor {
     this.epoch = epoch;
     this.reset();
     if (this.enabled && this.status === 'noServer') {
+      this.stopProbe();
       this.probe++;
       void this.check();
     }
@@ -204,6 +217,15 @@ export class TacticsAdvisor {
     this.lastSent.clear();
   }
 
+  /** Aborts the health check in flight and stops its timer. */
+  private stopProbe(): void {
+    const h = this.healthProbe;
+    if (!h) return;
+    this.healthProbe = undefined;
+    this.clearTimer(h.timer);
+    h.controller.abort();
+  }
+
   private async check(): Promise<void> {
     const probe = this.probe;
     this.status = 'checking';
@@ -218,13 +240,29 @@ export class TacticsAdvisor {
       this.status = 'denied';
       return;
     }
+    const h: HealthProbe = { controller: new AbortController(), timer: undefined };
+    h.timer = this.setTimer(
+      () => {
+        // Timeout: forget the probe first, so the abort's rejection below writes nothing.
+        if (this.healthProbe !== h) return;
+        this.healthProbe = undefined;
+        h.controller.abort();
+        if (probe === this.probe) this.status = 'noServer';
+      },
+      perm === 'granted' ? HEALTH_TIMEOUT_MS : HEALTH_PROMPT_TIMEOUT_MS,
+    );
+    this.healthProbe = h;
     let ok = false;
     try {
-      ok = (await this.client.health()) === true;
+      ok = (await this.client.health(h.controller.signal)) === true;
     } catch {
       ok = false;
     }
-    if (probe !== this.probe) return;
+    if (this.healthProbe === h) {
+      this.healthProbe = undefined;
+      this.clearTimer(h.timer);
+    }
+    if (probe !== this.probe || h.controller.signal.aborted) return;
     this.status = ok ? 'connected' : 'noServer';
   }
 }
