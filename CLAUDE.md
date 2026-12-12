@@ -225,7 +225,7 @@ Things that are easy to break:
 - `main` is protected by the GitHub ruleset "Protect main" (no bypass): changes land only through a squash-merged PR, with the CI jobs `check`, `e2e` and `tactics-server` (`.github/workflows/ci.yml`) as required checks. Renaming, splitting or removing one of those jobs blocks every PR until the ruleset's required status checks are changed to match, so change both together.
 
 **Code and tests.**
-- Dev deps are pinned exactly (`typescript 7.0.2`, `vite 8.4.1`, `vitest 5.1.2`, `@playwright/test 1.65.2`). Add no dependency without asking.
+- Dev deps (TypeScript, Vite, Vitest, Playwright) are pinned to exact versions in `package.json`; Dependabot bumps them by PR. Add no dependency without asking.
 - Never edit or delete an existing test to make it pass, and never disable type checking.
 - Problems found outside the current step get reported (and get a Todoist task), not fixed in passing.
 
