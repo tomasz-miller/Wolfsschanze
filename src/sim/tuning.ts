@@ -45,6 +45,11 @@ export const LAMP_HIT_RADIUS = 0.08;
 
 /** Enemy walking speed in tiles per second (R11b). */
 export const ENEMY_SPEED = { guard: 1.6, soldier: 1.6, boss: 1.4, dog: 4.5 } as const;
+/**
+ * Run speed in tiles per second of a guard or soldier in chase, running for the alarm or under a squad order (AI stage
+ * A Task 2, ADR-006); see enemySpeed in sim/ai/fsm.ts. Dogs and the boss have no run speed.
+ */
+export const ENEMY_RUN_SPEED = { guard: 2.6, soldier: 2.6 } as const;
 /** Half-width of the enemy view cone: 60 degrees, stored in radians. */
 export const VIEW_HALF_ANGLE = (60 * Math.PI) / 180;
 /** Enemies see the player up to this many tiles away. */

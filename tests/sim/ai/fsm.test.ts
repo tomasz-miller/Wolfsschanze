@@ -3,6 +3,7 @@ import type { Vec2 } from '../../../src/core/math';
 import { createRng } from '../../../src/core/rng';
 import { parseLevel } from '../../../src/level/parse';
 import type { LevelObject, LevelSource } from '../../../src/level/types';
+import { enemySpeed } from '../../../src/sim/ai/fsm';
 import { lineOfSight } from '../../../src/sim/ai/perception';
 import { hashWorld } from '../../../src/sim/hash';
 import {
@@ -10,6 +11,7 @@ import {
   DOOR_PASSABLE_OPEN,
   ENEMY_ATTACK_RANGE,
   ENEMY_RADIUS,
+  ENEMY_RUN_SPEED,
   ENEMY_SPEED,
   PARTNER_DIST,
   PLAYER_RADIUS,
@@ -683,5 +685,138 @@ describe('narrow corridors, path drops and alerted facing (fix round 2)', () => 
     expect(e.state).toBe('alerted');
     expect(e.angle).toBeCloseTo(Math.atan2(visible.y - e.pos.y, visible.x - e.pos.x), 12);
     expect(e.lastSeen).toEqual(visible);
+  });
+});
+
+describe('enemy run speed (AI stage A Task 2)', () => {
+  // A hall 28 tiles long: a guard 17 tiles from the player sees it (range 20) but is out of ENEMY_ATTACK_RANGE.
+  const LONG = ['#'.repeat(30), `#${'.'.repeat(28)}#`, `#${'.'.repeat(28)}#`, `#${'.'.repeat(28)}#`, '#'.repeat(30)];
+  // A hall with an alarm switch in its east wall at (11,3) (front tile (10,3)) and a sealed pocket at (1,5).
+  const SWITCH_HALL = [
+    '############',
+    '#..........#',
+    '#..........#',
+    '#..........A',
+    '############',
+    '#.##########',
+    '############',
+  ];
+
+  /** Runs `n` ticks and returns the longest move enemy `i` made in one tick; `state` must hold on every tick. */
+  function longestStep(w: World, i: number, n: number, state: string): number {
+    const e = w.enemies[i]!;
+    let best = 0;
+    for (let t = 0; t < n; t++) {
+      const from = { ...e.pos };
+      run(w, 1);
+      expect(e.state).toBe(state);
+      best = Math.max(best, Math.hypot(e.pos.x - from.x, e.pos.y - from.y));
+    }
+    return best;
+  }
+
+  it('runs at 2.6 tiles/s for guards and soldiers; dogs and the boss keep their speed', () => {
+    expect(ENEMY_RUN_SPEED).toEqual({ guard: 2.6, soldier: 2.6 });
+    expect(ENEMY_SPEED).toEqual({ guard: 1.6, soldier: 1.6, boss: 1.4, dog: 4.5 });
+  });
+
+  it('a guard in chase moves 2.6/60 a tick in an open hall', () => {
+    const w = mk(LONG, [{ type: 'enemy', kind: 'guard', x: 18.5, y: 2.5, facing: 'W' }], { x: 1, y: 2 });
+    untilState(w, 'chase');
+    expect(longestStep(w, 0, 60, 'chase')).toBeCloseTo(2.6 / 60, 12);
+  });
+
+  it('a guard on patrol moves 1.6/60 a tick', () => {
+    // The player is sealed into a pocket below the patrol room, out of sight.
+    const grid = ['##########', '#........#', '#........#', '##########', '#.########', '##########'];
+    const w = mk(
+      grid,
+      [{ type: 'enemy', kind: 'guard', x: 2.5, y: 1.5, facing: 'E', patrol: [{ x: 7.5, y: 1.5 }, { x: 2.5, y: 1.5 }] }],
+      { x: 1, y: 4 },
+    );
+    expect(longestStep(w, 0, 120, 'patrol')).toBeCloseTo(1.6 / 60, 12);
+  });
+
+  it('a soldier running for the alarm moves 2.6/60 a tick', () => {
+    const w = mk(SWITCH_HALL, [{ type: 'enemy', kind: 'soldier', x: 2.5, y: 2.5, facing: 'W' }], { x: 1, y: 5 });
+    const e = w.enemies[0]!;
+    // Alerted, with a reaction that ends on the next tick: it then runs for the switch (about 8 tiles away).
+    e.state = 'alerted';
+    e.stateTime = 1;
+    e.reaction = 0.5;
+    e.lastSeen = { ...w.player.pos };
+    run(w, 1);
+    expect(e.state).toBe('runToAlarm');
+    expect(longestStep(w, 0, 60, 'runToAlarm')).toBeCloseTo(2.6 / 60, 12);
+  });
+
+  it('a guard in search under a fallBack order moves 2.6/60 a tick', () => {
+    // A lone guard falls back to its post (2,2) from 8 tiles east; the player is sealed away, so it never sees it.
+    const grid = ['############', '#..........#', '#..........#', '#..........#', '############', '#.##########', '############'];
+    const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 2.5, y: 2.5, facing: 'W' }], { x: 1, y: 5 });
+    const e = w.enemies[0]!;
+    e.pos = { x: 10.5, y: 2.5 };
+    e.state = 'search';
+    e.stateTime = 0;
+    e.lastSeen = { x: 10.5, y: 1.5 };
+    e.order = { kind: 'fallBack', aggression: 1, until: 1e9 };
+    expect(longestStep(w, 0, 60, 'search')).toBeCloseTo(2.6 / 60, 12);
+    expect(e.order?.kind).toBe('fallBack');
+  });
+
+  it('a dog in chase moves 4.5/60 a tick', () => {
+    const w = mk(LONG, [{ type: 'enemy', kind: 'dog', x: 18.5, y: 2.5, facing: 'W' }], { x: 1, y: 2 });
+    untilState(w, 'chase');
+    expect(longestStep(w, 0, 60, 'chase')).toBeCloseTo(4.5 / 60, 12);
+  });
+
+  it('the boss moves 1.4/60 a tick', () => {
+    // The player stands in the arena's far corner: the boss activates and closes in without reaching his hold.
+    const grid = ['#'.repeat(24), `#${'.'.repeat(22)}#`, `#${'.'.repeat(22)}#`, `#${'.'.repeat(22)}#`, '#'.repeat(24)];
+    const level = parseLevel({
+      id: 't',
+      name: 'T',
+      grid,
+      objects: [{ type: 'boss', id: 'ratzenhuber', x: 21.5, y: 2.5, facing: 'W', arena: { x0: 1, y0: 1, x1: 22, y1: 3 } }],
+      player: { x: 1, y: 2, facing: 'E' },
+    });
+    const w = createWorld(level, 3, DEFAULT_LOADOUT);
+    w.player.god = true;
+    const b = w.enemies[0]!;
+    let best = 0;
+    for (let t = 0; t < 120; t++) {
+      const from = { ...b.pos };
+      run(w, 1);
+      best = Math.max(best, Math.hypot(b.pos.x - from.x, b.pos.y - from.y));
+    }
+    expect(b.boss!.active).toBe(true);
+    expect(best).toBeCloseTo(1.4 / 60, 12);
+  });
+
+  it('enemySpeed: run speed only for a guard or soldier in chase, runToAlarm or under an order', () => {
+    const w = mk(HALL, [
+      { type: 'enemy', kind: 'guard', x: 9.5, y: 1.5, facing: 'E' },
+      { type: 'enemy', kind: 'soldier', x: 9.5, y: 3.5, facing: 'E' },
+      { type: 'enemy', kind: 'dog', x: 5.5, y: 3.5, facing: 'E' },
+    ]);
+    const [g, s, d] = [w.enemies[0]!, w.enemies[1]!, w.enemies[2]!];
+    for (const e of [g, s]) {
+      for (const st of ['chase', 'runToAlarm'] as const) {
+        e.state = st;
+        expect(enemySpeed(e)).toBe(2.6);
+      }
+      for (const st of ['stand', 'patrol', 'alerted', 'search', 'return', 'attack', 'pain'] as const) {
+        e.state = st;
+        delete e.order;
+        expect(enemySpeed(e)).toBe(1.6);
+        e.order = { kind: 'push', aggression: 1, until: 1e9 };
+        expect(enemySpeed(e)).toBe(2.6);
+      }
+      delete e.order;
+    }
+    d.state = 'chase';
+    expect(enemySpeed(d)).toBe(4.5);
+    d.order = { kind: 'push', aggression: 1, until: 1e9 };
+    expect(enemySpeed(d)).toBe(4.5);
   });
 });

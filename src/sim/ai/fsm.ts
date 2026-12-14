@@ -11,6 +11,7 @@ import {
   BLOCKED_REPATH_TIME,
   DOG_MELEE_RANGE,
   ENEMY_RADIUS,
+  ENEMY_RUN_SPEED,
   ENEMY_SPEED,
   GIVE_WAY_TIME,
   MAX_PATH_NODES,
@@ -171,13 +172,24 @@ function noteMove(e: Enemy, from: Vec2): void {
 }
 
 /**
+ * Movement speed of `e` in tiles per second: a guard or soldier runs (ENEMY_RUN_SPEED) in chase, while running for the
+ * alarm and under any squad order; everything else, dogs and the boss included, walks at ENEMY_SPEED.
+ */
+export function enemySpeed(e: Enemy): number {
+  if ((e.kind === 'guard' || e.kind === 'soldier') && (e.state === 'chase' || e.state === 'runToAlarm' || e.order)) {
+    return ENEMY_RUN_SPEED[e.kind];
+  }
+  return ENEMY_SPEED[e.kind];
+}
+
+/**
  * Walks one tick along `e.path` (or backs away while giving way), opening unlocked doors on the way and keeping track
  * of other enemies holding it up. `goal` is where the path leads, for the repath around a blocker. Returns true when
  * the enemy is stuck behind another enemy (see unblock), or when a decor footprint stops it short of a last node in a
  * decor tile (the path is then walked out).
  */
 function advance(world: World, e: Enemy, goal: Vec2): boolean {
-  const step = ENEMY_SPEED[e.kind] * DT;
+  const step = enemySpeed(e) * DT;
   const from = { x: e.pos.x, y: e.pos.y };
 
   if (e.giveWay > 0) {
