@@ -6,12 +6,13 @@ import type { Command, SimEvent, SquadAdvice, World } from '../../src/sim/types'
 import { DEFAULT_LOADOUT, createWorld, step, takeEvents } from '../../src/sim/world';
 
 /**
- * Pinned hashes of vanilla play (no tactical advice), taken at the branch's merge-base with main (256af0d), before any
- * change to the sim.
+ * Pinned hashes of vanilla play (no tactical advice), first taken at the branch's merge-base with main (256af0d), before
+ * any change to the sim. Re-pinned deliberately in AI stage A Task 2 because guards and soldiers now run in chase,
+ * alarm runs and orders (decision ADR-006); before: level1 'dcc956b0', test 'cde9fdcc'.
  */
 export const GOLDEN_HASH: Record<'level1' | 'test', string> = {
-  level1: 'dcc956b0',
-  test: 'cde9fdcc',
+  level1: 'b73b0954',
+  test: 'd6f36138',
 };
 
 export const VANILLA_TICKS = 3600;
