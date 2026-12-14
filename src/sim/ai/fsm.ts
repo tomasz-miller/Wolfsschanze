@@ -113,7 +113,7 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
     // side still sees an active jam on its own turn.
     if (e.id > b.id) {
       e.giveWay = GIVE_WAY_TIME;
-      if (e.state === 'return') e.yields++;
+      if (e.state === 'return' || e.state === 'investigate') e.yields++;
     }
     else e.blocked = DT;
     return false;
@@ -781,10 +781,10 @@ function walkHome(world: World, e: Enemy): void {
  * `investigate` tick without sight of the player (AI stage A Task 3). With a heard spot (`investigate`) it walks at
  * walking speed to the centre of that spot's tile like a patrol to a waypoint (findPath, unlocked doors opened on the
  * way, path searches at most one per REPATH_INTERVAL). It is there once the path is walked out within ARRIVE_EPS of
- * that centre; no path, or stuck behind another enemy or a decor footprint (advance returns true), ends the walk where
- * it is. Either way the spot is cleared and `stateTime` restarts: it looks around in place (turning at
- * SEARCH_TURN_SPEED) and after SEARCH_TIME returns to duty (returnToDuty: a patroller resumes its route, anyone else
- * walks back to its post).
+ * that centre; no path, stuck behind another enemy or a decor footprint (advance returns true), or RETURN_MAX_GIVE_WAYS
+ * give-ways in this state (a head-on jam, counted in unblock) end the walk where it is. Either way the spot is
+ * cleared and `stateTime` restarts: it looks around in place (turning at SEARCH_TURN_SPEED) and after SEARCH_TIME
+ * returns to duty (returnToDuty: a patroller resumes its route, anyone else walks back to its post).
  */
 function investigate(world: World, e: Enemy): void {
   const spot = e.investigate;
@@ -794,6 +794,12 @@ function investigate(world: World, e: Enemy): void {
       return;
     }
     e.angle = normAngle(e.angle + SEARCH_TURN_SPEED * DT);
+    return;
+  }
+  // A head-on jam in a 1-wide corridor must not push it back all the way (as walkHome): after RETURN_MAX_GIVE_WAYS
+  // give-ways in this state the walk ends where it is.
+  if (e.yields >= RETURN_MAX_GIVE_WAYS && e.giveWay === 0) {
+    endInvestigateWalk(e);
     return;
   }
   const goal = centreOf(spot);

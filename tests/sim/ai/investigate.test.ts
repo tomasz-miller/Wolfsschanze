@@ -6,11 +6,11 @@ import { parseLevel } from '../../../src/level/parse';
 import type { LevelObject } from '../../../src/level/types';
 import { triggerAlarm } from '../../../src/sim/alarm';
 import { damageEnemy } from '../../../src/sim/ai/combat';
-import { startInvestigating } from '../../../src/sim/ai/state';
+import { setState, startInvestigating } from '../../../src/sim/ai/state';
 import { hashWorld } from '../../../src/sim/hash';
 import { movePlayer } from '../../../src/sim/movement';
 import { hearPlayerSteps } from '../../../src/sim/noise';
-import { REPATH_INTERVAL, SEARCH_TIME, STEP_NOISE_DIST } from '../../../src/sim/tuning';
+import { BLOCKED_REPATH_TIME, REPATH_INTERVAL, RETURN_MAX_GIVE_WAYS, SEARCH_TIME, STEP_NOISE_DIST } from '../../../src/sim/tuning';
 import type { AiState, Command, Enemy, Loadout, SimEvent, World } from '../../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../../src/sim/world';
 
@@ -420,5 +420,73 @@ describe('an investigating enemy reacts like one on duty', () => {
     expect(e0(w).state).toBe('alerted');
     expect(w.enemies[1]!.state).toBe('alerted');
     expect(ev.filter((x) => x.t === 'alert').map((x) => (x.t === 'alert' ? x.enemy : -1))).toEqual([0, 1]);
+  });
+});
+
+describe('an investigating enemy in a head-on jam', () => {
+  // A 1-wide corridor (row 1, x 1..18) with a dead-end pocket going south at x=16; the player is sealed in (1,5).
+  const CORRIDOR = [
+    '####################',
+    '#..................#',
+    '################.###',
+    '################.###',
+    '####################',
+    '#.##################',
+    '####################',
+  ];
+  const PLAYER = { x: 1, y: 5 };
+
+  /** Ticks (from the start of `run`) on which `e` starts giving way. */
+  function giveWayStarts(w: World, e: Enemy, n: number, until: () => boolean = () => false): number[] {
+    const starts: number[] = [];
+    let prev = e.giveWay;
+    for (let t = 0; t < n && !until(); t++) {
+      run(w, 1);
+      if (prev === 0 && e.giveWay > 0) starts.push(t);
+      prev = e.giveWay;
+    }
+    return starts;
+  }
+
+  it('gives way at most RETURN_MAX_GIVE_WAYS times to a patroller, then ends its walk and looks around', () => {
+    // Patroller (id 0, the lower id, so it never gives way) walks east; the investigator (id 1) walks west to (1,1).
+    const w = mk(CORRIDOR, [guard(2.5, 1.5, 'E', [{ x: 2, y: 1 }, { x: 17, y: 1 }]), guard(12.5, 1.5, 'W')], PLAYER);
+    const inv = w.enemies[1]!;
+    startInvestigating(w, inv, { x: 1.5, y: 1.5 });
+    const starts = giveWayStarts(w, inv, ticks(20), () => inv.state !== 'investigate');
+    expect(starts.length).toBe(RETURN_MAX_GIVE_WAYS);
+    // The walk ended short of the heard spot, in the corridor: it looks around there and then returns to duty.
+    expect(inv.investigate).toBeUndefined();
+    expect(inv.pos.x).toBeGreaterThan(3);
+    expect(inv.state).toBe('return');
+  });
+
+  it('a retarget while giving way keeps the back-off, so the returner it jammed with still reaches its post', () => {
+    // Returner (id 0) walks east to its post at (18,1); the investigator (id 1) walks west to (1,1) and meets it.
+    const w = mk(CORRIDOR, [guard(18.5, 1.5, 'W'), guard(12.5, 1.5, 'W')], PLAYER);
+    const [ret, inv] = [w.enemies[0]!, w.enemies[1]!];
+    ret.pos = { x: 3.5, y: 1.5 };
+    setState(ret, 'return');
+    ret.path = [];
+    ret.repath = 0;
+    startInvestigating(w, inv, { x: 1.5, y: 1.5 });
+    for (let i = 0; i < ticks(10) && inv.giveWay === 0; i++) run(w, 1);
+    expect(inv.giveWay).toBeGreaterThan(0);
+    expect(inv.blockedBy).toBe(ret.id);
+    // The returner has been held up almost long enough for its next jam check, which then falls inside the give-way
+    // (the phase depends on when the two met; here it is set). A noise in the dead-end pocket retargets the investigator.
+    ret.blocked = BLOCKED_REPATH_TIME - DT / 2;
+    const giveWay = inv.giveWay;
+    startInvestigating(w, inv, { x: 16.5, y: 3.5 });
+    expect(inv.investigate).toEqual({ x: 16.5, y: 3.5 });
+    expect(inv.giveWay).toBe(giveWay);
+    expect(inv.blockedBy).toBe(ret.id);
+    const x = inv.pos.x;
+    run(w, 1);
+    expect(inv.pos.x).toBeGreaterThan(x); // still backing away east
+    expect(ret.state).toBe('return');
+    for (let i = 0; i < ticks(20) && ret.state === 'return'; i++) run(w, 1);
+    expect(ret.state).toBe('stand');
+    expect(dist(ret.pos, { x: 18.5, y: 1.5 })).toBeLessThan(1e-6);
   });
 });
