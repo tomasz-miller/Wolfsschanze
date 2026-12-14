@@ -211,7 +211,8 @@ export interface Pickup {
 
 export type SimEvent =
   | { t: 'shot'; by: 'player' | number; weapon: WeaponId; pos: Vec2 }
-  | { t: 'hit'; target: 'player' | number; dmg: number }
+  /** `by`: the id of the enemy whose shot or bite hit the player; set only on hits on the player by an enemy attack. */
+  | { t: 'hit'; target: 'player' | number; dmg: number; by?: number }
   | { t: 'door'; x: number; y: number; open: boolean }
   | { t: 'locked'; key: 'brass' | 'iron' }
   | { t: 'pushwall'; x: number; y: number }

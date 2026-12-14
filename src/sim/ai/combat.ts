@@ -35,13 +35,14 @@ function rollDamage(world: World, [min, max]: readonly [number, number]): number
 
 /**
  * Damages the player unless god mode is on or the game is no longer being played (R12f). At zero health the player
- * dies: health 0, status 'dead' and one `playerDied` event.
+ * dies: health 0, status 'dead' and one `playerDied` event. `by` (the attacking enemy's id) goes into the `hit` event
+ * only when given; the key is left out otherwise.
  */
-export function damagePlayer(world: World, dmg: number): void {
+export function damagePlayer(world: World, dmg: number, by?: number): void {
   const p = world.player;
   if (p.god || world.status !== 'playing') return;
   p.health -= dmg;
-  world.events.push({ t: 'hit', target: 'player', dmg });
+  world.events.push(by === undefined ? { t: 'hit', target: 'player', dmg } : { t: 'hit', target: 'player', dmg, by });
   if (p.health <= 0) {
     p.health = 0;
     world.status = 'dead';
@@ -96,7 +97,7 @@ export function damageEnemy(world: World, id: number, dmg: number): void {
 /**
  * One attack of `e` on the player, with no range or sight checks (the callers make them). A guard or a soldier fires
  * one shot (a `shot` event, then a hit roll with hitChance); a dog bites, which always hits. Damage per ENEMY_DAMAGE.
- * The boss fires his pistol like a guard, with BOSS_PISTOL damage (R16b).
+ * The boss fires his pistol like a guard, with BOSS_PISTOL damage (R16b). A hit names `e` as its `by`.
  * Either way `lastShotTick` records the tick for the renderer's fire frame.
  */
 export function enemyAttack(world: World, e: Enemy): void {
@@ -105,7 +106,7 @@ export function enemyAttack(world: World, e: Enemy): void {
   const p = world.player;
   e.lastShotTick = world.tick;
   if (e.kind === 'dog') {
-    damagePlayer(world, rollDamage(world, ENEMY_DAMAGE.dog));
+    damagePlayer(world, rollDamage(world, ENEMY_DAMAGE.dog), e.id);
     return;
   }
   world.events.push({
@@ -116,7 +117,7 @@ export function enemyAttack(world: World, e: Enemy): void {
   });
   const d = Math.hypot(p.pos.x - e.pos.x, p.pos.y - e.pos.y);
   const dmg = e.kind === 'boss' ? BOSS_PISTOL.dmg : ENEMY_DAMAGE[e.kind];
-  if (world.rng.next() < hitChance(d, p.moved)) damagePlayer(world, rollDamage(world, dmg));
+  if (world.rng.next() < hitChance(d, p.moved)) damagePlayer(world, rollDamage(world, dmg), e.id);
 }
 
 /** True if the enemy's attack cooldown has run out. */
