@@ -5,7 +5,7 @@ import { clampAgainstActors } from './actorCollision';
 import type { Blocker } from './actorCollision';
 import { clampAgainstDecor } from './decorCollision';
 import { isPassable } from './doors';
-import { ENEMY_RADIUS, MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SPEED } from './tuning';
+import { ENEMY_RADIUS, MAX_SUBSTEP, PLAYER_RADIUS, PLAYER_SNEAK_SPEED, PLAYER_SPEED } from './tuning';
 import type { Command, Enemy, World } from './types';
 
 /**
@@ -104,11 +104,15 @@ export function moveEnemyBy(world: World, e: Enemy, dx: number, dy: number): Blo
   return body.blocker;
 }
 
-/** Applies turn and movement for one tick; `player.moved` tells whether the player actually moved (R12d). */
+/**
+ * Applies turn and movement for one tick; `player.moved` tells whether the player actually moved (R12d), and
+ * `player.sneaking` is set only when that move was made with `cmd.sneak`.
+ */
 export function movePlayer(world: World, cmd: Command): void {
   const p = world.player;
   p.angle = normAngle(p.angle + cmd.turn);
   p.moved = false;
+  delete p.sneaking;
 
   if (cmd.forward === 0 && cmd.strafe === 0) return;
 
@@ -121,6 +125,8 @@ export function movePlayer(world: World, cmd: Command): void {
     vy *= Math.SQRT1_2;
   }
   const { x, y } = p.pos;
-  movePlayerBy(world, vx * PLAYER_SPEED * DT, vy * PLAYER_SPEED * DT);
+  const speed = cmd.sneak ? PLAYER_SNEAK_SPEED : PLAYER_SPEED;
+  movePlayerBy(world, vx * speed * DT, vy * speed * DT);
   p.moved = p.pos.x !== x || p.pos.y !== y;
+  if (p.moved && cmd.sneak) p.sneaking = true;
 }

@@ -3,11 +3,13 @@ import type { Command } from '../sim/types';
 
 /**
  * One-shot parts of a frame's command (turn, use, firePressed, select, cycle) apply to the first
- * sim step only; extra sub-steps in the same frame keep movement and fire.
+ * sim step only; extra sub-steps in the same frame keep movement (sneak included) and fire.
  */
 export function splitFrameCommand(cmd: Command, stepIndex: number): Command {
   if (stepIndex === 0) return cmd;
-  return { forward: cmd.forward, strafe: cmd.strafe, turn: 0, fire: cmd.fire, use: false };
+  const sub: Command = { forward: cmd.forward, strafe: cmd.strafe, turn: 0, fire: cmd.fire, use: false };
+  if (cmd.sneak) sub.sneak = true;
+  return sub;
 }
 
 export interface GameLoopOptions {

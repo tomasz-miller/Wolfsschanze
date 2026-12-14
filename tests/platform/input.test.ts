@@ -33,6 +33,11 @@ describe('commandFromInput', () => {
     expect(commandFromInput(state({ held: new Set(['KeyD']) }), 1).strafe).toBe(1);
     expect(commandFromInput(state({ held: new Set(['KeyA']) }), 1).strafe).toBe(-1);
   });
+  it('ShiftLeft maps to sneak; without it the field is absent; ShiftRight does not sneak', () => {
+    expect(commandFromInput(state({ held: new Set(['ShiftLeft', 'KeyW']) }), 1).sneak).toBe(true);
+    expect('sneak' in commandFromInput(state({ held: new Set(['KeyW']) }), 1)).toBe(false);
+    expect('sneak' in commandFromInput(state({ held: new Set(['ShiftRight', 'KeyW']) }), 1)).toBe(false);
+  });
   it('mouse delta maps to turn', () => {
     expect(commandFromInput(state({ mouseDx: 100 }), 1).turn).toBeCloseTo(0.25);
     expect(commandFromInput(state({ mouseDx: -100 }), 2).turn).toBeCloseTo(-0.5);
@@ -61,6 +66,36 @@ describe('createInput', () => {
     expect(c.fire).toBe(false);
     expect(c.turn).toBe(0);
     expect(c.use).toBe(false);
+    input.dispose();
+  });
+
+  it('ShiftLeft is held across commands, released by keyup and cleared by blur', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    const down = ev('keydown', { code: 'ShiftLeft', repeat: false });
+    win.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(input.consumeCommand(1).sneak).toBe(true);
+    expect(input.consumeCommand(1).sneak).toBe(true);
+    win.dispatchEvent(ev('keyup', { code: 'ShiftLeft' }));
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+
+    win.dispatchEvent(ev('keydown', { code: 'ShiftLeft', repeat: false }));
+    input.onBlur();
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+
+    const right = ev('keydown', { code: 'ShiftRight', repeat: false });
+    win.dispatchEvent(right);
+    expect(right.defaultPrevented).toBe(false);
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+    input.dispose();
+  });
+
+  it('ShiftLeft is not preventDefaulted without the pointer lock', () => {
+    const { win, input } = setup();
+    const down = ev('keydown', { code: 'ShiftLeft', repeat: false });
+    win.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(false);
     input.dispose();
   });
 
@@ -123,6 +158,14 @@ describe('splitFrameCommand', () => {
     const b = splitFrameCommand(cmd, 1);
     expect(b).toEqual({ forward: 1, strafe: -1, turn: 0, fire: true, use: false });
     expect(splitFrameCommand(IDLE, 3)).toEqual(IDLE);
+  });
+});
+
+describe('splitFrameCommand with sneak', () => {
+  it('later sub-steps keep sneak, and add no sneak field when the command has none', () => {
+    const cmd: Command = { forward: 1, strafe: 0, turn: 0.3, fire: false, use: true, sneak: true };
+    expect(splitFrameCommand(cmd, 1)).toEqual({ forward: 1, strafe: 0, turn: 0, fire: false, use: false, sneak: true });
+    expect('sneak' in splitFrameCommand({ ...IDLE, forward: 1 }, 1)).toBe(false);
   });
 });
 

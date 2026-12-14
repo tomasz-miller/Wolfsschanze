@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../src/level/parse';
 import type { LevelObject } from '../../src/level/types';
 import { DT } from '../../src/core/fixedStep';
-import { movePlayerBy } from '../../src/sim/movement';
-import { PLAYER_RADIUS, PLAYER_SPEED } from '../../src/sim/tuning';
+import { movePlayer, movePlayerBy } from '../../src/sim/movement';
+import { PLAYER_RADIUS, PLAYER_SNEAK_SPEED, PLAYER_SPEED } from '../../src/sim/tuning';
 import type { Command } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../src/sim/world';
 
@@ -85,6 +85,38 @@ describe('movement', () => {
     expect(w.player.pos.x - x0).toBeCloseTo(PLAYER_SPEED, 6);
     expect(w.player.pos.y).toBeCloseTo(3.5, 9);
     expect(w.tick).toBe(60);
+  });
+
+  it('sneak moves at PLAYER_SNEAK_SPEED and marks the player as sneaking only on a sneaking move', () => {
+    expect(PLAYER_SNEAK_SPEED).toBe(1.5);
+    const w = createWorld(room(BIG, 1, 3), 1, DEFAULT_LOADOUT); // facing east
+    const x0 = w.player.pos.x;
+    movePlayer(w, { ...IDLE, forward: 1, sneak: true });
+    expect(w.player.pos.x - x0).toBeCloseTo(PLAYER_SNEAK_SPEED * DT, 12);
+    expect(w.player.sneaking).toBe(true);
+
+    const x1 = w.player.pos.x;
+    movePlayer(w, { ...IDLE, forward: 1 });
+    expect(w.player.pos.x - x1).toBeCloseTo(PLAYER_SPEED * DT, 12);
+    expect(w.player.sneaking).toBeUndefined();
+    expect('sneaking' in w.player).toBe(false);
+
+    movePlayer(w, { ...IDLE, forward: 1, sneak: true });
+    expect(w.player.sneaking).toBe(true);
+    movePlayer(w, IDLE); // standing still
+    expect('sneaking' in w.player).toBe(false);
+
+    movePlayer(w, { ...IDLE, forward: 1, sneak: true });
+    movePlayer(w, { ...IDLE, sneak: true }); // sneak held while standing still
+    expect('sneaking' in w.player).toBe(false);
+  });
+
+  it('a sneaking move into a wall does not mark the player as sneaking', () => {
+    const w = createWorld(room(BIG, 9, 3), 1, DEFAULT_LOADOUT); // facing east, against the east wall after a step
+    run(w, { ...IDLE, forward: 1 }, 60);
+    movePlayer(w, { ...IDLE, forward: 1, sneak: true });
+    expect(w.player.moved).toBe(false);
+    expect('sneaking' in w.player).toBe(false);
   });
 
   it('strafe is perpendicular (right of east is south)', () => {

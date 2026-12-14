@@ -2,6 +2,8 @@ import type { WeaponId } from './types';
 
 /** All simulation numbers live here. Distances in tiles, speeds in tiles per second. */
 export const PLAYER_SPEED = 3.0;
+/** Player speed while sneaking (Left Shift held). */
+export const PLAYER_SNEAK_SPEED = 1.5;
 export const PLAYER_RADIUS = 0.25;
 /** Door tiles with `open` at or above this value no longer block the player. */
 export const DOOR_PASSABLE_OPEN = 0.9;

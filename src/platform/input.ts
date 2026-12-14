@@ -35,7 +35,7 @@ const WEAPON_KEYS: Record<string, WeaponId> = {
   Digit4: 'hmg',
 };
 
-const HANDLED_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', ...Object.keys(WEAPON_KEYS)]);
+const HANDLED_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'Space', ...Object.keys(WEAPON_KEYS)]);
 
 export function commandFromInput(s: InputState, sensitivity: number): Command {
   const axis = (pos: string, neg: string): -1 | 0 | 1 =>
@@ -48,6 +48,7 @@ export function commandFromInput(s: InputState, sensitivity: number): Command {
     use: s.usePressed,
   };
   if (s.firePressed) cmd.firePressed = true;
+  if (s.held.has('ShiftLeft')) cmd.sneak = true;
   if (s.select) cmd.select = s.select;
   if (s.wheel !== 0) cmd.cycle = s.wheel;
   return cmd;

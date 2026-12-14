@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  SNEAK_STEP_GAIN,
   STEP_DISTANCE,
   createFootsteps,
   createWebAudioSink,
@@ -278,6 +279,29 @@ describe('footsteps', () => {
     expect(sink.plays.every((p) => p.id === 'step' && p.gain === 1 && p.pan === 0)).toBe(true);
     expect(Math.abs(sink.plays.length - Math.floor(dist / STEP_DISTANCE))).toBeLessThanOrEqual(1);
     expect(sink.plays.length).toBeGreaterThan(0);
+  });
+
+  it('sneaking footsteps play at SNEAK_STEP_GAIN, normal ones at 1', () => {
+    expect(SNEAK_STEP_GAIN).toBe(0.4);
+    const w = newWorld();
+    const sink = fakeSink();
+    const fs = createFootsteps();
+    fs.update(w, sink);
+    for (let i = 0; i < 30; i++) {
+      step(w, { ...WALK, sneak: true });
+      expect(w.player.sneaking).toBe(true);
+      fs.update(w, sink);
+    }
+    expect(sink.plays.length).toBeGreaterThan(0);
+    expect(sink.plays.every((p) => p.id === 'step' && p.gain === SNEAK_STEP_GAIN && p.pan === 0)).toBe(true);
+    const sneakSteps = sink.plays.length;
+    for (let i = 0; i < 30; i++) {
+      step(w, WALK);
+      fs.update(w, sink);
+    }
+    const walkPlays = sink.plays.slice(sneakSteps);
+    expect(walkPlays.length).toBeGreaterThan(0);
+    expect(walkPlays.every((p) => p.id === 'step' && p.gain === 1 && p.pan === 0)).toBe(true);
   });
 
   it('standing still emits no footsteps', () => {

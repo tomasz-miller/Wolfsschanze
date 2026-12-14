@@ -22,6 +22,8 @@ export interface AudioSink {
 /** Distance the player travels per footstep, in tiles. */
 export const STEP_DISTANCE = 0.55;
 const TELEPORT_JUMP = 1;
+/** Footstep gain while the player sneaks (`Player.sneaking`); normal steps play at 1. */
+export const SNEAK_STEP_GAIN = 0.4;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -155,7 +157,7 @@ export function createFootsteps(): { update(world: World, sink: AudioSink): void
           acc += d;
           while (acc >= STEP_DISTANCE) {
             acc -= STEP_DISTANCE;
-            sink.play('step', 1, 0);
+            sink.play('step', world.player.sneaking ? SNEAK_STEP_GAIN : 1, 0);
           }
         }
       }

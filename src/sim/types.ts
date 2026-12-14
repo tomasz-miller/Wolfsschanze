@@ -20,6 +20,8 @@ export interface Command {
   select?: WeaponId;
   /** Mouse wheel step: 1 = next owned weapon in slot order, -1 = previous, wrapping. Ignored when `select` is set. */
   cycle?: -1 | 1;
+  /** Left Shift held: move at PLAYER_SNEAK_SPEED. Set only when true, so vanilla commands and hashes are unchanged. */
+  sneak?: true;
   /** Squad advice from the tactical model (sim/ai/tactics.ts); absent or empty changes nothing, not even the rng. */
   tactics?: SquadAdvice[];
 }
@@ -78,6 +80,8 @@ export interface Player {
   god: boolean;
   /** True if the player actually moved this tick (set by the movement step); lowers enemy hit chance. */
   moved: boolean;
+  /** True only on a tick where the player moved with `Command.sneak`; deleted otherwise (never false). */
+  sneaking?: true;
 }
 
 export interface Door {
