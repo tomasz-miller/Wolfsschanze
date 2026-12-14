@@ -131,6 +131,11 @@ export class OutcomeTracker {
     this.pending = [];
   }
 
+  /** The prompt of the squad's latest decision opened this level (DEFAULT_PROMPT_ID for one without), null before one. */
+  promptOfSquad(squad: number): string | null {
+    return this.prompts.get(squad) ?? null;
+  }
+
   /** Opens the window of a decision whose order was just drawn; closes the squad's previous window as `replaced`. */
   open(entry: DecisionLogEntry & { chosen: OrderId }, world: World): void {
     const prev = this.windows.get(entry.squad);

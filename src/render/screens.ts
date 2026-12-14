@@ -1,6 +1,5 @@
 import { OPTION_RANGES } from '../game/options';
 import type { TacticsStatus } from '../tactics/client';
-import { LOG_ENTRIES, formatLogLines, type DecisionLogEntry } from '../tactics/log';
 import { layoutItems, type LaidItem, type UiState } from '../ui/menu';
 import { TEXT } from '../ui/text';
 import { drawText, textWidth } from './font';
@@ -236,30 +235,16 @@ export function tacticsHeaderText(status: TacticsStatus, squads: number, total: 
 }
 
 /**
- * F4 (dev only): one line over the decision log, drawn even with no decisions, so the log reads as on and says why it
- * is empty. Right-aligned to the view with a 2 px margin at row 2, in the log's ink and shadow.
+ * F4 (dev only): the one-line AI status, drawn even with no decisions, so it reads as on and says why nothing happens.
+ * Right-aligned to the view with a 2 px margin at row 2, in the screens' ink with a shadow.
  */
 export function drawTacticsHeader(fb: Framebuffer, header: TacticsHeader): void {
   const s = tacticsHeaderText(header.status, header.squads, header.total);
   text(fb, { shadow: true }, SCREEN_W - TACTICS_HEADER_MARGIN - textWidth(s), TACTICS_HEADER_Y, s, TEXT_INK);
 }
 
-/** Top of the F4 decision log: under the F3 readout's rows, whether or not that is shown. */
-export const TACTICS_LOG_Y = 12;
-const TACTICS_LOG_X = 2;
-/** 7 glyph rows plus the descender row; 6 entries x 3 lines end at row 156 with the shadow, inside VIEW_H. */
-const TACTICS_LOG_LINE = 8;
-
 /**
- * F4 (dev only): the last LOG_ENTRIES decisions, oldest at the top, three lines each (`formatLogLines`). Each entry's
- * first line is in the accent colour, so entries read apart without a gap.
+ * First row below the F4 header and the F3 readout's rows. Nothing is drawn from it any more (the F4 decision log is
+ * gone); kept so the header's test can check that it ends above this row.
  */
-export function drawTacticsLog(fb: Framebuffer, entries: readonly DecisionLogEntry[]): void {
-  let y = TACTICS_LOG_Y;
-  for (const e of entries.slice(-LOG_ENTRIES)) {
-    formatLogLines(e).forEach((line, i) => {
-      text(fb, { shadow: true }, TACTICS_LOG_X, y, line, i === 0 ? ACCENT : TEXT_INK);
-      y += TACTICS_LOG_LINE;
-    });
-  }
-}
+export const TACTICS_LOG_Y = 12;

@@ -226,6 +226,25 @@ describe('OutcomeTracker windows (AI-PROMPT Task 2)', () => {
     expect(res[0]!.score).toBe(-5 - SCORE_WEIGHTS.death);
   });
 
+  it('snapshot path: a wounded member hit non-lethally in the draw batch loses exactly that hit', () => {
+    const w = mk();
+    const t = new OutcomeTracker();
+    t.startLevel(1);
+    setStates(w, { 2: 'chase' });
+    enemy(w, 2).health = 20;
+    // The step before the draw: track() sees the lone guard 2 (squad 2) wounded at 20 hp.
+    w.tick = 100;
+    t.track([], w);
+    // The step at tick 100 draws the order and hits guard 2 for 5: open sees 15 hp, the snapshot says 20.
+    w.tick = 101;
+    const batch: SimEvent[] = [{ t: 'orderChosen', squad: 2, order: 'push' }, hurt(w, 2, 5)];
+    t.open(entry(2, 100, 'push'), w);
+    expect(outcomes(t.track(batch, w))).toEqual([]);
+    w.tick = 100 + TTL_TICKS;
+    const [o] = outcomes(t.track([], w));
+    expect(o).toMatchObject({ decision: '1:2:100', reason: 'ttl', hpLost: 5, deaths: 0 });
+  });
+
   it('playerDied closes every window; killedPlayer only for the killer squad', () => {
     const w = mk();
     const t = new OutcomeTracker();
@@ -311,6 +330,25 @@ describe('OutcomeTracker windows (AI-PROMPT Task 2)', () => {
     }
     expect(res).toHaveLength(1);
     expect(res[0]).toMatchObject({ decision: `0:0:${start}`, reason: 'ttl', startTick: start, endTick: start + TTL_TICKS });
+  });
+});
+
+describe('OutcomeTracker.promptOfSquad (AI-PROMPT Task 4)', () => {
+  it("is the prompt of the squad's latest decision this level, null before one, cleared by startLevel", () => {
+    const w = mk();
+    const t = new OutcomeTracker();
+    t.startLevel(1);
+    setStates(w, { 0: 'chase', 1: 'chase', 2: 'chase' });
+    expect(t.promptOfSquad(0)).toBeNull();
+    t.open(entry(0, 10, 'push', 'vT'), w);
+    t.open(entry(2, 10, 'push'), w);
+    expect(t.promptOfSquad(0)).toBe('vT');
+    expect(t.promptOfSquad(2)).toBe(DEFAULT_PROMPT_ID);
+    t.open(entry(0, 20, 'hold', 'v1'), w);
+    expect(t.promptOfSquad(0)).toBe('v1');
+    expect(t.promptOfSquad(1)).toBeNull();
+    t.startLevel(2);
+    expect(t.promptOfSquad(0)).toBeNull();
   });
 });
 

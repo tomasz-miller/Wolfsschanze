@@ -1,4 +1,6 @@
 import type { KeyValueStore } from '../platform/storage';
+import { parseAb } from '../tactics/ab';
+import { DEFAULT_PROMPT_ID } from '../tactics/prompts';
 import { AMMO_MAX } from '../sim/tuning';
 import type { Player } from '../sim/types';
 
@@ -19,6 +21,21 @@ export function sessionStoreFor(
   mem: KeyValueStore,
 ): KeyValueStore {
   return flags.loadout || flags.levels || flags.dev ? mem : real;
+}
+
+/**
+ * The prompt versions a `?dev` page splits squads between (`PromptAssigner` arms): the pair of `?ab=v1,v2` when
+ * `parseAb` accepts it, otherwise the default prompt alone. An `ab` parameter that is present but invalid is reported
+ * once through `warn`.
+ */
+export function abArms(search: string, warn: (msg: string) => void = console.warn): string[] {
+  const pair = parseAb(search);
+  if (pair) return [...pair];
+  const raw = new URLSearchParams(search).get('ab');
+  if (raw !== null) {
+    warn(`[dev] ignoring ab=${JSON.stringify(raw)}: it needs two different known prompt ids; using ${DEFAULT_PROMPT_ID} only`);
+  }
+  return [DEFAULT_PROMPT_ID];
 }
 
 export type DevCheat = 'giveAll' | 'god' | 'frameTime' | 'tacticsLog';

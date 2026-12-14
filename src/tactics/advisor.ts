@@ -144,11 +144,10 @@ export class TacticsAdvisor {
       .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS)
       .sort((a, b) => last(a) - last(b) || a - b);
     for (const squad of due) {
-      // squads() lists only squads with a living fighting member, so the assignment below is for a squad that is sent.
+      // A squad without a living member is skipped before it gets a prompt, so it never takes an A/B slot.
+      if (!world.enemies.some((e) => inSquads(e) && e.state !== 'dead' && squadOf(world, e) === squad)) continue;
       const prompt = this.promptFor(squad);
-      const request = buildRequest(world, squad, prompt);
-      if (request.state.members.length === 0) continue;
-      this.send(world, squad, prompt.id, request);
+      this.send(world, squad, prompt.id, buildRequest(world, squad, prompt));
       return;
     }
   }
