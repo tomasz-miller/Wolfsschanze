@@ -6,6 +6,7 @@ import { canSee } from '../sim/ai/perception';
 import { squadOf } from '../sim/ai/tactics';
 import { BURST_WINDOW } from '../sim/tuning';
 import type { AiState, Enemy, OrderId, World } from '../sim/types';
+import { PROMPTS, type PromptVersion } from './prompts';
 
 /**
  * What a squad knows, for the tactical decision model (Task 4, spec criterion 2). Built only from the squad's own
@@ -60,29 +61,8 @@ export interface DecisionRequest {
   questions: Record<'order' | 'aggression', DecisionQuestion>;
 }
 
-/**
- * The questions sent with every request. `order.criteria` keys are ORDER_IDS in that order (sim/ai/tactics.ts);
- * `aggression.criteria` are levels 0 cautious, 1 normal, 2 reckless.
- */
-export const QUESTIONS = {
-  order: {
-    type: 'choice',
-    instructions: 'Choose the squad order for the next few seconds of the gunfight.',
-    criteria: {
-      hold: 'Keep fighting as now: chase, shoot, search.',
-      push: 'Close in on the player and press the attack.',
-      flank: "Circle round to the player's last known spot from another side.",
-      ambush: 'Wait beside the nearest door and shoot whoever comes through.',
-      fallBack: 'Pull back to the partner or post and keep distance.',
-      raiseAlarm: 'Run to the alarm switch and raise the alarm.',
-    },
-  },
-  aggression: {
-    type: 'score',
-    instructions: 'How much risk the squad should take.',
-    criteria: ['Cautious: keep distance, stay alive.', 'Normal: fight steadily.', 'Reckless: get close, ignore losses.'],
-  },
-} as const satisfies Record<'order' | 'aggression', DecisionQuestion>;
+/** The questions of prompt v1, kept under this name for existing callers (AI-PROMPT: the texts live in prompts.ts). */
+export const QUESTIONS = PROMPTS.v1.questions;
 
 /** BFS radius for `doorsWithin8`. */
 const DOOR_STEPS = 8;
@@ -119,24 +99,12 @@ function switchFronts(world: World): number[] {
   return fronts;
 }
 
-function situation(s: Omit<SquadState, 'situation'>, total: number): string {
-  if (s.members.length === 0) return 'No member alive.';
-  const parts = [
-    `${s.members.length} of ${total} alive`,
-    s.playerSeenAt ? 'player in sight' : s.members.some((m) => m.lastSeen) ? 'player out of sight' : 'player never seen',
-    `${s.heardShotsLast3s} shots heard`,
-    `alarm ${s.alarm}`,
-  ];
-  if (s.alarmSwitchSteps !== null) parts.push(`switch ${s.alarmSwitchSteps} steps away`);
-  parts.push(`${s.doorsWithin8} doors near`);
-  return `${parts.join(', ')}.`;
-}
-
 /**
  * The request for `squad` (squadOf id). Pure: reads the world, changes nothing, draws no rng. A squad with no living
- * member (or an unknown id) gives an empty `members` list; Task 5 decides whether to send it.
+ * member (or an unknown id) gives an empty `members` list; Task 5 decides whether to send it. `prompt` supplies the
+ * situation text and the questions; the state fields do not depend on it.
  */
-export function buildRequest(world: World, squad: number): DecisionRequest {
+export function buildRequest(world: World, squad: number, prompt: PromptVersion = PROMPTS.v1): DecisionRequest {
   const all = world.enemies.filter((e) => inSquads(e) && squadOf(world, e) === squad).sort((a, b) => a.id - b.id);
   const living = all.filter((e) => e.state !== 'dead');
 
@@ -182,5 +150,5 @@ export function buildRequest(world: World, squad: number): DecisionRequest {
     doorsWithin8: doors.size,
     partnerAlive,
   };
-  return { state: { situation: situation(state, all.length), ...state }, questions: QUESTIONS };
+  return { state: { situation: prompt.situation(state, all.length), ...state }, questions: prompt.questions };
 }

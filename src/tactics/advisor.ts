@@ -2,7 +2,9 @@ import { squadOf, squads } from '../sim/ai/tactics';
 import type { SquadAdvice, World } from '../sim/types';
 import { parseAnswer } from './answer';
 import { HttpStatusError, type LoopbackPermission, type TacticsClient, type TacticsStatus } from './client';
+import type { PromptAssigner } from './ab';
 import type { DecisionLogEntry } from './log';
+import { DEFAULT_PROMPT_ID, PROMPTS, type PromptVersion } from './prompts';
 import { buildRequest, type DecisionRequest } from './state';
 
 /**
@@ -31,6 +33,8 @@ interface Flight {
   epoch: number;
   sentTick: number;
   sentAt: number;
+  /** Id of the prompt version `request` was built with. */
+  prompt: string;
   request: DecisionRequest;
   vanilla: DecisionLogEntry['vanilla'];
   controller: AbortController;
@@ -44,6 +48,8 @@ interface HealthProbe {
 
 interface Ready {
   advice: SquadAdvice;
+  /** The server's JSON as the client resolved it, before parseAnswer. */
+  answer: unknown;
   flight: Flight;
   latencyMs: number;
 }
@@ -92,6 +98,10 @@ export class TacticsAdvisor {
     private readonly client: TacticsClient,
     private readonly log?: (e: DecisionLogEntry) => void,
     clock: AdvisorClock = {},
+    /** Picks each squad's prompt version; without one every request uses DEFAULT_PROMPT_ID. */
+    private readonly assigner?: PromptAssigner,
+    /** The versions an assigned id is looked up in; an id not in it falls back to DEFAULT_PROMPT_ID. */
+    private readonly prompts: Readonly<Record<string, PromptVersion>> = PROMPTS,
   ) {
     this.now = clock.now ?? (() => performance.now());
     this.setTimer = clock.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
@@ -108,10 +118,14 @@ export class TacticsAdvisor {
     else this.status = 'off';
   }
 
-  /** A new level (or restart): drops requests, answers and periods of the previous epoch; re-probes after a failure. */
+  /**
+   * A new level (or restart): drops requests, answers and periods of the previous epoch and the squads' prompt
+   * assignment; re-probes after a failure.
+   */
   startLevel(epoch: number): void {
     this.epoch = epoch;
     this.reset();
+    this.assigner?.startLevel();
     if (this.enabled && this.status === 'noServer') {
       this.stopProbe();
       this.probe++;
@@ -130,11 +144,20 @@ export class TacticsAdvisor {
       .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS)
       .sort((a, b) => last(a) - last(b) || a - b);
     for (const squad of due) {
-      const request = buildRequest(world, squad);
+      // squads() lists only squads with a living fighting member, so the assignment below is for a squad that is sent.
+      const prompt = this.promptFor(squad);
+      const request = buildRequest(world, squad, prompt);
       if (request.state.members.length === 0) continue;
-      this.send(world, squad, request);
+      this.send(world, squad, prompt.id, request);
       return;
     }
+  }
+
+  /** The squad's assigned prompt version, or the default one without an assigner or for an id not in `prompts`. */
+  private promptFor(squad: number): PromptVersion {
+    const id = this.assigner?.versionFor(squad) ?? DEFAULT_PROMPT_ID;
+    if (Object.hasOwn(this.prompts, id)) return this.prompts[id]!;
+    return Object.hasOwn(this.prompts, DEFAULT_PROMPT_ID) ? this.prompts[DEFAULT_PROMPT_ID]! : PROMPTS.v1;
   }
 
   /** Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped. */
@@ -151,19 +174,22 @@ export class TacticsAdvisor {
         latencyMs: r.latencyMs,
         request: r.flight.request,
         probs: r.advice,
+        prompt: r.flight.prompt,
+        answer: r.answer,
         vanilla: r.flight.vanilla,
       });
     }
     return out;
   }
 
-  private send(world: World, squad: number, request: DecisionRequest): void {
+  private send(world: World, squad: number, prompt: string, request: DecisionRequest): void {
     const controller = new AbortController();
     const flight: Flight = {
       squad,
       epoch: this.epoch,
       sentTick: world.tick,
       sentAt: this.now(),
+      prompt,
       request,
       vanilla: vanillaOf(world, squad),
       controller,
@@ -200,7 +226,7 @@ export class TacticsAdvisor {
     if (!this.claim(flight)) return;
     const advice = parseAnswer(json, flight.squad);
     if (!advice) return;
-    this.ready.set(flight.squad, { advice, flight, latencyMs: this.now() - flight.sentAt });
+    this.ready.set(flight.squad, { advice, answer: json, flight, latencyMs: this.now() - flight.sentAt });
   }
 
   private failed(flight: Flight, err: unknown): void {
