@@ -1,9 +1,9 @@
 import type { Vec2 } from '../core/math';
 import { canSee } from './ai/perception';
-import { activateBoss, becomeAlerted, isOnDuty } from './ai/state';
+import { activateBoss, becomeAlerted, isOnDuty, startInvestigating } from './ai/state';
 import { doorAt, isPassable } from './doors';
 import { flood } from './flood';
-import { BURST_SHOTS, BURST_THRESHOLD, NOISE_MAX_DIST } from './tuning';
+import { BURST_SHOTS, BURST_THRESHOLD, NOISE_MAX_DIST, STEP_NOISE_DIST } from './tuning';
 import type { Enemy, WeaponId, World } from './types';
 
 /**
@@ -37,11 +37,12 @@ export function propagateNoise(world: World, at: Vec2, maxDist: number = NOISE_M
 
 /**
  * Enemies react to a player shot fired at `at` (R13a), before the AI tick so the reaction shows in the same tick.
- * An enemy on duty (isOnDuty: stand, patrol, return) or searching that hears it turns to the shot, takes it as
- * `lastSeen` and becomes alerted (normal reaction delay, `alert`, a dog's `bark`); its partner is alarmed the same way
- * afterwards, as with sight. Any other living enemy only takes the shot as `lastSeen`, and only while it cannot see
- * the player. A boss that hears it is activated instead (R16e); an active one only takes it as `lastSeen` like the rest.
- * Every shot is recorded in `playerShots` for the burst alarm, with its burst weight unless that is 1 (Task 15d).
+ * An enemy on duty (isOnDuty: stand, patrol, return, investigate) or searching that hears it turns to the shot, takes
+ * it as `lastSeen` and becomes alerted (normal reaction delay, `alert`, a dog's `bark`); its partner is alarmed the
+ * same way afterwards, as with sight. Any other living enemy only takes the shot as `lastSeen`, and only while it
+ * cannot see the player. A boss that hears it is activated instead (R16e); an active one only takes it as `lastSeen`
+ * like the rest. Every shot is recorded in `playerShots` for the burst alarm, with its burst weight unless that is 1
+ * (Task 15d).
  */
 function hearShot(world: World, at: Vec2, weapon: WeaponId): void {
   const ids = propagateNoise(world, at);
@@ -76,5 +77,21 @@ export function hearPlayerShots(world: World, from: number): void {
   for (let i = from; i < end; i++) {
     const ev = world.events[i]!;
     if (ev.t === 'shot' && ev.by === 'player') hearShot(world, ev.pos, ev.weapon);
+  }
+}
+
+/**
+ * The player's footsteps this tick (AI stage A Task 3; step() calls it after the move, only when the player moved
+ * without sneaking). Every enemy on duty (isOnDuty: stand, patrol, return, investigate) that hears them within
+ * STEP_NOISE_DIST (propagateNoise: closed doors block, decor does not) investigates the player's position
+ * (startInvestigating). A boss, even an inactive one, and a boss's dogs (`owner`) never hear steps. No `alert`, no
+ * event, no rng value: the enemy only turns and walks there; sight does the rest.
+ */
+export function hearPlayerSteps(world: World): void {
+  const at = world.player.pos;
+  for (const id of propagateNoise(world, at, STEP_NOISE_DIST)) {
+    const e = world.enemies.find((x) => x.id === id);
+    if (!e || e.kind === 'boss' || e.owner !== undefined || !isOnDuty(e)) continue;
+    startInvestigating(world, e, at);
   }
 }

@@ -114,6 +114,11 @@ export type AiState =
   | 'search'
   /** Walking back to the spawn position after an alarm switch-off, then stand (Task 13b). */
   | 'return'
+  /**
+   * On duty but heard the player's footsteps (AI stage A Task 3): walks to the heard spot (`investigate`), looks around
+   * there for SEARCH_TIME, then returns to duty.
+   */
+  | 'investigate'
   | 'pain'
   | 'dead';
 
@@ -165,6 +170,11 @@ export interface Enemy {
   deathTick: number;
   /** runToAlarm: centre of the tile in front of the alarm switch the enemy runs to (R13c). */
   runTo?: Vec2;
+  /**
+   * investigate: where the footsteps were heard, while the enemy still walks there; deleted on arrival (it then looks
+   * around) and outside investigate (see setState).
+   */
+  investigate?: Vec2;
   /** Alarm-mode search: centre of the tile the enemy wanders around; unset while it still heads for `lastSeen` (R13f). */
   wander?: Vec2;
   /** Alarm-mode search: seconds left pausing at the current spot. */

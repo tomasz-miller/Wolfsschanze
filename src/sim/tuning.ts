@@ -117,6 +117,11 @@ export const BOSS_DOGS_TOTAL = 6;
 
 /** A player firearm shot is heard by enemies at most this many tiles away along passable tiles (R13a). */
 export const NOISE_MAX_DIST = 20;
+/**
+ * The player's footsteps (walking, not sneaking) are heard by enemies on duty at most this many tiles away, along the
+ * same flood as shots (AI stage A Task 3).
+ */
+export const STEP_NOISE_DIST = 3;
 /** An alerted guard or soldier runs for an alarm switch only if the tile in front of it is at most this far (R13c). */
 export const ALARM_SWITCH_MAX_PATH = 12;
 /**

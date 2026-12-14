@@ -17,7 +17,7 @@ export const FIGHTING_STATES: ReadonlySet<AiState> = new Set<AiState>(['alerted'
  * `returnHome` survives only search: any other state (chase on sight, alerted on a shot, the return itself) ends the
  * pending return to duty, so an enemy that later loses the player searches and stands as before (Task 13b).
  * A squad `order` survives only the fighting states (FIGHTING_STATES): death, a return to duty or a run for the alarm
- * ends it (Task 3a).
+ * ends it (Task 3a). The heard spot `investigate` survives only investigate (AI stage A Task 3).
  */
 export function setState(e: Enemy, s: AiState): void {
   e.state = s;
@@ -34,14 +34,47 @@ export function setState(e: Enemy, s: AiState): void {
     e.returnHome = false;
   }
   if (!FIGHTING_STATES.has(s)) delete e.order;
+  if (s !== 'investigate') delete e.investigate;
 }
 
 /**
- * True if the enemy is at its duty and not yet fighting: standing, patrolling, or returning to its post after an alarm
- * switch-off (Task 13b). These states react alike to sight, noise, hits, the knife backstab and the alarm.
+ * True if the enemy is at its duty and not yet fighting: standing, patrolling, returning to its post after an alarm
+ * switch-off (Task 13b), or investigating footsteps (AI stage A Task 3). These states react alike to sight, noise,
+ * hits, the knife backstab and the alarm.
  */
 export function isOnDuty(e: Enemy): boolean {
-  return e.state === 'stand' || e.state === 'patrol' || e.state === 'return';
+  return e.state === 'stand' || e.state === 'patrol' || e.state === 'return' || e.state === 'investigate';
+}
+
+/**
+ * The enemy heard a noise at `at` that makes it look (footsteps, AI stage A Task 3): it investigates the spot.
+ * - From any other state: enters investigate facing `at`, with no path and `repath` 0, so it plans at once.
+ * - Already investigating a spot in the same tile as `at`: nothing changes (it keeps its path and facing).
+ * - Already investigating, walking to another tile or looking around: `at` becomes the new spot, it faces it and drops
+ *   its path, but `repath` is kept, so path searches stay at most one per REPATH_INTERVAL. Looking around, the
+ *   look-around starts again once it has walked there.
+ * The caller decides who hears (sim/noise.ts); this draws no rng value and emits no event.
+ */
+export function startInvestigating(world: World, e: Enemy, at: Vec2): void {
+  const cur = e.investigate;
+  if (
+    e.state === 'investigate' &&
+    cur !== undefined &&
+    Math.floor(cur.x) === Math.floor(at.x) &&
+    Math.floor(cur.y) === Math.floor(at.y)
+  ) {
+    return;
+  }
+  if (e.state !== 'investigate') {
+    setState(e, 'investigate');
+    e.repath = 0;
+  }
+  e.investigate = { x: at.x, y: at.y };
+  e.angle = angleTo(e.pos, at);
+  e.path = [];
+  e.stall = 0;
+  e.blocked = 0;
+  e.blockedBy = undefined;
 }
 
 /**

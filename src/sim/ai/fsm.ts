@@ -150,7 +150,7 @@ function turnRound(e: Enemy): void {
 
 /**
  * True if the enemy is actively trying to move (chasing, patrolling, running for the alarm, wandering in an alarm
- * search or returning to duty) and is held up or giving way right now.
+ * search, returning to duty or walking to heard footsteps) and is held up or giving way right now.
  */
 function isPushing(b: Enemy): boolean {
   const moving =
@@ -158,7 +158,8 @@ function isPushing(b: Enemy): boolean {
     b.state === 'patrol' ||
     b.state === 'runToAlarm' ||
     b.state === 'search' ||
-    b.state === 'return';
+    b.state === 'return' ||
+    b.state === 'investigate';
   return moving && (b.blocked > 0 || b.giveWay > 0);
 }
 
@@ -776,6 +777,54 @@ function walkHome(world: World, e: Enemy): void {
   if (e.path.length === 0 && e.giveWay === 0 && dist(e.pos, home) <= ARRIVE_EPS) standAtPost(e);
 }
 
+/**
+ * `investigate` tick without sight of the player (AI stage A Task 3). With a heard spot (`investigate`) it walks at
+ * walking speed to the centre of that spot's tile like a patrol to a waypoint (findPath, unlocked doors opened on the
+ * way, path searches at most one per REPATH_INTERVAL). It is there once the path is walked out within ARRIVE_EPS of
+ * that centre; no path, or stuck behind another enemy or a decor footprint (advance returns true), ends the walk where
+ * it is. Either way the spot is cleared and `stateTime` restarts: it looks around in place (turning at
+ * SEARCH_TURN_SPEED) and after SEARCH_TIME returns to duty (returnToDuty: a patroller resumes its route, anyone else
+ * walks back to its post).
+ */
+function investigate(world: World, e: Enemy): void {
+  const spot = e.investigate;
+  if (!spot) {
+    if (e.stateTime >= SEARCH_TIME) {
+      returnToDuty(e);
+      return;
+    }
+    e.angle = normAngle(e.angle + SEARCH_TURN_SPEED * DT);
+    return;
+  }
+  const goal = centreOf(spot);
+  if (e.path.length === 0 && e.giveWay === 0) {
+    if (dist(e.pos, goal) <= ARRIVE_EPS) {
+      endInvestigateWalk(e);
+      return;
+    }
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, goal);
+    if (path === null) {
+      endInvestigateWalk(e);
+      return;
+    }
+    e.path = path.length > 0 ? path : [goal];
+  }
+  if (advance(world, e, goal)) {
+    endInvestigateWalk(e);
+    return;
+  }
+  if (e.path.length === 0 && e.giveWay === 0 && dist(e.pos, goal) <= ARRIVE_EPS) endInvestigateWalk(e);
+}
+
+/** The walk to the heard spot is over (arrived, no path or stuck): clear the spot and start the look-around. */
+function endInvestigateWalk(e: Enemy): void {
+  delete e.investigate;
+  e.stateTime = 0;
+  dropPath(e);
+}
+
 function search(world: World, e: Enemy): void {
   if (canSee(world, e)) {
     if (e.order?.kind === 'ambush') delete e.order; // seen: the ambush is over (R6)
@@ -830,6 +879,7 @@ export function updateEnemies(world: World): void {
       case 'stand':
       case 'patrol':
       case 'return':
+      case 'investigate':
         if (canSee(world, e)) {
           becomeAlerted(world, e);
           const partner = byId(world, e.partner);
@@ -838,6 +888,8 @@ export function updateEnemies(world: World): void {
           patrol(world, e);
         } else if (e.state === 'return') {
           walkHome(world, e);
+        } else if (e.state === 'investigate') {
+          investigate(world, e);
         }
         break;
       case 'alerted':
