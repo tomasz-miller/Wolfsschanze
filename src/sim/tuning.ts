@@ -122,6 +122,11 @@ export const NOISE_MAX_DIST = 20;
  * same flood as shots (AI stage A Task 3).
  */
 export const STEP_NOISE_DIST = 3;
+/**
+ * An enemy on duty hears the player open a closed door at most this many tiles from the door tile, along the same flood
+ * as shots (AI stage A Task 4); one that sees the door's centre notices it at any distance it can see.
+ */
+export const DOOR_NOISE_DIST = 6;
 /** An alerted guard or soldier runs for an alarm switch only if the tile in front of it is at most this far (R13c). */
 export const ALARM_SWITCH_MAX_PATH = 12;
 /**

@@ -48,16 +48,21 @@ export function lineOfSight(world: World, a: Vec2, b: Vec2): boolean {
 }
 
 /**
- * True if a living enemy sees the player: within VIEW_RANGE, within VIEW_HALF_ANGLE of its facing, and with grid
- * line of sight (lineOfSight).
+ * True if the enemy's eyes see point `p`: within VIEW_RANGE, within VIEW_HALF_ANGLE of its facing, and with grid line
+ * of sight (lineOfSight; the tile holding `p` never blocks, so a closed door's own centre is seen). Does not check
+ * whether the enemy is alive.
  */
-export function canSee(world: World, e: Enemy): boolean {
-  if (e.state === 'dead') return false;
-  const p = world.player.pos;
+export function seesPoint(world: World, e: Enemy, p: Vec2): boolean {
   const dx = p.x - e.pos.x;
   const dy = p.y - e.pos.y;
   const d2 = dx * dx + dy * dy;
   if (d2 > VIEW_RANGE * VIEW_RANGE) return false;
   if (Math.cos(e.angle) * dx + Math.sin(e.angle) * dy < COS_HALF_ANGLE * Math.sqrt(d2)) return false;
   return lineOfSight(world, e.pos, p);
+}
+
+/** True if a living enemy sees the player (seesPoint at the player's position). */
+export function canSee(world: World, e: Enemy): boolean {
+  if (e.state === 'dead') return false;
+  return seesPoint(world, e, world.player.pos);
 }

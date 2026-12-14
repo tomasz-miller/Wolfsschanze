@@ -53,10 +53,12 @@ export function isOnDuty(e: Enemy): boolean {
  * - Already investigating, walking to another tile or looking around: `at` becomes the new spot, it faces it and drops
  *   its path, but `repath` is kept, so path searches stay at most one per REPATH_INTERVAL. Looking around, the
  *   look-around starts again once it has walked there.
- * - While it gives way (`giveWay` > 0) the jam bookkeeping (`giveWay`, `blocked`, `blockedBy`, `stall`) is kept, so it
- *   goes on backing away from the enemy it jammed with and that enemy still sees the jam; it heads for the new spot
- *   once the give-way is over. Otherwise the jam bookkeeping goes with the old path, as in dropPath.
- * The give-way count `yields` is kept in every case: the RETURN_MAX_GIVE_WAYS cap counts for the whole investigation.
+ * - Already investigating and giving way (`giveWay` > 0): the jam bookkeeping (`giveWay`, `blocked`, `blockedBy`,
+ *   `stall`) is kept, so it goes on backing away from the enemy it jammed with and that enemy still sees the jam; it
+ *   heads for the new spot once the give-way is over. Otherwise the jam bookkeeping goes with the old path, as in
+ *   dropPath. Entry from another state goes through setState, which clears all of it.
+ * Once investigating, the give-way count `yields` is kept across new spots: the RETURN_MAX_GIVE_WAYS cap counts for the
+ * whole investigation (setState zeroes it on entry).
  * The caller decides who hears (sim/noise.ts); this draws no rng value and emits no event.
  */
 export function startInvestigating(world: World, e: Enemy, at: Vec2): void {

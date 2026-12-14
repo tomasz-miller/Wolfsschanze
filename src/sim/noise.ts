@@ -1,10 +1,11 @@
+import { angleTo } from '../core/math';
 import type { Vec2 } from '../core/math';
-import { canSee } from './ai/perception';
+import { canSee, seesPoint } from './ai/perception';
 import { activateBoss, becomeAlerted, isOnDuty, startInvestigating } from './ai/state';
 import { doorAt, isPassable } from './doors';
 import { flood } from './flood';
-import { BURST_SHOTS, BURST_THRESHOLD, NOISE_MAX_DIST, STEP_NOISE_DIST } from './tuning';
-import type { Enemy, WeaponId, World } from './types';
+import { BURST_SHOTS, BURST_THRESHOLD, DOOR_NOISE_DIST, NOISE_MAX_DIST, STEP_NOISE_DIST } from './tuning';
+import type { Door, Enemy, WeaponId, World } from './types';
 
 /**
  * Sound passes a tile that is passable (isPassable: not solid, not under a moving pushwall, a door open at least
@@ -93,5 +94,51 @@ export function hearPlayerSteps(world: World): void {
     const e = world.enemies.find((x) => x.id === id);
     if (!e || e.kind === 'boss' || e.owner !== undefined || !isOnDuty(e)) continue;
     startInvestigating(world, e, at);
+  }
+}
+
+/**
+ * The tile an enemy checks after a door opened (AI stage A Task 4): the centre of the door's neighbour on the passage
+ * axis, on the enemy's side. The axis is E-W when both the N and S neighbours are not empty (the renderer's door plane
+ * x = tx + 0.5), else N-S. The side is the sign of the enemy's offset from the door centre along that axis; an offset of
+ * exactly 0 takes the negative side (W or N).
+ */
+function doorFront(world: World, d: Door, from: Vec2): Vec2 {
+  const ew = world.grid.tile(d.x, d.y - 1) !== 'empty' && world.grid.tile(d.x, d.y + 1) !== 'empty';
+  const offset = ew ? from.x - (d.x + 0.5) : from.y - (d.y + 0.5);
+  const side = offset > 0 ? 1 : -1;
+  return ew ? { x: d.x + side + 0.5, y: d.y + 0.5 } : { x: d.x + 0.5, y: d.y + side + 0.5 };
+}
+
+/**
+ * The player started opening the closed door `d` (AI stage A Task 4; tryUse calls it only then, never for a door an
+ * enemy opens, a closing one reopened or one already open). Every enemy on duty (isOnDuty: stand, patrol, return,
+ * investigate) that sees the door's centre (seesPoint) or hears it within DOOR_NOISE_DIST (propagateNoise from the
+ * door tile, which the flood always includes, so it spreads to both sides) investigates the tile in front of the door
+ * on its side (doorFront, startInvestigating; one already investigating is retargeted). If both members of an alert
+ * pair notice, only the one nearer its own target (straight line; a tie goes to the lower id) investigates; the other
+ * only turns to the door's centre and keeps its state, path and the rest. A boss, even an inactive one, a boss's dogs
+ * (`owner`) and an enemy whose centre is in the door tile itself never notice. No `alert`, no event, no rng value.
+ */
+export function noticeDoor(world: World, d: Door): void {
+  const centre = { x: d.x + 0.5, y: d.y + 0.5 };
+  const heard = new Set(propagateNoise(world, centre, DOOR_NOISE_DIST));
+  const noticing: { e: Enemy; target: Vec2; dist: number }[] = [];
+  for (const e of world.enemies) {
+    if (e.kind === 'boss' || e.owner !== undefined || !isOnDuty(e)) continue;
+    // An enemy in the door tile itself has no side to go to (unreachable in play: a door never closes on anyone).
+    if (Math.floor(e.pos.x) === d.x && Math.floor(e.pos.y) === d.y) continue;
+    if (!heard.has(e.id) && !seesPoint(world, e, centre)) continue;
+    const target = doorFront(world, d, e.pos);
+    noticing.push({ e, target, dist: Math.hypot(target.x - e.pos.x, target.y - e.pos.y) });
+  }
+  // Decided from the positions before anyone changes; startInvestigating and the turn move no one.
+  for (const n of noticing) {
+    const p = n.e.partner === undefined ? undefined : noticing.find((m) => m.e.id === n.e.partner);
+    if (p && (p.dist < n.dist || (p.dist === n.dist && p.e.id < n.e.id))) {
+      n.e.angle = angleTo(n.e.pos, centre);
+    } else {
+      startInvestigating(world, n.e, n.target);
+    }
   }
 }
