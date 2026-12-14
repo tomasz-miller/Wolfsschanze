@@ -644,7 +644,7 @@ class LogTest(ServerCase):
         self.assertEqual(len(self.lines()), 1)
 
     def test_concurrent_entries_are_whole_lines(self):
-        # 4 at once: more than the listen backlog (5 on macOS) can be reset by the OS before the server sees them.
+        # 4 at once, each with a 16 KB body; the burst test below covers more connections than that.
         results = []
         threads = [threading.Thread(target=lambda i=i: results.append(self.log({**LOG_ENTRY, 'i': i, 'pad': 'x' * 16000})[0]))
                    for i in range(4)]
@@ -689,6 +689,52 @@ class LogTest(ServerCase):
         self.assertFalse(any('do-not-log-me' in l for l in self.logs))
         self.assertFalse(any('Traceback' in l for l in self.logs))
         self.assertEqual(len([l for l in self.logs if not l.startswith('POST /v1/log 500 ')]), 1)
+
+    def test_failed_write_leaves_no_partial_line(self):
+        # A write that stops half way (disk full): the fragment must go, so the next line is not glued onto it.
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 1})[0], 204)
+        real = self.run_log._file
+
+        class HalfWrite:
+            def write(self, data):
+                real.write(bytes(data)[:len(data) // 2])
+                real.flush()
+                raise OSError(28, 'No space left on device')
+
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+        self.run_log._file = HalfWrite()
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 2})[0], 500)
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 3})[0], 204)
+        lines = self.lines()
+        self.assertEqual([json.loads(l)['n'] for l in lines], [1, 3])
+
+    def test_a_burst_of_16_parallel_entries_all_get_204(self):
+        # The game sends bursts (lifetime records at level end): the listen backlog must not reset any of them.
+        n = 16
+        barrier = threading.Barrier(n)
+        results = []
+
+        def send(i):
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+            try:
+                barrier.wait()
+                conn.request('POST', '/v1/log', json.dumps({**LOG_ENTRY, 'i': i}).encode(),
+                             {'Content-Type': 'application/json'})
+                results.append(conn.getresponse().status)
+            except OSError as e:
+                results.append(type(e).__name__)
+            finally:
+                conn.close()
+
+        threads = [threading.Thread(target=send, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(results, [204] * n)
+        self.assertEqual(sorted(json.loads(l)['i'] for l in self.lines()), list(range(n)))
 
     def test_decide_still_works_with_a_run_log(self):
         status, _, body = self.post({'state': {}, 'questions': QUESTIONS})
@@ -852,6 +898,22 @@ class CliTest(unittest.TestCase):
                                       '--origin', 'http://a.test:1', '--origin', 'http://b.test:2'])
         self.assertEqual((args.model, args.port), ('/cli/model', 9000))
         self.assertEqual(args.origins, ['http://a.test:1', 'http://b.test:2'])
+
+    def _main_runs_dir(self, argv):
+        stub = mock.Mock(model_name='m', server_address=('127.0.0.1', 8765))
+        stub.serve_forever.side_effect = KeyboardInterrupt
+        with mock.patch.object(server, 'check_model_dir'), mock.patch.object(server, 'wait_for_engine'), \
+                mock.patch.object(server, 'make_server', return_value=stub) as make, mock.patch('sys.stderr'):
+            server.main(argv)
+        stub.server_close.assert_called_once_with()
+        return make.call_args.kwargs['runs_dir']
+
+    def test_main_passes_runs_to_make_server(self):
+        self.assertEqual(self._main_runs_dir(['--model', '/m', '--runs', '~/r']),
+                         os.path.abspath(os.path.expanduser('~/r')))
+
+    def test_main_without_runs_uses_the_default_runs_dir(self):
+        self.assertEqual(self._main_runs_dir(['--model', '/m']), server.DEFAULT_RUNS_DIR)
 
     def test_load_engine_imports_the_model_repo_engine_lazily(self):
         with tempfile.TemporaryDirectory() as tmp:

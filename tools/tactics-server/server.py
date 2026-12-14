@@ -185,7 +185,8 @@ class RunLog:
     The file name never depends on anything a client sent. The directory (parents too) and the file are created on the
     first line actually written. Every line is one JSON object, ASCII only, with the server's `received` time; it is
     flushed at once. `append` returns False, writing nothing, when the line would take the file over `max_bytes`, and
-    raises OSError when the disk refuses. One lock serialises appends across handler threads.
+    raises OSError when the disk refuses, after cutting off any part of the line it wrote. One lock serialises appends
+    across handler threads.
     """
 
     def __init__(self, dir: str, max_bytes: int = MAX_LOG_BYTES, clock: Callable[[], float] = time.time):
@@ -208,14 +209,20 @@ class RunLog:
             try:
                 if self._file is None:
                     os.makedirs(self.dir, exist_ok=True)
-                    self._file = open(self.path, 'ab')
+                    self._file = open(self.path, 'ab', buffering=0)  # Unbuffered: close never writes leftovers.
                     self._size = os.fstat(self._file.fileno()).st_size
-                self._file.write(data)
-                self._file.flush()
-                self._size += len(data)
             except OSError:
+                self._close()
+                raise
+            try:
+                view = memoryview(data)
+                while view:  # A raw write may be short.
+                    view = view[self._file.write(view):]
+            except OSError:
+                self._truncate(self._size)  # Drop the half-written line, so the next one starts on a clean line.
                 self._close()  # The next append reopens the file and reads its real size.
                 raise
+            self._size += len(data)
             return True
 
     def close(self) -> None:
@@ -227,6 +234,12 @@ class RunLog:
             return os.stat(self.path).st_size
         except FileNotFoundError:
             return 0
+
+    def _truncate(self, size: int) -> None:
+        try:
+            os.ftruncate(self._file.fileno(), size)
+        except OSError:
+            pass
 
     def _close(self) -> None:
         f, self._file = self._file, None
@@ -503,6 +516,7 @@ class Handler(BaseHTTPRequestHandler):
 class TacticsServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_port = False
+    request_queue_size = 64  # The default 5 makes macOS reset connections in a burst of logs (level end).
 
     def __init__(self, port: int, worker: EngineWorker, origins: Iterable[str], model_name: str,
                  log: Callable[[str], None], run_log: RunLog):

@@ -68,13 +68,15 @@ in another directory. The directory and the file are created only when the first
 depends on anything the page sends. `runs/` is git-ignored.
 
 - A message is a JSON object (body at most 64 KiB) with `v` = `1`, `type` one of `decision`, `outcome`, `lifetime`,
-  `run`, `status`, and `session` = 1 to 64 letters, digits or dashes; anything else gets 400. `status` messages get 204
-  and are not written.
+  `run`, `status`, and `session` = 1 to 64 letters, digits or dashes. `status` messages get 204 and are not written.
+- Answers: 204 on success; 400 not such a message (or not JSON); 411 no `Content-Length`; 413 a body over 64 KiB;
+  403 a foreign `Host` or `Origin`; 405 a method other than `POST` or `OPTIONS`; 507 log full; 500 a disk error.
 - Each line is the message as compact, ASCII-only JSON plus `received`, the server's UTC time with milliseconds
   (`2026-12-14T12:00:01.234Z`; it replaces a `received` the page sent), flushed at once. Entries from concurrent
   requests never interleave.
 - A file stops at 50 MiB: a line that would take it over gets 507 `{"error": "log full"}` and nothing is written.
-  Restart the server to start a new file. A disk error gets 500 and one line on stderr, never the message.
+  Restart the server to start a new file. A disk error gets 500 and one line on stderr, never the message; any part of
+  the line already written is cut off again, so every line stays whole.
 - Logging runs on the request thread, so it never waits behind a decision. The same `Host`/`Origin` checks and CORS
   apply as for the other endpoints.
 - Only `?dev` sessions of the game send logs.
