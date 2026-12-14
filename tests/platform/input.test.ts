@@ -91,6 +91,56 @@ describe('createInput', () => {
     input.dispose();
   });
 
+  it('a Shift held through onBlur is restored by a locked mousemove or a keydown that reports shiftKey', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    win.dispatchEvent(ev('keydown', { code: 'ShiftLeft', repeat: false, shiftKey: true }));
+    input.onBlur();
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+    // Modifiers do not auto-repeat keydown: the next mousemove is the first sign that Shift is still down.
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: true }));
+    expect(input.consumeCommand(1).sneak).toBe(true);
+
+    input.onBlur();
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: true, shiftKey: true }));
+    const c = input.consumeCommand(1);
+    expect(c.sneak).toBe(true);
+    expect(c.forward).toBe(1);
+    input.dispose();
+  });
+
+  it('a stale ShiftLeft is removed by an event that reports no Shift', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    // The keyup was lost (for example released outside the window): an event with shiftKey false clears it.
+    win.dispatchEvent(ev('keydown', { code: 'ShiftLeft', repeat: false, shiftKey: true }));
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: false }));
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+
+    win.dispatchEvent(ev('keydown', { code: 'ShiftLeft', repeat: false, shiftKey: true }));
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false, shiftKey: false }));
+    const c = input.consumeCommand(1);
+    expect('sneak' in c).toBe(false);
+    expect(c.forward).toBe(1);
+    input.dispose();
+  });
+
+  it('right Shift alone does not sneak in normal play, even on events that report shiftKey', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    win.dispatchEvent(ev('keydown', { code: 'ShiftRight', repeat: false, shiftKey: true }));
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: true }));
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false, shiftKey: true }));
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+    // Left Shift pressed too sneaks; releasing it while right Shift stays down stops the sneak.
+    win.dispatchEvent(ev('keydown', { code: 'ShiftLeft', repeat: false, shiftKey: true }));
+    expect(input.consumeCommand(1).sneak).toBe(true);
+    win.dispatchEvent(ev('keyup', { code: 'ShiftLeft', shiftKey: true }));
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: true }));
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+    input.dispose();
+  });
+
   it('ShiftLeft is not preventDefaulted without the pointer lock', () => {
     const { win, input } = setup();
     const down = ev('keydown', { code: 'ShiftLeft', repeat: false });

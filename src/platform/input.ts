@@ -71,8 +71,26 @@ export function createInput(
   /** timeStamp of the wheel event that last stepped; null after blur. */
   let lastWheelStep: number | null = null;
 
+  /**
+   * Re-derives Shift from the event's modifier state. onBlur clears `held`, and a modifier held through that never
+   * repeats its keydown (macOS), so a Shift still down would stop the sneak. With `shiftKey` true and neither Shift in
+   * `held`, ShiftLeft is added (so right Shift also sneaks after a clear); with `shiftKey` false both are dropped (a
+   * keyup lost outside the window). ShiftRight is tracked in `held` only so that, outside a clear, right Shift alone
+   * never sneaks; it is not a handled key and is never preventDefaulted.
+   */
+  const syncShift = (e: MouseEvent | KeyboardEvent): void => {
+    if (e.shiftKey === true) {
+      if (!state.held.has('ShiftLeft') && !state.held.has('ShiftRight')) state.held.add('ShiftLeft');
+    } else if (e.shiftKey === false) {
+      state.held.delete('ShiftLeft');
+      state.held.delete('ShiftRight');
+    }
+  };
+
   const onKeyDown = (e: Event): void => {
     const k = e as KeyboardEvent;
+    if (k.code === 'ShiftRight') state.held.add('ShiftRight');
+    syncShift(k);
     if (!HANDLED_KEYS.has(k.code)) return;
     if (locked()) k.preventDefault();
     else if (k.code === 'Space') k.preventDefault(); // no page scroll
@@ -91,7 +109,9 @@ export function createInput(
     state.held.delete((e as KeyboardEvent).code);
   };
   const onMouseMove = (e: Event): void => {
-    if (locked()) state.mouseDx += (e as MouseEvent).movementX;
+    if (!locked()) return;
+    state.mouseDx += (e as MouseEvent).movementX;
+    syncShift(e as MouseEvent);
   };
   const onMouseDown = (e: Event): void => {
     if ((e as MouseEvent).button === 0 && locked()) {
