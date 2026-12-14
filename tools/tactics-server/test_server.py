@@ -461,6 +461,276 @@ class InputLimitsTest(ServerCase):
         self.assertEqual(status, 200)
 
 
+LOG_ENTRY = {'v': 1, 'type': 'decision', 'session': 'run-42-abc', 'squad': 3, 'probs': [0.25, 0.75]}
+
+
+class LogTest(ServerCase):
+    """POST /v1/log appends dev telemetry to <runs>/<server start>.jsonl, one JSON object per line."""
+
+    START = 1797249600.0  # 2026-12-14T12:00:00Z
+    NOW = 1797249601.234  # 2026-12-14T12:00:01.234Z
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # A runs dir that does not exist yet (parents included): the server creates it on the first written line.
+        self.runs = os.path.join(tmp.name, 'a', 'runs')
+        self.times = [self.START]
+        self.run_log = server.RunLog(self.runs, clock=lambda: self.times[-1])
+        self.server_kwargs = {'run_log': self.run_log}
+        super().setUp()
+        self.times.append(self.NOW)
+
+    def log(self, body, headers=None):
+        h = {'Content-Type': 'application/json'}
+        h.update(headers or {})
+        return self.request('POST', '/v1/log', body, h)
+
+    def files(self):
+        return sorted(os.listdir(self.runs)) if os.path.isdir(self.runs) else []
+
+    def lines(self):
+        files = self.files()
+        self.assertEqual(len(files), 1)
+        with open(os.path.join(self.runs, files[0]), encoding='ascii') as f:
+            return f.read().splitlines()
+
+    def test_valid_entry_gives_204_and_one_json_line_with_received(self):
+        status, headers, body = self.log(LOG_ENTRY)
+        self.assertEqual(status, 204)
+        self.assertEqual(body, b'')
+        start = time.strftime('%Y%m%d-%H%M%S', time.localtime(self.START))
+        self.assertEqual(self.files(), [f'{start}.jsonl'])
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0]), {**LOG_ENTRY, 'received': '2026-12-14T12:00:01.234Z'})
+        self.assertEqual(lines[0], json.dumps({**LOG_ENTRY, 'received': '2026-12-14T12:00:01.234Z'},
+                                              separators=(',', ':')))
+
+    def test_two_entries_give_two_lines_in_one_file(self):
+        self.assertEqual(self.log(LOG_ENTRY)[0], 204)
+        self.assertEqual(self.log({**LOG_ENTRY, 'type': 'outcome', 'score': 0.5})[0], 204)
+        lines = [json.loads(l) for l in self.lines()]
+        self.assertEqual([l['type'] for l in lines], ['decision', 'outcome'])
+
+    def test_line_is_ascii_and_one_line_whatever_the_strings_hold(self):
+        entry = {**LOG_ENTRY, 'note': 'Dąb\nsecond line '}
+        self.assertEqual(self.log(entry)[0], 204)
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0])['note'], 'Dąb\nsecond line ')
+
+    def test_client_received_field_is_replaced(self):
+        self.assertEqual(self.log({**LOG_ENTRY, 'received': 'forged'})[0], 204)
+        self.assertEqual(json.loads(self.lines()[0])['received'], '2026-12-14T12:00:01.234Z')
+
+    def test_invalid_entries_give_400_and_no_file(self):
+        for bad in (
+            [LOG_ENTRY],
+            'decision',
+            {**LOG_ENTRY, 'type': 'nope'},
+            {**LOG_ENTRY, 'type': 1},
+            {k: v for k, v in LOG_ENTRY.items() if k != 'type'},
+            {**LOG_ENTRY, 'v': 2},
+            {**LOG_ENTRY, 'v': True},
+            {**LOG_ENTRY, 'v': 1.0},
+            {**LOG_ENTRY, 'v': '1'},
+            {k: v for k, v in LOG_ENTRY.items() if k != 'v'},
+            {**LOG_ENTRY, 'session': '../x'},
+            {**LOG_ENTRY, 'session': 'a' * 65},
+            {**LOG_ENTRY, 'session': ''},
+            {**LOG_ENTRY, 'session': 'abc\n'},
+            {**LOG_ENTRY, 'session': 'ab/c'},
+            {**LOG_ENTRY, 'session': 42},
+            {**LOG_ENTRY, 'session': ['abc']},
+            {k: v for k, v in LOG_ENTRY.items() if k != 'session'},
+        ):
+            with self.subTest(body=bad):
+                status, headers, body = self.log(bad)
+                self.assertEqual(status, 400)
+                self.assertEqual(headers['Content-Type'], 'application/json')
+                self.assertIn('error', json.loads(body))
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_session_of_64_chars_is_accepted(self):
+        self.assertEqual(self.log({**LOG_ENTRY, 'session': 'A-9' * 21 + 'z'})[0], 204)
+
+    def test_bad_json_and_non_finite_numbers_give_400_and_no_file(self):
+        for raw in (b'{"v": 1, ', b'{"v": 1, "type": "run", "session": "s", "x": NaN}',
+                    b'{"v": 1, "type": "run", "session": "s", "x": 1e999}'):
+            with self.subTest(body=raw):
+                status, _, body = self.log(raw)
+                self.assertEqual(status, 400)
+                self.assertIn('error', json.loads(body))
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_foreign_origin_gives_403_and_no_file(self):
+        status, headers, body = self.log(LOG_ENTRY, {'Origin': 'http://evil.example'})
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body), {'error': 'forbidden'})
+        self.assertFalse([h for h in headers if h.lower().startswith('access-control-')])
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_allowed_origin_is_served_with_allow_origin(self):
+        status, headers, _ = self.log(LOG_ENTRY, {'Origin': ORIGIN})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers['Access-Control-Allow-Origin'], ORIGIN)
+
+    def test_body_over_64_kib_gives_413_and_no_file(self):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            conn.putrequest('POST', '/v1/log')
+            conn.putheader('Content-Type', 'application/json')
+            conn.putheader('Content-Length', str(64 * 1024 + 1))
+            conn.endheaders()
+            res = conn.getresponse()
+            self.assertEqual(res.status, 413)
+            self.assertIn('error', json.loads(res.read()))
+        finally:
+            conn.close()
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_missing_content_length_gives_411(self):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            conn.putrequest('POST', '/v1/log')
+            conn.putheader('Content-Type', 'application/json')
+            conn.endheaders()
+            res = conn.getresponse()
+            self.assertEqual(res.status, 411)
+            self.assertIn('error', json.loads(res.read()))
+        finally:
+            conn.close()
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_over_max_bytes_gives_507_log_full_and_leaves_the_file_unchanged(self):
+        self.assertEqual(self.log(LOG_ENTRY)[0], 204)
+        path = os.path.join(self.runs, self.files()[0])
+        with open(path, 'rb') as f:
+            before = f.read()
+        self.run_log.max_bytes = len(before) * 2 - 1  # The same line again would need exactly 2x.
+        status, _, body = self.log(LOG_ENTRY)
+        self.assertEqual(status, 507)
+        self.assertEqual(json.loads(body), {'error': 'log full'})
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), before)
+        self.run_log.max_bytes = len(before) * 2
+        self.assertEqual(self.log(LOG_ENTRY)[0], 204)
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_first_line_over_max_bytes_creates_no_file(self):
+        self.run_log.max_bytes = 10
+        self.assertEqual(self.log(LOG_ENTRY)[0], 507)
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_status_type_gives_204_and_writes_nothing(self):
+        status, _, body = self.log({**LOG_ENTRY, 'type': 'status'})
+        self.assertEqual(status, 204)
+        self.assertEqual(body, b'')
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_log_answers_while_the_engine_is_blocked_in_a_decide(self):
+        self.engine.gate = threading.Event()
+        self.addCleanup(self.engine.gate.set)
+        t = threading.Thread(target=self.post, args=({'state': {}, 'questions': QUESTIONS},))
+        t.start()
+        self.assertTrue(wait_until(lambda: self.engine.active == 1))
+        started = time.perf_counter()
+        self.assertEqual(self.log(LOG_ENTRY)[0], 204)
+        self.assertLess(time.perf_counter() - started, 1.0)
+        self.assertEqual(self.engine.active, 1)
+        self.engine.gate.set()
+        t.join()
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_concurrent_entries_are_whole_lines(self):
+        # 4 at once: more than the listen backlog (5 on macOS) can be reset by the OS before the server sees them.
+        results = []
+        threads = [threading.Thread(target=lambda i=i: results.append(self.log({**LOG_ENTRY, 'i': i, 'pad': 'x' * 16000})[0]))
+                   for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(results, [204] * 4)
+        self.assertEqual(sorted(json.loads(l)['i'] for l in self.lines()), list(range(4)))
+
+    def test_preflight_from_allowed_origin_gets_cors_headers(self):
+        status, headers, _ = self.request('OPTIONS', '/v1/log', None, {
+            'Origin': ORIGIN, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers['Access-Control-Allow-Origin'], ORIGIN)
+        self.assertIn('POST', headers['Access-Control-Allow-Methods'])
+        self.assertEqual(headers['Access-Control-Allow-Headers'], 'Content-Type')
+        self.assertFalse(os.path.exists(self.runs))
+
+    def test_get_gives_405(self):
+        status, headers, body = self.request('GET', '/v1/log')
+        self.assertEqual(status, 405)
+        self.assertEqual(headers['Allow'], 'POST, OPTIONS')
+        self.assertIn('error', json.loads(body))
+
+    def test_server_log_has_method_path_status_and_never_the_body(self):
+        self.log({**LOG_ENTRY, 'marker': 'do-not-log-me'})
+        self.log({**LOG_ENTRY, 'type': 'bad', 'marker': 'do-not-log-me'})
+        lines = [l for l in self.logs if '/v1/log' in l]
+        self.assertTrue(any(l.startswith('POST /v1/log 204 ') for l in lines))
+        self.assertTrue(any(l.startswith('POST /v1/log 400 ') for l in lines))
+        self.assertFalse(any('do-not-log-me' in l for l in self.logs))
+
+    def test_write_failure_gives_500_and_one_log_line_without_the_body(self):
+        blocker = os.path.dirname(self.runs)
+        with open(blocker, 'w') as f:  # A file where the runs dir's parent should be: makedirs fails.
+            f.write('')
+        self.logs.clear()
+        status, _, body = self.log({**LOG_ENTRY, 'marker': 'do-not-log-me'})
+        self.assertEqual(status, 500)
+        self.assertEqual(json.loads(body), {'error': 'internal error'})
+        self.assertFalse(any('do-not-log-me' in l for l in self.logs))
+        self.assertFalse(any('Traceback' in l for l in self.logs))
+        self.assertEqual(len([l for l in self.logs if not l.startswith('POST /v1/log 500 ')]), 1)
+
+    def test_decide_still_works_with_a_run_log(self):
+        status, _, body = self.post({'state': {}, 'questions': QUESTIONS})
+        self.assertEqual((status, json.loads(body)), (200, ANSWER))
+        self.assertFalse(os.path.exists(self.runs))
+
+
+class RunLogTest(unittest.TestCase):
+    def test_file_name_is_the_local_start_time_and_never_from_the_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = server.RunLog(tmp, clock=lambda: 1797249600.0)
+            self.addCleanup(log.close)
+            start = time.strftime('%Y%m%d-%H%M%S', time.localtime(1797249600.0))
+            self.assertEqual(log.path, os.path.join(tmp, f'{start}.jsonl'))
+            self.assertTrue(log.append({**LOG_ENTRY, 'session': 'other', 'path': '../../x'}))
+            self.assertEqual(os.listdir(tmp), [f'{start}.jsonl'])
+
+    def test_default_max_bytes_is_50_mib(self):
+        self.assertEqual(server.RunLog('/nonexistent').max_bytes, 50 * 1024 * 1024)
+
+    def test_make_server_defaults_runs_dir_next_to_server_py(self):
+        srv = server.make_server(FakeEngine(), port=0, log=lambda _l: None)
+        try:
+            here = os.path.dirname(os.path.abspath(server.__file__))
+            self.assertEqual(srv.run_log.dir, os.path.join(here, 'runs'))
+        finally:
+            srv.server_close()
+
+    def test_make_server_takes_a_runs_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = server.make_server(FakeEngine(), port=0, log=lambda _l: None, runs_dir=tmp)
+            try:
+                self.assertEqual(srv.run_log.dir, tmp)
+            finally:
+                srv.server_close()
+
+    def test_cli_runs_option(self):
+        with mock.patch.dict(os.environ, {'WOLFS_TACTICS_MODEL': '/m'}):
+            self.assertIsNone(server.parse_args([]).runs)
+            self.assertEqual(server.parse_args(['--runs', '/tmp/r']).runs, '/tmp/r')
+
+
 class EngineThreadTest(unittest.TestCase):
     """R14: one engine thread loads the model and runs every decide (MLX streams are per thread)."""
 

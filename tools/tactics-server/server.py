@@ -4,9 +4,11 @@ Serves an MLX build of bison-1 or groundhog-1 to the game on 127.0.0.1 only:
 
     GET  /health        -> {"ok": true, "model": "<model dir name>"}
     POST /v1/systemone  -> DecisionEngine.decide(state, questions), as the model card describes it
+    POST /v1/log        -> 204; dev telemetry appended as one JSON line to <runs>/<server start>.jsonl
 
 Python standard library only; mlx is imported lazily by the model repo's own engine package (load_engine).
 One engine thread loads the model and runs every decide (MLX streams are per thread); handlers queue jobs for it.
+/v1/log is written on the handler thread under RunLog's lock, so it never waits behind a decide.
 """
 from __future__ import annotations
 
@@ -18,10 +20,12 @@ import json
 import math
 import os
 import queue
+import re
 import sys
 import threading
 import time
 import traceback
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Iterable, Optional
@@ -42,7 +46,15 @@ MAX_QUESTIONS = 8
 
 HEALTH = '/health'
 DECIDE = '/v1/systemone'
-ALLOWED = {HEALTH: ('GET', 'OPTIONS'), DECIDE: ('POST', 'OPTIONS')}
+LOG = '/v1/log'
+ALLOWED = {HEALTH: ('GET', 'OPTIONS'), DECIDE: ('POST', 'OPTIONS'), LOG: ('POST', 'OPTIONS')}
+
+DEFAULT_RUNS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runs')
+MAX_LOG_BYTES = 50 * 1024 * 1024
+LOG_VERSION = 1
+LOG_TYPES = frozenset({'decision', 'outcome', 'lifetime', 'run', 'status'})
+LOG_UNWRITTEN = frozenset({'status'})  # Accepted (204) but never written.
+SESSION_RE = re.compile(r'[A-Za-z0-9-]{1,64}')  # Used with fullmatch.
 
 
 def _stderr_log(line: str) -> None:
@@ -160,6 +172,83 @@ class EngineWorker:
                 job.error = e
                 self._log(traceback.format_exc().rstrip())
             job.done.set()
+
+
+def _iso_utc(t: float) -> str:
+    """UTC ISO 8601 with milliseconds, e.g. 2026-12-14T12:00:01.234Z."""
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+class RunLog:
+    """Appends dev telemetry to `<dir>/<YYYYMMDD-HHMMSS>.jsonl`, named from the time it was made (local time).
+
+    The file name never depends on anything a client sent. The directory (parents too) and the file are created on the
+    first line actually written. Every line is one JSON object, ASCII only, with the server's `received` time; it is
+    flushed at once. `append` returns False, writing nothing, when the line would take the file over `max_bytes`, and
+    raises OSError when the disk refuses. One lock serialises appends across handler threads.
+    """
+
+    def __init__(self, dir: str, max_bytes: int = MAX_LOG_BYTES, clock: Callable[[], float] = time.time):
+        self.dir = dir
+        self.max_bytes = max_bytes
+        self.clock = clock
+        self.path = os.path.join(dir, time.strftime('%Y%m%d-%H%M%S', time.localtime(clock())) + '.jsonl')
+        self._lock = threading.Lock()
+        self._file: Optional[Any] = None
+        self._size = 0
+
+    def append(self, entry: dict[str, Any]) -> bool:
+        with self._lock:
+            line = json.dumps({**entry, 'received': _iso_utc(self.clock())}, ensure_ascii=True, allow_nan=False,
+                              separators=(',', ':')) + '\n'
+            data = line.encode('ascii')
+            size = self._size if self._file is not None else self._existing_size()
+            if size + len(data) > self.max_bytes:
+                return False
+            try:
+                if self._file is None:
+                    os.makedirs(self.dir, exist_ok=True)
+                    self._file = open(self.path, 'ab')
+                    self._size = os.fstat(self._file.fileno()).st_size
+                self._file.write(data)
+                self._file.flush()
+                self._size += len(data)
+            except OSError:
+                self._close()  # The next append reopens the file and reads its real size.
+                raise
+            return True
+
+    def close(self) -> None:
+        with self._lock:
+            self._close()
+
+    def _existing_size(self) -> int:
+        try:
+            return os.stat(self.path).st_size
+        except FileNotFoundError:
+            return 0
+
+    def _close(self) -> None:
+        f, self._file = self._file, None
+        if f is not None:
+            try:
+                f.close()
+            except OSError:
+                pass
+
+
+def _log_entry_error(payload: dict[str, Any]) -> Optional[str]:
+    """Why a telemetry entry is refused, or None when it is valid."""
+    v = payload.get('v')
+    if type(v) is not int or v != LOG_VERSION:  # A bool is an int in Python: excluded by the exact type check.
+        return f'"v" must be {LOG_VERSION}'
+    kind = payload.get('type')
+    if not isinstance(kind, str) or kind not in LOG_TYPES:
+        return '"type" must be one of ' + ', '.join(sorted(LOG_TYPES))
+    session = payload.get('session')
+    if not isinstance(session, str) or SESSION_RE.fullmatch(session) is None:
+        return '"session" must be 1-64 letters, digits or dashes'
+    return None
 
 
 class RequestError(Exception):
@@ -281,6 +370,8 @@ class Handler(BaseHTTPRequestHandler):
             self._preflight(path)
         elif path == HEALTH:
             self._send_json(HTTPStatus.OK, {'ok': True, 'model': self.server.model_name})
+        elif path == LOG:
+            self._log_entry()
         else:
             self._decide()
 
@@ -312,7 +403,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # Decisions -------------------------------------------------------------------------------
 
-    def _read_payload(self) -> tuple[Any, dict[str, Any]]:
+    def _read_json_object(self) -> dict[str, Any]:
+        """The request body as a JSON object: Content-Length required, at most MAX_BODY, read whole, strict JSON."""
         length = self.headers.get('Content-Length')
         if length is None:
             raise RequestError(HTTPStatus.LENGTH_REQUIRED, 'Content-Length required')
@@ -334,6 +426,10 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(HTTPStatus.BAD_REQUEST, 'body is not valid JSON') from None
         if not isinstance(payload, dict):
             raise RequestError(HTTPStatus.BAD_REQUEST, 'body must be a JSON object')
+        return payload
+
+    def _read_payload(self) -> tuple[Any, dict[str, Any]]:
+        payload = self._read_json_object()
         if 'state' not in payload:
             raise RequestError(HTTPStatus.BAD_REQUEST, 'missing "state"')
         questions = payload.get('questions')
@@ -371,6 +467,36 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json(HTTPStatus.OK, raw=body)
 
+    # Telemetry -------------------------------------------------------------------------------
+
+    def _log_entry(self) -> None:
+        """Validate one telemetry entry and append it to the run log, on this handler thread (never the engine's)."""
+        try:
+            payload = self._read_json_object()
+        except RequestError as e:
+            self._send_json(e.status, {'error': e.message})
+            return
+        error = _log_entry_error(payload)
+        if error is not None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {'error': error})
+            return
+        if payload['type'] in LOG_UNWRITTEN:
+            self._send_json(HTTPStatus.NO_CONTENT)
+            return
+        try:
+            written = self.server.run_log.append(payload)
+        except OSError as e:  # One line, never the body: the path and the OS's reason only.
+            self.server.log(f'{self._label()} run log write failed: {type(e).__name__}: {_printable(str(e))}')
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {'error': 'internal error'})
+            return
+        except (TypeError, ValueError, RecursionError):  # Not expected after strict parsing; refuse, do not crash.
+            self._send_json(HTTPStatus.BAD_REQUEST, {'error': 'body cannot be logged'})
+            return
+        if not written:
+            self._send_json(HTTPStatus.INSUFFICIENT_STORAGE, {'error': 'log full'})
+            return
+        self._send_json(HTTPStatus.NO_CONTENT)
+
     do_GET = do_POST = do_OPTIONS = do_HEAD = do_PUT = do_DELETE = do_PATCH = _dispatch
 
 
@@ -379,8 +505,9 @@ class TacticsServer(ThreadingHTTPServer):
     allow_reuse_port = False
 
     def __init__(self, port: int, worker: EngineWorker, origins: Iterable[str], model_name: str,
-                 log: Callable[[str], None]):
+                 log: Callable[[str], None], run_log: RunLog):
         self.worker = worker
+        self.run_log = run_log
         self.origins = frozenset(origins)
         self.model_name = model_name
         self.log = log
@@ -389,22 +516,27 @@ class TacticsServer(ThreadingHTTPServer):
     def server_close(self) -> None:
         super().server_close()
         self.worker.stop()
+        self.run_log.close()
 
 
 def make_server(engine: Any = None, port: int = DEFAULT_PORT, origins: Iterable[str] = DEFAULT_ORIGINS,
                 model_name: str = '', log: Optional[Callable[[str], None]] = None, *,
                 worker: Optional[EngineWorker] = None, queue_size: int = QUEUE_SIZE,
-                decide_timeout: float = DECIDE_TIMEOUT_S) -> TacticsServer:
+                decide_timeout: float = DECIDE_TIMEOUT_S, runs_dir: Optional[str] = DEFAULT_RUNS_DIR,
+                run_log: Optional[RunLog] = None) -> TacticsServer:
     """A bound, not yet serving server on 127.0.0.1, its engine thread started after the bind.
 
     Give a built `engine` (any object with `decide(state, questions) -> dict`) or a `worker` with a factory.
+    Telemetry goes to a RunLog in `runs_dir` (None: DEFAULT_RUNS_DIR), named from now, or to the given `run_log`.
     """
     log = log or _stderr_log
     if worker is None:
         worker = EngineWorker(engine=engine, queue_size=queue_size, timeout=decide_timeout)
     if worker.log is None:
         worker.log = log
-    srv = TacticsServer(port, worker, origins, model_name, log)
+    if run_log is None:
+        run_log = RunLog(runs_dir if runs_dir is not None else DEFAULT_RUNS_DIR)
+    srv = TacticsServer(port, worker, origins, model_name, log, run_log)
     worker.start()
     return srv
 
@@ -459,6 +591,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument('--port', type=int, default=DEFAULT_PORT, help=f'port on {HOST} (default {DEFAULT_PORT})')
     parser.add_argument('--origin', dest='origins', action='append', metavar='URL',
                         help='allowed CORS origin, repeatable (default: ' + ', '.join(DEFAULT_ORIGINS) + ')')
+    parser.add_argument('--runs', metavar='DIR', default=None,
+                        help=f'directory for the dev telemetry run logs (default: {DEFAULT_RUNS_DIR})')
     args = parser.parse_args(argv)
     if not args.model:
         parser.error(f'no model: pass --model <path to the MLX repo> or set {MODEL_ENV}')
@@ -488,7 +622,9 @@ def main(argv: Optional[list[str]] = None) -> None:
     check_model_dir(model_dir)
     worker = EngineWorker(factory=lambda: load_engine(model_dir))
     # make_server binds before it starts the engine thread, so a busy port fails before the slow model load.
-    srv = make_server(port=args.port, origins=args.origins, model_name=os.path.basename(model_dir), worker=worker)
+    runs_dir = os.path.abspath(os.path.expanduser(args.runs)) if args.runs else DEFAULT_RUNS_DIR
+    srv = make_server(port=args.port, origins=args.origins, model_name=os.path.basename(model_dir), worker=worker,
+                      runs_dir=runs_dir)
     try:
         _stderr_log(f'loading {model_dir} ...')
         wait_for_engine(worker, model_dir)

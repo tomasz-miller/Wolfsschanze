@@ -4,3 +4,6 @@ dist/
 test-results/
 playwright-report/
 .DS_Store
+
+# Tactics server run logs (dev telemetry)
+tools/tactics-server/runs/

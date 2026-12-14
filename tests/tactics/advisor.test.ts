@@ -41,6 +41,7 @@ function fakeClient(
       return opts.health ? opts.health(signal) : Promise.resolve(true);
     },
     decide: (req, signal) => new Promise((resolve, reject) => calls.push({ req, signal, resolve, reject })),
+    log: () => Promise.resolve(),
     ...(opts.permission ? { permission: opts.permission } : {}),
   };
   return { client, calls, healthCalls: () => healthCalls };

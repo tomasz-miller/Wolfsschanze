@@ -6,6 +6,7 @@ Silicon and answers the game's squad questions (`order`, `aggression`). The game
 - Listens on `127.0.0.1` only (no option to change that), port 8765 by default. Requests whose `Host` is not
   `127.0.0.1:<port>` or `localhost:<port>`, or whose `Origin` is not allowed, get 403.
 - `GET /health` and `POST /v1/systemone` (`{state, questions}` in, the model card's answer shape out; body at most 64 KiB).
+- `POST /v1/log`: dev telemetry, appended to a run log (see Run logs); 204, no body.
 - CORS only for the game's dev origins, `http://localhost:5173` and `http://127.0.0.1:5173` (`--origin` replaces them; repeat it for every origin you need, the dev ones included).
   An `--origin` must match the `Origin` the browser sends exactly: scheme, host in lowercase and port (browsers leave
   out a scheme's default port); a trailing slash is dropped.
@@ -58,6 +59,25 @@ Tactical AI on; the status line should read "Local AI connected".
   ask about local network access. The prompt matters only for a page served from another address: allow it there.
   If it was blocked, the game shows "Browser blocked local access"; reset the permission in the site settings.
 - Safari is not supported.
+
+## Run logs
+
+`POST /v1/log` appends the game's dev telemetry to a JSONL file, one per server start:
+`tools/tactics-server/runs/<YYYYMMDD-HHMMSS>.jsonl` (the server's start time, local time). `--runs DIR` puts the files
+in another directory. The directory and the file are created only when the first line is written; the name never
+depends on anything the page sends. `runs/` is git-ignored.
+
+- A message is a JSON object (body at most 64 KiB) with `v` = `1`, `type` one of `decision`, `outcome`, `lifetime`,
+  `run`, `status`, and `session` = 1 to 64 letters, digits or dashes; anything else gets 400. `status` messages get 204
+  and are not written.
+- Each line is the message as compact, ASCII-only JSON plus `received`, the server's UTC time with milliseconds
+  (`2026-12-14T12:00:01.234Z`; it replaces a `received` the page sent), flushed at once. Entries from concurrent
+  requests never interleave.
+- A file stops at 50 MiB: a line that would take it over gets 507 `{"error": "log full"}` and nothing is written.
+  Restart the server to start a new file. A disk error gets 500 and one line on stderr, never the message.
+- Logging runs on the request thread, so it never waits behind a decision. The same `Host`/`Origin` checks and CORS
+  apply as for the other endpoints.
+- Only `?dev` sessions of the game send logs.
 
 ## Benchmark
 

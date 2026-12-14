@@ -11,6 +11,11 @@ export interface TacticsClient {
    * otherwise only on a network failure or an abort.
    */
   decide(req: DecisionRequest, signal: AbortSignal): Promise<unknown>;
+  /**
+   * Posts one dev telemetry message to the server's run log. Resolves when the server accepted it; rejects with
+   * HttpStatusError on a non-ok status (400 invalid, 507 log full, ...), otherwise on a network failure or an abort.
+   */
+  log(msg: object, signal?: AbortSignal): Promise<void>;
   /** The browser's loopback-network permission, if the client can tell. */
   permission?(): Promise<LoopbackPermission>;
 }
@@ -63,6 +68,15 @@ export function httpClient(
       } catch {
         return null;
       }
+    },
+    async log(msg, signal) {
+      const res = await call('/v1/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(msg),
+        ...(signal ? { signal } : {}),
+      });
+      if (!res.ok) throw new HttpStatusError(res.status);
     },
     async permission() {
       if (typeof navigator === 'undefined' || typeof navigator.permissions?.query !== 'function') return 'unknown';
