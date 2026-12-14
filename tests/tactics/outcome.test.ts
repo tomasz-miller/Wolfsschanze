@@ -192,10 +192,12 @@ describe('OutcomeTracker windows (AI-PROMPT Task 2)', () => {
     expect(o).toMatchObject({ reason: 'ttl', hpLost: h0, deaths: 1 });
   });
 
-  it('a member killed in the batch that drew the order counts as living at open, overkill capped at full health', () => {
+  it('without a track() before the draw, a member killed in the draw batch counts as living at open, overkill capped at full health', () => {
     const w = mk();
     const t = new OutcomeTracker();
     setStates(w, { 0: 'chase', 1: 'chase' });
+    // Fallback path: no track() ran before the step that drew the order (first step of a level), so the tracker has
+    // no health snapshot and rebuilds health at the draw from the batch, capped at the kind's ENEMY_HEALTH.
     w.tick = 101;
     const batch: SimEvent[] = [{ t: 'orderChosen', squad: 0, order: 'push' }, ...kill(w, 0, 250)];
     t.open(entry(0, 100, 'push'), w);
@@ -203,6 +205,25 @@ describe('OutcomeTracker windows (AI-PROMPT Task 2)', () => {
     w.tick = 100 + TTL_TICKS;
     const [o] = outcomes(t.track([], w));
     expect(o).toMatchObject({ reason: 'ttl', hpLost: ENEMY_HEALTH.guard, deaths: 1 });
+  });
+
+  it('kill on the draw tick counts only the health it had', () => {
+    const w = mk();
+    const t = new OutcomeTracker();
+    t.startLevel(1);
+    setStates(w, { 2: 'chase' });
+    enemy(w, 2).health = 5;
+    // The step before the draw: track() sees the lone guard 2 (squad 2) at 5 hp.
+    w.tick = 100;
+    t.track([], w);
+    // The step at tick 100 draws the order and kills guard 2 with a 20-dmg hit.
+    w.tick = 101;
+    const batch: SimEvent[] = [{ t: 'orderChosen', squad: 2, order: 'push' }, ...kill(w, 2, 20)];
+    t.open(entry(2, 100, 'push'), w);
+    const res = outcomes(t.track(batch, w));
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ decision: '1:2:100', reason: 'wiped', endTick: 101, hpLost: 5, deaths: 1 });
+    expect(res[0]!.score).toBe(-5 - SCORE_WEIGHTS.death);
   });
 
   it('playerDied closes every window; killedPlayer only for the killer squad', () => {

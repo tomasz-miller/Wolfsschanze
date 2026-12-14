@@ -103,8 +103,8 @@ interface Contact {
  * Contract per sim step, in this order: `TacticsLog.track(events)`, then `open(entry, world)` for each log entry that
  * just got its `chosen`, then `track(events, world)` with the same events. So `open` sees the world after the step that
  * drew the order, and the first `track` after it is that step's batch, which the window counts: a member's health at
- * open is its health after the step plus the damage of that batch's hits on it, and a member killed in that batch is
- * still counted as living at open. Outcomes of windows closed by `open` (`replaced`) come out of the next `track` or
+ * open is its health at the end of the previous `track` (see `prime`), and a member killed in that batch is still
+ * counted as living at open. Outcomes of windows closed by `open` (`replaced`) come out of the next `track` or
  * `endLevel`.
  *
  * Members of a window are the squad's members (squadOf, never the boss or his dogs) alive when the order was drawn,
@@ -117,6 +117,8 @@ export class OutcomeTracker {
   private readonly windows = new Map<number, Window>();
   private readonly prompts = new Map<number, string>();
   private readonly contacts = new Map<number, Contact>();
+  /** Health of every living squad-eligible enemy at the end of the latest track(): its health before the next step. */
+  private readonly lastHealth = new Map<number, number>();
   private pending: OutcomeRecord[] = [];
 
   /** A new level (or restart) with this advisor epoch: forgets every window, prompt and contact. */
@@ -125,6 +127,7 @@ export class OutcomeTracker {
     this.windows.clear();
     this.prompts.clear();
     this.contacts.clear();
+    this.lastHealth.clear();
     this.pending = [];
   }
 
@@ -216,6 +219,11 @@ export class OutcomeTracker {
       const c = this.contacts.get(ev.enemy);
       if (c && !c.emitted) out.push(this.lifetime(ev.enemy, c, world, true));
     }
+
+    this.lastHealth.clear();
+    for (const e of world.enemies) {
+      if (inSquads(e) && e.state !== 'dead') this.lastHealth.set(e.id, Math.max(0, e.health));
+    }
     return out;
   }
 
@@ -236,15 +244,22 @@ export class OutcomeTracker {
 
   /**
    * First track after open: the batch the order was drawn in. Hits on a member in it happened after the draw, so its
-   * health at open is its health after the step plus their damage, at most its kind's ENEMY_HEALTH (a killing hit in
-   * this batch hides how much of it was overkill); a member that died in it was alive at the draw.
+   * health at the draw is its health before that step: the `lastHealth` snapshot of the previous track(). Without one
+   * (the first step of a level) it is rebuilt as its health after the step plus their damage, at most its kind's
+   * ENEMY_HEALTH, which can over-count the overkill of a killing hit on an already wounded member. The batch's hits
+   * are then capped against that health in track() like any other. A member that died in the batch was alive at the
+   * draw.
    */
   private prime(w: Window, events: readonly SimEvent[]): void {
     w.primed = true;
+    for (const [id, m] of w.members) {
+      const before = this.lastHealth.get(id);
+      if (before !== undefined) m.remaining = before;
+    }
     for (const ev of events) {
       if (ev.t === 'hit' && typeof ev.target === 'number') {
         const m = w.members.get(ev.target);
-        if (m) m.remaining = Math.min(m.max, m.remaining + ev.dmg);
+        if (m && !this.lastHealth.has(ev.target)) m.remaining = Math.min(m.max, m.remaining + ev.dmg);
       } else if (ev.t === 'death') {
         const m = w.members.get(ev.enemy);
         if (m && !m.counted) {
