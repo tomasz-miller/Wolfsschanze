@@ -167,6 +167,9 @@ describe('enemy state machine', () => {
     const w = mk(grid, [{ type: 'enemy', kind: 'guard', x: 18.5, y: 2.5, facing: 'W' }]);
     const e = w.enemies[0]!;
     untilState(w, 'chase');
+    // The guard now runs in chase and would reach attack range within the window; an attack drops the path on its way
+    // back to chase. This test measures only the repath rate while chasing, so the guard never attacks.
+    e.cooldown = 1e9;
     const changes: number[] = [];
     let path = e.path;
     for (let i = 0; i < 240; i++) {
