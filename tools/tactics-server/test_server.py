@@ -710,6 +710,106 @@ class LogTest(ServerCase):
         lines = self.lines()
         self.assertEqual([json.loads(l)['n'] for l in lines], [1, 3])
 
+    def test_a_write_that_makes_no_progress_gives_500_at_once_and_the_log_goes_on(self):
+        # A raw write may return 0 or None (nothing written): retrying it forever would hold the lock and hang every
+        # later /v1/log. It must count as a disk error. GIVE_UP only bounds the test if the loop does spin.
+        GIVE_UP = 10000
+        for n, result in ((1, 0), (3, None)):
+            with self.subTest(write_returns=result):
+                self.assertEqual(self.log({**LOG_ENTRY, 'n': n})[0], 204)  # (Re)opens the file.
+                real = self.run_log._file
+                calls = []
+
+                class NoProgress:
+                    def write(self, data):
+                        calls.append(len(data))
+                        if len(calls) >= GIVE_UP:
+                            raise OSError(5, 'test gave up')
+                        return result
+
+                    def __getattr__(self, name):
+                        return getattr(real, name)
+
+                self.run_log._file = NoProgress()
+                started = time.perf_counter()
+                self.assertEqual(self.log({**LOG_ENTRY, 'n': n + 1})[0], 500)
+                self.assertLess(time.perf_counter() - started, 1.0)
+                self.assertEqual(len(calls), 1)
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 5})[0], 204)
+        self.assertEqual([json.loads(l)['n'] for l in self.lines()], [1, 3, 5])
+
+    def test_short_writes_that_succeed_give_one_whole_line(self):
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 1})[0], 204)
+        real = self.run_log._file
+        calls = []
+
+        class SevenBytes:
+            def write(self, data):
+                calls.append(len(data))
+                return real.write(bytes(data)[:7])
+
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+        self.run_log._file = SevenBytes()
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 2, 'pad': 'x' * 40})[0], 204)
+        self.assertGreater(len(calls), 5)
+        lines = self.lines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(json.loads(lines[1]), {**LOG_ENTRY, 'n': 2, 'pad': 'x' * 40,
+                                                'received': '2026-12-14T12:00:01.234Z'})
+
+    def test_a_fragment_left_when_the_cut_fails_is_never_merged_with_the_next_line(self):
+        # Disk full half way through a line, then ftruncate fails too: the fragment stays, as one broken line of its
+        # own; the next entry starts on a new line and parses.
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 1})[0], 204)
+        real = self.run_log._file
+
+        class HalfWrite:
+            def write(self, data):
+                real.write(bytes(data)[:len(data) // 2])
+                raise OSError(28, 'No space left on device')
+
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+        self.run_log._file = HalfWrite()
+        with mock.patch.object(server.os, 'ftruncate', side_effect=OSError(5, 'I/O error')):
+            self.assertEqual(self.log({**LOG_ENTRY, 'n': 2})[0], 500)
+        self.assertEqual(self.log({**LOG_ENTRY, 'n': 3})[0], 204)
+        lines = self.lines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(json.loads(lines[0])['n'], 1)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(lines[1])
+        self.assertEqual(json.loads(lines[2])['n'], 3)
+
+    def test_an_existing_file_ending_in_a_fragment_gets_a_newline_counted_in_the_cap(self):
+        os.makedirs(self.runs)
+        fragment = b'{"v":1,"type":"deci'
+        with open(self.run_log.path, 'wb') as f:
+            f.write(fragment)
+        line = json.dumps({**LOG_ENTRY, 'received': '2026-12-14T12:00:01.234Z'}, separators=(',', ':')) + '\n'
+        self.run_log.max_bytes = len(fragment) + len(line)  # Room for the line, not for the newline before it.
+        self.assertEqual(self.log(LOG_ENTRY)[0], 507)
+        self.run_log.max_bytes = len(fragment) + 1 + len(line)
+        self.assertEqual(self.log(LOG_ENTRY)[0], 204)
+        with open(self.run_log.path, 'rb') as f:
+            self.assertEqual(f.read(), fragment + b'\n' + line.encode('ascii'))
+        self.assertEqual(self.log(LOG_ENTRY)[0], 507)  # Full: the size counted the newline too.
+
+    def test_an_existing_file_ending_in_a_newline_or_empty_gets_no_extra_newline(self):
+        os.makedirs(self.runs)
+        line = json.dumps({**LOG_ENTRY, 'received': '2026-12-14T12:00:01.234Z'}, separators=(',', ':')) + '\n'
+        for before in (b'', b'{"old":1}\n'):
+            with self.subTest(before=before):
+                self.run_log.close()
+                with open(self.run_log.path, 'wb') as f:
+                    f.write(before)
+                self.assertEqual(self.log(LOG_ENTRY)[0], 204)
+                with open(self.run_log.path, 'rb') as f:
+                    self.assertEqual(f.read(), before + line.encode('ascii'))
+
     def test_a_burst_of_16_parallel_entries_all_get_204(self):
         # The game sends bursts (lifetime records at level end): the listen backlog must not reset any of them.
         n = 16

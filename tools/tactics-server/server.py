@@ -13,6 +13,7 @@ One engine thread loads the model and runs every decide (MLX streams are per thr
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib
 import importlib.machinery
 import importlib.util
@@ -185,8 +186,10 @@ class RunLog:
     The file name never depends on anything a client sent. The directory (parents too) and the file are created on the
     first line actually written. Every line is one JSON object, ASCII only, with the server's `received` time; it is
     flushed at once. `append` returns False, writing nothing, when the line would take the file over `max_bytes`, and
-    raises OSError when the disk refuses, after cutting off any part of the line it wrote. One lock serialises appends
-    across handler threads.
+    raises OSError when the disk refuses (a write that makes no progress counts as a refusal), after cutting off any
+    part of the line it wrote. If that cut fails too, the fragment stays as one broken line, but no later entry is merged
+    into it: when the file is (re)opened and does not end in a newline, the next line is written after one, which counts
+    towards `max_bytes`. One lock serialises appends across handler threads.
     """
 
     def __init__(self, dir: str, max_bytes: int = MAX_LOG_BYTES, clock: Callable[[], float] = time.time):
@@ -203,7 +206,12 @@ class RunLog:
             line = json.dumps({**entry, 'received': _iso_utc(self.clock())}, ensure_ascii=True, allow_nan=False,
                               separators=(',', ':')) + '\n'
             data = line.encode('ascii')
-            size = self._size if self._file is not None else self._existing_size()
+            if self._file is not None:
+                size = self._size  # An open file always ends in a newline: the last append wrote a whole line.
+            else:
+                size, torn = self._existing_tail()
+                if torn:
+                    data = b'\n' + data  # End the fragment a failed write left, so this line parses on its own.
             if size + len(data) > self.max_bytes:
                 return False
             try:
@@ -217,7 +225,10 @@ class RunLog:
             try:
                 view = memoryview(data)
                 while view:  # A raw write may be short.
-                    view = view[self._file.write(view):]
+                    n = self._file.write(view)
+                    if not n:  # 0 or None: nothing written; retrying would spin forever holding the lock.
+                        raise OSError(errno.EIO, 'short write')
+                    view = view[n:]
             except OSError:
                 self._truncate(self._size)  # Drop the half-written line, so the next one starts on a clean line.
                 self._close()  # The next append reopens the file and reads its real size.
@@ -229,11 +240,17 @@ class RunLog:
         with self._lock:
             self._close()
 
-    def _existing_size(self) -> int:
+    def _existing_tail(self) -> tuple[int, bool]:
+        """Size of the file on disk (0 if there is none) and whether it ends in a fragment (no final newline)."""
         try:
-            return os.stat(self.path).st_size
+            with open(self.path, 'rb') as f:
+                size = os.fstat(f.fileno()).st_size
+                if size == 0:
+                    return 0, False
+                f.seek(size - 1)
+                return size, f.read(1) != b'\n'
         except FileNotFoundError:
-            return 0
+            return 0, False
 
     def _truncate(self, size: int) -> None:
         try:
