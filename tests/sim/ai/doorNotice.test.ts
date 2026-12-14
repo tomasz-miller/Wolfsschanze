@@ -336,4 +336,31 @@ describe('door noticed', () => {
     expect(boss.state).toBe('stand');
     expect(boss.boss!.active).toBe(false);
   });
+
+  it('a guard round a corner checks the side it can reach without the door, even if its position projects across', () => {
+    // Door (5,3) between walls N and S: the passage runs E-W. The west room is x 1..4; the guard's corridor runs along
+    // row 1 (x 2..6) and down column 6 to the door's east neighbour (6,3). From (3,1) the guard projects onto the west
+    // side (offset -2), from (5,1) it is level with the door (offset 0, the old tie to W); either way only the east
+    // neighbour is reachable without the door tile. Both face east, so they only hear it (6 and 4 flood steps).
+    const CORNER = ['########', '##.....#', '######.#', '#....D.#', '#....#.#', '#....#.#', '########'];
+    const doorTile = { x: 5, y: 3 };
+    for (const x of [3.5, 5.5]) {
+      const w = mk(CORNER, [guard(x, 1.5, 'E')], { x: 4, y: 3, facing: 'E' });
+      const ev = run(w, 1, USE);
+      expect(ev).toEqual([{ t: 'door', x: 5, y: 3, open: true }]);
+      const g = e0(w);
+      expect(g.state).toBe('investigate');
+      expect(g.investigate).toEqual({ x: 6.5, y: 3.5 });
+
+      // It walks to the east neighbour and never sets foot in the door tile.
+      let n = 0;
+      while (e0(w).investigate && n < ticks(15)) {
+        run(w, 1);
+        n++;
+        expect(Math.floor(e0(w).pos.x) === doorTile.x && Math.floor(e0(w).pos.y) === doorTile.y).toBe(false);
+      }
+      expect(e0(w).investigate).toBeUndefined();
+      expect(dist(e0(w).pos, { x: 6.5, y: 3.5 })).toBeLessThan(1e-6);
+    }
+  });
 });
