@@ -150,7 +150,8 @@ function turnRound(e: Enemy): void {
 
 /**
  * True if the enemy is actively trying to move (chasing, patrolling, running for the alarm, wandering in an alarm
- * search, returning to duty or walking to heard footsteps) and is held up or giving way right now.
+ * search, returning to duty or walking to heard footsteps or a door the player opened) and is held up or giving way
+ * right now.
  */
 function isPushing(b: Enemy): boolean {
   const moving =

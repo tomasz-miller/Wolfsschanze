@@ -7,8 +7,9 @@ import type { Command, Enemy, SimEvent, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, IDLE, createWorld, step, takeEvents } from '../../src/sim/world';
 
 // The knife lesson on LEVEL_1 (AI stage A Task 5): the player starts in the coal cellar at (1.5, 25.5) facing east,
-// opens the door (5,25) and walks the 1-wide corridor (row 25) east to the lone sentry at (12.5, 25.5), who faces east,
-// his back to the corridor. The door is 7 flood steps from his tile, beyond DOOR_NOISE_DIST.
+// opens the door (5,25) and walks the 2-wide knife corridor (rows 25-26) east along row 25 to the lone sentry at
+// (12.5, 25.5), who faces east, his back to the corridor. The door is 7 flood steps from his tile, beyond
+// DOOR_NOISE_DIST.
 const SEED = 7;
 const SENTRY = { x: 12.5, y: 25.5 };
 const DOOR = { x: 5, y: 25 };

@@ -39,15 +39,16 @@ export function setState(e: Enemy, s: AiState): void {
 
 /**
  * True if the enemy is at its duty and not yet fighting: standing, patrolling, returning to its post after an alarm
- * switch-off (Task 13b), or investigating footsteps (AI stage A Task 3). These states react alike to sight, noise,
- * hits, the knife backstab and the alarm.
+ * switch-off (Task 13b), or investigating heard footsteps or a door the player opened (AI stage A Tasks 3-4). These
+ * states react alike to sight, noise, hits, the knife backstab and the alarm.
  */
 export function isOnDuty(e: Enemy): boolean {
   return e.state === 'stand' || e.state === 'patrol' || e.state === 'return' || e.state === 'investigate';
 }
 
 /**
- * The enemy heard a noise at `at` that makes it look (footsteps, AI stage A Task 3): it investigates the spot.
+ * The enemy heard footsteps or noticed a door the player opened (AI stage A Tasks 3-4) and checks `at`: it
+ * investigates the spot.
  * - From any other state: enters investigate facing `at`, with no path and `repath` 0, so it plans at once.
  * - Already investigating a spot in the same tile as `at`: nothing changes (it keeps its path and facing).
  * - Already investigating, walking to another tile or looking around: `at` becomes the new spot, it faces it and drops
@@ -59,7 +60,8 @@ export function isOnDuty(e: Enemy): boolean {
  *   dropPath. Entry from another state goes through setState, which clears all of it.
  * Once investigating, the give-way count `yields` is kept across new spots: the RETURN_MAX_GIVE_WAYS cap counts for the
  * whole investigation (setState zeroes it on entry).
- * The caller decides who hears (sim/noise.ts); this draws no rng value and emits no event.
+ * The caller decides who notices (hearPlayerSteps, noticeDoor in sim/noise.ts); this draws no rng value and emits no
+ * event.
  */
 export function startInvestigating(world: World, e: Enemy, at: Vec2): void {
   const cur = e.investigate;
