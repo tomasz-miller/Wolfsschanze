@@ -1,0 +1,384 @@
+/*
+ * The tactical AI console (console.html). Laid out for 1920x1080 and read from about 3 m: body text 24 px and up, the
+ * game's colours (custom properties set by main.ts from colors.ts; the fallbacks are the same values), no images and
+ * no web fonts. Pixel text is <canvas class="px"> scaled up without smoothing.
+ */
+:root {
+  --bg: rgb(33, 30, 26);
+  --panel: rgb(42, 38, 33);
+  --line: rgb(74, 67, 56);
+  --ink: rgb(214, 206, 188);
+  --ink-bright: rgb(228, 220, 200);
+  --ink-dim: rgb(104, 100, 92);
+  --bar: rgb(118, 114, 106);
+  --bar-track: rgb(56, 52, 45);
+  --muted: rgb(84, 80, 72);
+  --warn: rgb(206, 56, 44);
+  --arm-a: rgb(200, 155, 45);
+  --arm-b: rgb(95, 105, 125);
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font: 24px/1.3 var(--sans);
+}
+
+#console,
+.console {
+  height: 100%;
+}
+
+.console {
+  display: flex;
+  flex-direction: column;
+}
+
+canvas.px {
+  display: inline-block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  vertical-align: middle;
+}
+
+.dim {
+  color: var(--ink-dim);
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.num {
+  font-family: var(--mono);
+}
+
+/* Top bar */
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 48px;
+  padding: 20px 32px;
+  border-bottom: 3px solid var(--line);
+  flex: none;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-right: auto;
+}
+
+.title .sep {
+  width: 10px;
+  height: 10px;
+  background: var(--line);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 28px;
+}
+
+.lamp {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 3px solid var(--line);
+}
+
+.lamp.on {
+  box-shadow: 0 0 14px 2px var(--ink-dim);
+}
+
+.arms {
+  display: flex;
+  gap: 28px;
+  align-items: center;
+}
+
+.avg-latency {
+  font-size: 28px;
+}
+
+/* Columns */
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 60fr 40fr;
+}
+
+.stream,
+.board {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 24px 32px;
+}
+
+.stream {
+  border-right: 3px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.empty {
+  margin: auto;
+  font-size: 48px;
+  color: var(--ink);
+}
+
+.console.stale .card,
+.console.stale .board {
+  opacity: 0.55;
+}
+
+/* Decision cards */
+
+.card {
+  flex: none;
+  background: var(--panel);
+  border-left: 6px solid var(--line);
+  padding: 16px 22px 14px;
+  cursor: pointer;
+}
+
+.card.open {
+  border-left-color: var(--arm-a);
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 28px;
+  font-size: 28px;
+}
+
+.card-head .squad {
+  color: var(--ink-bright);
+  font-weight: 600;
+}
+
+.card-head .prompt {
+  font-family: var(--mono);
+  font-weight: 700;
+}
+
+.card-head .chosen-order {
+  color: var(--arm-a);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.card-head .latency {
+  margin-left: auto;
+  font-family: var(--mono);
+  color: var(--ink-dim);
+}
+
+.situation {
+  margin: 6px 0 12px;
+  color: var(--ink);
+}
+
+.orders,
+.aggression {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  column-gap: 28px;
+  row-gap: 6px;
+}
+
+.aggression {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 2px solid var(--bar-track);
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 136px 1fr 70px;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+  color: var(--ink);
+}
+
+.bar {
+  height: 14px;
+  background: var(--bar-track);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--bar);
+}
+
+.pct {
+  text-align: right;
+  font-family: var(--mono);
+}
+
+.bar-row.chosen {
+  color: var(--arm-a);
+  font-weight: 700;
+}
+
+.bar-row.chosen .fill {
+  background: var(--arm-a);
+}
+
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin-top: 12px;
+  font-family: var(--mono);
+  font-size: 24px;
+}
+
+.outcome.pending {
+  color: var(--ink-dim);
+  font-family: var(--sans);
+  font-style: italic;
+}
+
+.outcome .lost,
+.outcome .reason {
+  color: var(--ink-dim);
+}
+
+.outcome .kill {
+  color: var(--arm-a);
+}
+
+.outcome .score {
+  margin-left: auto;
+  color: var(--ink-bright);
+  font-weight: 700;
+}
+
+.outcome.negative .score {
+  color: var(--warn);
+}
+
+.raw {
+  margin: 14px 0 0;
+  padding: 14px 16px;
+  max-height: 520px;
+  overflow: auto;
+  background: var(--bg);
+  border: 2px solid var(--line);
+  font: 22px/1.3 var(--mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+}
+
+.raw-head {
+  color: var(--arm-a);
+  font-weight: 700;
+}
+
+/* Board */
+
+.board h2 {
+  margin: 30px 0 14px;
+}
+
+.bigs {
+  display: flex;
+  gap: 56px;
+}
+
+.big {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.versions {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 26px;
+}
+
+.versions th,
+.versions td {
+  padding: 8px 6px;
+  text-align: right;
+  border-bottom: 2px solid var(--bar-track);
+}
+
+.versions thead th {
+  font-family: var(--sans);
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--ink-dim);
+}
+
+.versions tbody th {
+  text-align: left;
+  font-weight: 700;
+}
+
+.runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.runs li {
+  padding: 10px 0;
+  border-bottom: 2px solid var(--bar-track);
+}
+
+.run-head {
+  display: flex;
+  gap: 22px;
+  align-items: baseline;
+}
+
+.run-head .level {
+  color: var(--ink-bright);
+}
+
+.run-head .lost {
+  margin-left: auto;
+  color: var(--ink-dim);
+}
+
+.result.good {
+  color: var(--ink-bright);
+}
+
+.run-detail {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 22px;
+}
+
+.run-detail .gap {
+  margin-left: 22px;
+}
