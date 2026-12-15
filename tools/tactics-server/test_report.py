@@ -294,5 +294,63 @@ class CliTest(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
 
+class FixRoundTest(unittest.TestCase):
+    """Task 7 fix round: unattributed player deaths, join without an outcome id, duplicate input paths."""
+
+    def setUp(self):
+        self.logs = TempLogs()
+        self.addCleanup(self.logs.close)
+
+    def test_player_deaths_no_version_got_are_counted(self):
+        # Three runs died; v1 caused one death: two deaths no version got.
+        records = [*paired(1, 60, 10, killed=True), run('died'), run('died'), run('died'), run('complete')]
+        self.assertEqual(report.summary(records)['unattributedPlayerDeaths'], 2)
+
+    def test_unattributed_player_deaths_never_go_below_zero(self):
+        # Two attributed kills (outcome windows can overlap) but only one run died.
+        records = [*paired(1, 60, 10, killed=True), *paired(2, 60, 10, killed=True), run('died')]
+        self.assertEqual(report.summary(records)['unattributedPlayerDeaths'], 0)
+
+    def test_unattributed_player_deaths_in_text_and_json(self):
+        path = self.logs.write('run.jsonl', [*paired(1, 60, 10), run('died'), run('died')])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            report.main([path])
+        self.assertRegex(out.getvalue(), r'player deaths no version got: 2')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            report.main([path, '--json'])
+        self.assertEqual(json.loads(out.getvalue())['unattributedPlayerDeaths'], 2)
+
+    def test_outcome_without_id_joins_a_decision_that_has_one(self):
+        o = outcome(3, 120, 4)
+        del o['outcome']['decision']
+        records = [decision(3, 120, seen=True), o]
+        self.assertEqual([(r.visibility, r.n) for r in report.table(records)], [('inSight', 1)])
+        s = report.summary(records)
+        self.assertEqual(s['decisionsWithoutOutcome'], 0)
+        self.assertEqual(s['joinedByTick'], 1)
+
+    def test_outcome_without_id_joins_each_decision_at_most_once(self):
+        first, second = outcome(3, 120, 4), outcome(3, 120, 5)
+        del first['outcome']['decision']
+        del second['outcome']['decision']
+        records = [decision(3, 120, seen=True), first, second]
+        self.assertEqual(sorted((r.visibility, r.n) for r in report.table(records)), [('inSight', 1), ('unknown', 1)])
+
+    def test_outcome_with_an_unknown_id_does_not_join_a_decision_with_another_id(self):
+        # Same session, squad and tick but another epoch: two different decisions.
+        records = [decision(1, 60, epoch=2, seen=True), outcome(1, 60, 10, epoch=1)]
+        self.assertEqual([r.visibility for r in report.table(records)], ['unknown'])
+
+    def test_the_same_file_given_twice_is_read_once(self):
+        path = self.logs.write('a.jsonl', [*paired(1, 60, 10), 'oops'])
+        link = os.path.join(self.logs.dir.name, 'link.jsonl')
+        os.symlink(path, link)
+        records = report.load([path, path, link, os.path.join(self.logs.dir.name, '.', 'a.jsonl')])
+        self.assertEqual([r['type'] for r in records], ['decision', 'outcome'])
+        self.assertEqual(records.skipped, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

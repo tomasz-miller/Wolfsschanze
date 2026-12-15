@@ -90,19 +90,27 @@ From the repo root (stdlib only):
 python3 tools/tactics-server/report.py tools/tactics-server/runs/*.jsonl [--json]
 ```
 
-It joins each `outcome` to its `decision` by session and decision id (a decision without an id by session, squad and
-tick) and prints:
+It joins each `outcome` to its `decision` by session and decision id; an outcome still unpaired joins on session,
+squad and tick over every decision (an outcome with an id only takes a decision without one), each decision at most
+once. A file given twice (same real path) is read once. It prints:
 
 - a table by prompt version x drawn order x what the squad knew of the player when it asked (`inSight`: the request
   had `playerSeenAt`; `outOfSight`: a member had a `lastSeen`; `never`; `unknown`: no decision record): n, mean
   `score`, player kills;
 - per version: n, mean score +/- 1.96 * sd / sqrt(n), the enemies' mean lifetime from first contact in seconds (60
   ticks/s), the share of them that died and the player deaths its squads caused; with exactly two versions, the
-  difference of the means with its interval. Every version with n < 10 gets a `WARNING` line;
+  difference of the means with its interval; the player deaths no version got (runs that died minus the attributed
+  ones, never below 0). Every version with n < 10 gets a `WARNING` line;
 - counts of skipped malformed lines, decisions without an outcome (the page closed before its window ended, or the
   outcome was not logged) and outcomes without a decision.
 
-`--json` prints the same as one JSON object. A file it cannot read exits 2.
+`--json` prints the same as one JSON object (`unattributedPlayerDeaths` for the deaths no version got). A file it
+cannot read exits 2.
+
+Lifetime is reported per version only: lifetime records carry no order and no visibility, so the version x order x
+visibility table has n, mean score and player kills only. The +/- 1.96 * sd / sqrt(n) interval treats decisions as
+independent and is optimistic: decisions within one run are correlated, and windows cut short (`reason` other than
+`ttl`) are mixed with full ones.
 
 ## Benchmark
 

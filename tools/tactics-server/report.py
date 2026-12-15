@@ -9,18 +9,26 @@ Reads the JSONL files `POST /v1/log` writes (tools/tactics-server/runs/*.jsonl) 
   neither; `unknown`: no matching decision record): n, mean score, player kills;
 - an A/B section per version: n, mean score +/- 1.96 * sd / sqrt(n), mean enemy lifetime in seconds, share of enemies
   that died, player deaths the version's squads caused; the difference of means when there are exactly two versions;
-  a warning for every version with fewer than MIN_N decisions;
+  the player deaths no version got (runs that died minus the attributed ones, never below 0); a warning for every
+  version with fewer than MIN_N decisions;
 - counts of skipped malformed lines, decisions without an outcome and outcomes without a decision.
 
-An outcome is joined to its decision by (session, decision id). A decision record without a decision id is joined on
-(session, squad, tick) = (session, outcome.squad, outcome.startTick) instead. Lines of other types (`status`, unknown)
-are ignored; a line that is not JSON, not an object, or a known type in the wrong shape is skipped and counted.
+Lifetime is reported per version only: lifetime records carry no order and no visibility, so the table has n, mean
+score and player kills only. The +/- 1.96 * sd / sqrt(n) interval treats decisions as independent, so it is
+optimistic: decisions within one run are correlated, and windows cut short are mixed with full ones.
+
+An outcome is joined to its decision by (session, decision id); one still unpaired is joined on (session, squad, tick)
+= (session, outcome.squad, outcome.startTick), over every decision record (an outcome that has an id only takes a
+decision without one), each decision at most once. A file given more than once is read once. Lines of other types
+(`status`, unknown) are ignored; a line that is not JSON, not an object, or a known type in the wrong shape is skipped
+and counted.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import re
 import statistics
 import sys
@@ -89,11 +97,16 @@ def _reject_constant(name: str) -> Any:
 
 
 def load(paths: Iterable[str]) -> Records:
-    """Every decision, outcome, lifetime and run record of the files, in order. Raises OSError for a file it cannot
-    read. Blank lines are not counted; status and unknown types are ignored; anything else unusable counts in
-    `skipped`."""
+    """Every decision, outcome, lifetime and run record of the files, in order. A file given more than once (same
+    `os.path.realpath`) is read once. Raises OSError for a file it cannot read. Blank lines are not counted; status and
+    unknown types are ignored; anything else unusable counts in `skipped`."""
     out = Records()
+    seen: set[str] = set()
     for path in paths:
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
         with open(path, 'rb') as f:
             for raw in f:
                 if not raw.strip():
@@ -140,36 +153,50 @@ class Joined(NamedTuple):
     joined_by_tick: int
 
 
+def _id(payload: dict, key: str) -> Optional[str]:
+    v = payload.get(key)
+    return v if isinstance(v, str) else None
+
+
 def join(records: Iterable[dict]) -> Joined:
-    """Pairs every outcome with its decision: by (session, decision id), else, for decision records without an id,
-    by (session, squad, tick). Each decision is used at most once."""
+    """Pairs every outcome with its decision. First pass: by (session, decision id). Second pass, for the outcomes
+    still unpaired: by (session, squad, tick) over every decision record, the first one not yet used, so an outcome
+    without an id still finds a decision that has one; an outcome with an id only takes a decision without one there
+    (a decision with another id is another decision). Each decision is used at most once."""
     records = list(records)
     by_id: dict[tuple[str, str], int] = {}
-    by_tick: dict[tuple[str, int, int], int] = {}
+    by_tick: dict[tuple[str, int, int], list[int]] = {}
     decisions = [r for r in records if r['type'] == 'decision']
     for i, d in enumerate(decisions):
         e = d['entry']
-        if isinstance(e.get('decision'), str):
+        if _id(e, 'decision') is not None:
             by_id.setdefault((d['session'], e['decision']), i)
-        else:
-            by_tick.setdefault((d['session'], e['squad'], e['tick']), i)
+        by_tick.setdefault((d['session'], e['squad'], e['tick']), []).append(i)
+    outcomes = [r for r in records if r['type'] == 'outcome']
     used: set[int] = set()
-    pairs: list[tuple[dict, Optional[dict]]] = []
-    joined_by_tick = 0
-    for r in records:
-        if r['type'] != 'outcome':
-            continue
-        o = r['outcome']
-        i = by_id.get((r['session'], o.get('decision'))) if isinstance(o.get('decision'), str) else None
-        if i is None or i in used:
-            i = by_tick.get((r['session'], o['squad'], o['startTick']))
-            if i is not None and i not in used:
-                joined_by_tick += 1
-            else:
-                i = None
+    match: list[Optional[int]] = []
+    for r in outcomes:
+        did = _id(r['outcome'], 'decision')
+        i = by_id.get((r['session'], did)) if did is not None else None
+        if i is not None and i in used:
+            i = None
         if i is not None:
             used.add(i)
-        pairs.append((o, decisions[i] if i is not None else None))
+        match.append(i)
+    joined_by_tick = 0
+    for k, r in enumerate(outcomes):
+        if match[k] is not None:
+            continue
+        o = r['outcome']
+        has_id = _id(o, 'decision') is not None
+        for i in by_tick.get((r['session'], o['squad'], o['startTick']), []):
+            if i in used or (has_id and _id(decisions[i]['entry'], 'decision') is not None):
+                continue
+            used.add(i)
+            match[k] = i
+            joined_by_tick += 1
+            break
+    pairs = [(r['outcome'], decisions[i] if i is not None else None) for r, i in zip(outcomes, match)]
     return Joined(pairs, len(decisions) - len(used), joined_by_tick)
 
 
@@ -252,7 +279,8 @@ def warnings(ab_: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def summary(records: Iterable[dict]) -> dict[str, Any]:
-    """Counts: decisions and outcomes, the join's leftovers, runs by result, and enemies whose squad never decided."""
+    """Counts: decisions and outcomes, the join's leftovers, runs by result, player deaths no version got (runs that
+    died minus the outcomes that killed the player, never below 0), and enemies whose squad never decided."""
     records = list(records)
     joined = join(records)
     runs: dict[str, int] = {'total': 0, 'died': 0, 'complete': 0, 'abandoned': 0}
@@ -267,6 +295,7 @@ def summary(records: Iterable[dict]) -> dict[str, Any]:
         'outcomesWithoutDecision': sum(1 for _, d in joined.pairs if d is None),
         'joinedByTick': joined.joined_by_tick,
         'runs': runs,
+        'unattributedPlayerDeaths': max(0, runs['died'] - sum(1 for o, _ in joined.pairs if o['killedPlayer'])),
         'noPromptEnemies': _lifetimes([r['lifetime'] for r in records
                                        if r['type'] == 'lifetime' and r['lifetime']['prompt'] is None]),
     }
@@ -315,6 +344,7 @@ def report_text(records: Records) -> str:
     d = difference(a)
     if d is not None:
         lines.append(f'difference {d["b"]} - {d["a"]}: {d["meanDiff"]:.1f} +/- {d["ci95"]:.1f}')
+    lines.append(f'player deaths no version got: {s["unattributedPlayerDeaths"]}')
     for w in warnings(a):
         lines.append(f'WARNING: {w} decisions, too few for a reliable comparison')
     np_ = s['noPromptEnemies']
