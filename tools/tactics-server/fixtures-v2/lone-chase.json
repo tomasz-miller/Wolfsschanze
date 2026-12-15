@@ -1,0 +1,54 @@
+{
+  "state": {
+    "situation": "1 of 1 alive: guard 68% health. Player in sight, 2.2 tiles from the nearest member. 0 shots heard in the last 3 s. Alarm off, switch 5 steps away. 2 doors near.",
+    "members": [
+      {
+        "kind": "guard",
+        "health": 17,
+        "state": "chase",
+        "tile": [
+          5.5,
+          1.5
+        ],
+        "seesPlayer": true,
+        "lastSeen": [
+          3.5,
+          2.5
+        ],
+        "distanceToLastSeen": 2.2
+      }
+    ],
+    "playerSeenAt": [
+      3.5,
+      2.5
+    ],
+    "heardShotsLast3s": 0,
+    "alarm": "off",
+    "alarmSwitchSteps": 5,
+    "doorsWithin8": 2,
+    "partnerAlive": null
+  },
+  "questions": {
+    "order": {
+      "type": "choice",
+      "instructions": "Your squad wins by killing the player and losing as few members as possible. Choose the squad order for the next 6 seconds.",
+      "criteria": {
+        "hold": "Keep fighting as now: chase, shoot, search. A safe default when the fight is even.",
+        "push": "Close in and press the attack. Ends fights fast, but charging a player in sight costs lives.",
+        "flank": "Circle round to the player's last known spot from another side. Slower, but hits him where he does not look.",
+        "ambush": "Wait beside the nearest door and shoot whoever comes through. Safest when the player has to come to you.",
+        "fallBack": "Pull back to the partner or post and keep distance. Saves wounded members and gives up ground.",
+        "raiseAlarm": "Run to the alarm switch and raise the alarm. The runner does not shoot on the way; afterwards the whole garrison hunts the player."
+      }
+    },
+    "aggression": {
+      "type": "score",
+      "instructions": "How much risk the squad should take. Wounded or outnumbered squads live longer when cautious.",
+      "criteria": [
+        "Cautious: keep distance, stay alive.",
+        "Normal: fight steadily.",
+        "Reckless: get close, ignore losses."
+      ]
+    }
+  }
+}

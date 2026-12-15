@@ -1,0 +1,64 @@
+{
+  "state": {
+    "situation": "2 of 2 alive: guard 100% health, guard 100% health. Player out of sight, last seen 13.0 tiles away. 3 shots heard in the last 3 s. Alarm off, switch 16 steps away. 1 door near.",
+    "members": [
+      {
+        "kind": "guard",
+        "health": 25,
+        "state": "alerted",
+        "tile": [
+          16.5,
+          1.5
+        ],
+        "seesPlayer": false,
+        "lastSeen": [
+          3.5,
+          2.5
+        ],
+        "distanceToLastSeen": 13
+      },
+      {
+        "kind": "guard",
+        "health": 25,
+        "state": "alerted",
+        "tile": [
+          17.5,
+          2.5
+        ],
+        "seesPlayer": false,
+        "lastSeen": [
+          3.5,
+          2.5
+        ],
+        "distanceToLastSeen": 14
+      }
+    ],
+    "heardShotsLast3s": 3,
+    "alarm": "off",
+    "alarmSwitchSteps": 16,
+    "doorsWithin8": 1,
+    "partnerAlive": true
+  },
+  "questions": {
+    "order": {
+      "type": "choice",
+      "instructions": "Your squad wins by killing the player and losing as few members as possible. Choose the squad order for the next 6 seconds.",
+      "criteria": {
+        "hold": "Keep fighting as now: chase, shoot, search. A safe default when the fight is even.",
+        "push": "Close in and press the attack. Ends fights fast, but charging a player in sight costs lives.",
+        "flank": "Circle round to the player's last known spot from another side. Slower, but hits him where he does not look.",
+        "ambush": "Wait beside the nearest door and shoot whoever comes through. Safest when the player has to come to you.",
+        "fallBack": "Pull back to the partner or post and keep distance. Saves wounded members and gives up ground."
+      }
+    },
+    "aggression": {
+      "type": "score",
+      "instructions": "How much risk the squad should take. Wounded or outnumbered squads live longer when cautious.",
+      "criteria": [
+        "Cautious: keep distance, stay alive.",
+        "Normal: fight steadily.",
+        "Reckless: get close, ignore losses."
+      ]
+    }
+  }
+}
