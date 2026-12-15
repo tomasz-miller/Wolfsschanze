@@ -5,7 +5,7 @@ import { HttpStatusError, type LoopbackPermission, type TacticsClient, type Tact
 import type { PromptAssigner } from './ab';
 import type { DecisionLogEntry } from './log';
 import { DEFAULT_PROMPT_ID, PROMPTS, type PromptVersion } from './prompts';
-import { buildRequest, feasibleOrders, type DecisionRequest } from './state';
+import { buildRequest, feasibleOrders, inContact, type DecisionRequest } from './state';
 
 /**
  * A squad asks again at the earliest this many sim ticks after its previous request (2 s). A minimum gap only: with
@@ -148,14 +148,15 @@ export class TacticsAdvisor {
   }
 
   /**
-   * After a sim step, while no request is in flight: asks for one squad in a fight whose period has passed. A squad not
-   * asked in this epoch goes first (lowest id), otherwise the one with the oldest `lastSent` (ties to the lower id).
+   * After a sim step, while no request is in flight: asks for one squad in a fight and in contact with the player
+   * (inContact, AI-PROMPT Task 6c) whose period has passed. A squad not asked in this epoch goes first (lowest id),
+   * otherwise the one with the oldest `lastSent` (ties to the lower id).
    */
   tick(world: World): void {
     if (!this.enabled || this.status !== 'connected' || this.flight) return;
     const last = (squad: number): number => this.lastSent.get(squad) ?? -Infinity;
     const due = squads(world)
-      .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS)
+      .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS && inContact(world, squad))
       .sort((a, b) => last(a) - last(b) || a - b);
     for (const squad of due) {
       // A squad without a living member is skipped before it gets a prompt, so it never takes an A/B slot.
@@ -174,7 +175,8 @@ export class TacticsAdvisor {
   }
 
   /**
-   * Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped. Order
+   * Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped, and so
+   * is advice for a squad no longer in contact with the player (inContact, AI-PROMPT Task 6c), not logged. Order
    * weights are filtered by feasibleOrders against `world` (feasibleAdvice); advice with nothing left is dropped and
    * not logged. The log gets the filtered weights and the server's raw answer.
    */
@@ -184,6 +186,7 @@ export class TacticsAdvisor {
       const r = this.ready.get(squad)!;
       this.ready.delete(squad);
       if (world.tick - r.flight.sentTick > ANSWER_MAX_AGE_TICKS) continue;
+      if (!inContact(world, squad)) continue;
       const advice = feasibleAdvice(world, r.advice);
       if (!advice) continue;
       out.push(advice);

@@ -20,7 +20,7 @@ vi.mock('../../src/sim/ai/tactics', async (importOriginal) => {
 // TEST_LEVEL has three lone guards (ids 0, 1, 2); in chase they are squads 0, 1 and 2.
 function world(): World {
   const w = createWorld(parseLevel(TEST_LEVEL), 1, DEFAULT_LOADOUT);
-  for (const e of w.enemies) e.state = 'chase';
+  for (const e of w.enemies) { e.state = 'chase'; e.lastSeen = { x: w.player.pos.x, y: w.player.pos.y }; }
   return w;
 }
 

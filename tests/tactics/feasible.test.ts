@@ -42,7 +42,7 @@ function pairWorld(
   const [e0, e1] = [enemy(w, 0), enemy(w, 1)];
   e0.partner = 1;
   e1.partner = 0;
-  for (const e of w.enemies) e.state = 'chase';
+  for (const e of w.enemies) { e.state = 'chase'; e.lastSeen = { x: w.player.pos.x, y: w.player.pos.y }; }
   return w;
 }
 
@@ -328,7 +328,7 @@ describe('TacticsAdvisor take filters order weights by feasibleOrders (AI-PROMPT
     const w = createWorld(level, 3, DEFAULT_LOADOUT);
     enemy(w, 0).partner = 1;
     enemy(w, 1).partner = 0;
-    for (const e of w.enemies) e.state = 'chase';
+    for (const e of w.enemies) { e.state = 'chase'; e.lastSeen = { x: w.player.pos.x, y: w.player.pos.y }; }
     w.tick = 10;
     a.tick(w);
     calls[0]!.resolve(answerWith({ raiseAlarm: 1 }));

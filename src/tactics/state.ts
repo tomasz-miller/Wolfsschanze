@@ -109,6 +109,17 @@ function membersOf(world: World, squad: number): { all: Enemy[]; living: Enemy[]
 }
 
 /**
+ * True while `squad` knows something about the player (AI-PROMPT Task 6c): a living member `canSee` him (as for the
+ * request's `playerSeenAt`) or has a `lastSeen` (set by sight and by a heard player shot, sim/noise.ts). An alarm
+ * search alone sends the whole garrison into `search`, so `squads(world)` counts squads that know nothing; the advisor
+ * asks the model only for squads in contact. The sim never clears `lastSeen`, so contact lasts while such a member
+ * lives. Pure: reads the world, changes nothing, draws no rng.
+ */
+export function inContact(world: World, squad: number): boolean {
+  return membersOf(world, squad).living.some((e) => e.lastSeen !== undefined || canSee(world, e));
+}
+
+/**
  * Doors enemies can pass within DOOR_STEPS squad-BFS steps of any of `living`: `all` is the request's `doorsWithin8`,
  * `unlocked` counts only those with lock 'none', the doors ambushSpot (sim/ai/tactics.ts) can use.
  */
