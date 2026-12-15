@@ -52,6 +52,25 @@ export interface Telemetry {
   postErrors(): number;
 }
 
+/** The parts of `crypto` a session id needs; `randomUUID` is missing outside a secure context (plain-HTTP LAN host). */
+export interface SessionCrypto {
+  randomUUID?: (() => string) | undefined;
+  /** Fills `array` in place (its return value is not used). */
+  getRandomValues(array: Uint8Array<ArrayBuffer>): unknown;
+}
+
+/**
+ * A fresh session id for this page's telemetry: `crypto.randomUUID()` when the page has it, otherwise 32 hex
+ * characters from `crypto.getRandomValues` (available in every context). Both fit the server's session check
+ * `^[A-Za-z0-9-]{1,64}$`.
+ */
+export function telemetrySessionId(c: SessionCrypto = globalThis.crypto): string {
+  if (typeof c.randomUUID === 'function') return c.randomUUID();
+  const bytes = new Uint8Array(16);
+  c.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * Dev telemetry (`?dev`): every message goes to `channel` (a BroadcastChannel in the game), and also to the decision
  * server's run log (`client.log`) while `status()` is 'connected'. A failed POST only counts in `postErrors`: it never

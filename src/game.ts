@@ -27,7 +27,7 @@ import { PromptAssigner } from './tactics/ab';
 import { TacticsAdvisor } from './tactics/advisor';
 import { httpClient } from './tactics/client';
 import { TacticsLog, type DecisionLogEntry } from './tactics/log';
-import { TelemetryRecorder, createTelemetry, statusMessage } from './tactics/telemetry';
+import { TelemetryRecorder, createTelemetry, statusMessage, telemetrySessionId } from './tactics/telemetry';
 import { enterFromPlay, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen } from './ui/screens';
 import { summaryRows } from './ui/summary';
@@ -118,7 +118,7 @@ const telemetry = DEV
       channel: new BroadcastChannel('wolfsschanze-tactics'),
       client,
       status: () => tactics.status(),
-      session: crypto.randomUUID(),
+      session: telemetrySessionId(),
     })
   : null;
 const recorder = telemetry ? new TelemetryRecorder(telemetry) : null;
