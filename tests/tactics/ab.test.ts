@@ -30,8 +30,9 @@ describe('parseAb (AI-PROMPT Task 1)', () => {
     expect(parseAb('?ab=v1,toString', KNOWN)).toBeNull();
   });
 
-  it('defaults to PROMPTS, which has only v1', () => {
-    expect(parseAb('?ab=v1,v2')).toBeNull();
+  it('defaults to PROMPTS', () => {
+    expect(parseAb('?ab=v1,v2')).toEqual(['v1', 'v2']);
+    expect(parseAb('?ab=v1,v3')).toBeNull();
   });
 });
 

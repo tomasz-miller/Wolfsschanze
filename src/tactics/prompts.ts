@@ -1,4 +1,5 @@
 import { ORDER_IDS } from '../sim/ai/tactics';
+import { ENEMY_HEALTH } from '../sim/tuning';
 import type { OrderId } from '../sim/types';
 import type { DecisionQuestion, SquadState } from './state';
 
@@ -53,8 +54,80 @@ const V1: PromptVersion = {
   },
 };
 
+/** `n` and the noun, singular for exactly 1. */
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** The smallest of `values`, or null for none. */
+const nearest = (values: readonly (number | null)[]): number | null => {
+  let best: number | null = null;
+  for (const v of values) if (v !== null && (best === null || v < best)) best = v;
+  return best;
+};
+
+/**
+ * Distance from the nearest member that sees the player: its `distanceToLastSeen` (sight sets `lastSeen`), or, for a
+ * member that sees him without a `lastSeen`, the distance from its tile to `playerSeenAt`.
+ */
+function sightDistance(s: Omit<SquadState, 'situation'>, at: [number, number]): number {
+  const seeing = s.members.filter((m) => m.seesPlayer);
+  return nearest(
+    (seeing.length > 0 ? seeing : s.members).map(
+      (m) => m.distanceToLastSeen ?? Math.round(Math.hypot(at[0] - m.tile[0], at[1] - m.tile[1]) * 10) / 10,
+    ),
+  )!;
+}
+
+/**
+ * v2 (AI-PROMPT Task 8, text approved by Tomasz): the goal in the order instructions (kill the player, lose few
+ * members), each member's health and the player's distance in the situation, and the survival cost of each order.
+ * Same criteria keys in the same order as v1, same three aggression levels.
+ */
+const V2: PromptVersion = {
+  id: 'v2',
+  situation(s, total) {
+    if (s.members.length === 0) return 'No member alive.';
+    const health = s.members.map((m) => `${m.kind} ${Math.round((100 * m.health) / ENEMY_HEALTH[m.kind])}% health`);
+    const sentences = [`${s.members.length} of ${total} alive: ${health.join(', ')}.`];
+    const lastSeen = nearest(s.members.map((m) => m.distanceToLastSeen));
+    if (s.playerSeenAt) {
+      sentences.push(`Player in sight, ${sightDistance(s, s.playerSeenAt).toFixed(1)} tiles from the nearest member.`);
+    } else if (lastSeen !== null) {
+      sentences.push(`Player out of sight, last seen ${lastSeen.toFixed(1)} tiles away.`);
+    } else {
+      sentences.push('Player position unknown.');
+    }
+    sentences.push(`${count(s.heardShotsLast3s, 'shot', 'shots')} heard in the last 3 s.`);
+    if (s.alarm === 'on') sentences.push('Alarm on.');
+    else if (s.alarmSwitchSteps === null) sentences.push('Alarm off, no switch near.');
+    else sentences.push(`Alarm off, switch ${s.alarmSwitchSteps} steps away.`);
+    sentences.push(s.doorsWithin8 === 0 ? 'No doors near.' : `${count(s.doorsWithin8, 'door', 'doors')} near.`);
+    return sentences.join(' ');
+  },
+  questions: {
+    order: {
+      type: 'choice',
+      instructions:
+        'Your squad wins by killing the player and losing as few members as possible. Choose the squad order for the next 6 seconds.',
+      criteria: {
+        hold: 'Keep fighting as now: chase, shoot, search. A safe default when the fight is even.',
+        push: 'Close in and press the attack. Ends fights fast, but charging a player in sight costs lives.',
+        flank: "Circle round to the player's last known spot from another side. Slower, but hits him where he does not look.",
+        ambush: 'Wait beside the nearest door and shoot whoever comes through. Safest when the player has to come to you.',
+        fallBack: 'Pull back to the partner or post and keep distance. Saves wounded members and gives up ground.',
+        raiseAlarm:
+          'Run to the alarm switch and raise the alarm. The runner does not shoot on the way; afterwards the whole garrison hunts the player.',
+      },
+    },
+    aggression: {
+      type: 'score',
+      instructions: 'How much risk the squad should take. Wounded or outnumbered squads live longer when cautious.',
+      criteria: ['Cautious: keep distance, stay alive.', 'Normal: fight steadily.', 'Reckless: get close, ignore losses.'],
+    },
+  },
+};
+
 /** Every prompt version, by id. */
-export const PROMPTS = { v1: V1 } as const satisfies Readonly<Record<string, PromptVersion>>;
+export const PROMPTS = { v1: V1, v2: V2 } as const satisfies Readonly<Record<string, PromptVersion>>;
 
 /** The version used without an A/B assignment. */
 export const DEFAULT_PROMPT_ID = 'v1';
