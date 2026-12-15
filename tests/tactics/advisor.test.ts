@@ -12,8 +12,8 @@ import {
 import { HttpStatusError, type TacticsClient } from '../../src/tactics/client';
 import { PromptAssigner } from '../../src/tactics/ab';
 import type { DecisionLogEntry } from '../../src/tactics/log';
-import { PROMPTS, type PromptVersion } from '../../src/tactics/prompts';
-import type { DecisionRequest } from '../../src/tactics/state';
+import { PROMPTS, type PromptVersion, questionsFor } from '../../src/tactics/prompts';
+import { type DecisionRequest, feasibleOrders } from '../../src/tactics/state';
 
 // TEST_LEVEL has three lone guards (ids 0, 1, 2); in chase they are squads 0, 1 and 2.
 function world(): World {
@@ -611,7 +611,9 @@ describe('TacticsAdvisor prompt versions (AI-PROMPT Task 1)', () => {
       calls[i]!.resolve(raw[i]);
       await flush();
     }
-    for (const c of calls) expect(c.req.questions).toBe(PROMPTS.v1.questions);
+    for (const c of calls) {
+      expect(c.req.questions).toBe(questionsFor(PROMPTS.v1.questions, feasibleOrders(w, squadAsked(w, c))));
+    }
     a.take(w);
     expect(entries.map((e) => e.prompt)).toEqual(['v1', 'v1', 'v1']);
     expect(entries.map((e) => e.answer)).toEqual(raw);
@@ -641,12 +643,14 @@ describe('TacticsAdvisor prompt versions (AI-PROMPT Task 1)', () => {
     expect(a.status).toBe('connected');
 
     const w = world();
+    const isVT = (c: Call): boolean =>
+      c.req.questions === questionsFor(vT.questions, feasibleOrders(w, squadAsked(w, c)));
     w.tick = 10;
     await askAll(a, fake.calls, w);
     // Never-asked squads go in id order: 0, 1, 2 get v1, vT, v1 (rand 0 picks the first arm for squad 0).
     expect(fake.calls.map((c) => squadAsked(w, c))).toEqual([0, 1, 2]);
     expect(fake.calls.map((c) => c.req.state.situation === 'test situation')).toEqual([false, true, false]);
-    expect(fake.calls[1]!.req.questions).toBe(vT.questions);
+    expect(fake.calls[1]!.req.questions).toBe(questionsFor(vT.questions, feasibleOrders(w, 1)));
     expect(fake.calls[0]!.req.questions).toBe(PROMPTS.v1.questions);
     a.take(w);
     expect(entries.map((e) => [e.squad, e.prompt])).toEqual([
@@ -658,7 +662,7 @@ describe('TacticsAdvisor prompt versions (AI-PROMPT Task 1)', () => {
     // The same squad keeps its prompt within the level.
     w.tick = 130;
     await askAll(a, fake.calls, w);
-    expect(fake.calls.slice(3).map((c) => [squadAsked(w, c), c.req.questions === vT.questions])).toEqual([
+    expect(fake.calls.slice(3).map((c) => [squadAsked(w, c), isVT(c)])).toEqual([
       [0, false],
       [1, true],
       [2, false],
@@ -670,7 +674,7 @@ describe('TacticsAdvisor prompt versions (AI-PROMPT Task 1)', () => {
     w.tick = 300;
     await askAll(a, fake.calls, w);
     expect(draws).toBe(2);
-    expect(fake.calls.slice(6).map((c) => [squadAsked(w, c), c.req.questions === vT.questions])).toEqual([
+    expect(fake.calls.slice(6).map((c) => [squadAsked(w, c), isVT(c)])).toEqual([
       [0, true],
       [1, false],
       [2, true],

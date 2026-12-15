@@ -1,11 +1,11 @@
 import { squadOf, squads } from '../sim/ai/tactics';
-import type { SquadAdvice, World } from '../sim/types';
+import type { OrderId, SquadAdvice, World } from '../sim/types';
 import { parseAnswer } from './answer';
 import { HttpStatusError, type LoopbackPermission, type TacticsClient, type TacticsStatus } from './client';
 import type { PromptAssigner } from './ab';
 import type { DecisionLogEntry } from './log';
 import { DEFAULT_PROMPT_ID, PROMPTS, type PromptVersion } from './prompts';
-import { buildRequest, type DecisionRequest } from './state';
+import { buildRequest, feasibleOrders, type DecisionRequest } from './state';
 
 /**
  * A squad asks again at the earliest this many sim ticks after its previous request (2 s). A minimum gap only: with
@@ -66,6 +66,20 @@ function vanillaOf(world: World, squad: number): DecisionLogEntry['vanilla'] {
       const last = e.path[e.path.length - 1];
       return last ? { id: e.id, state: e.state, goal: { x: last.x, y: last.y } } : { id: e.id, state: e.state };
     });
+}
+
+/**
+ * `advice` with its order weights cut down to the orders its squad can carry out in `world` now (feasibleOrders,
+ * AI-PROMPT Task 6b): the world may have changed since the request was sent. Null when no feasible order keeps a
+ * positive finite weight, so the advice is dropped like an invalid answer (applyAdvice would draw nothing from it).
+ * Returns `advice` itself when nothing was cut.
+ */
+function feasibleAdvice(world: World, advice: SquadAdvice): SquadAdvice | null {
+  const order: Partial<Record<OrderId, number>> = {};
+  for (const id of feasibleOrders(world, advice.squad)) if (Object.hasOwn(advice.order, id)) order[id] = advice.order[id];
+  const weights = Object.values(order);
+  if (!weights.some((v) => Number.isFinite(v) && v > 0)) return null;
+  return weights.length === Object.keys(advice.order).length ? advice : { ...advice, order };
 }
 
 /**
@@ -159,20 +173,26 @@ export class TacticsAdvisor {
     return Object.hasOwn(this.prompts, DEFAULT_PROMPT_ID) ? this.prompts[DEFAULT_PROMPT_ID]! : PROMPTS.v1;
   }
 
-  /** Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped. */
+  /**
+   * Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped. Order
+   * weights are filtered by feasibleOrders against `world` (feasibleAdvice); advice with nothing left is dropped and
+   * not logged. The log gets the filtered weights and the server's raw answer.
+   */
   take(world: World): SquadAdvice[] {
     const out: SquadAdvice[] = [];
     for (const squad of [...this.ready.keys()].sort((a, b) => a - b)) {
       const r = this.ready.get(squad)!;
       this.ready.delete(squad);
       if (world.tick - r.flight.sentTick > ANSWER_MAX_AGE_TICKS) continue;
-      out.push(r.advice);
+      const advice = feasibleAdvice(world, r.advice);
+      if (!advice) continue;
+      out.push(advice);
       this.log?.({
         tick: world.tick,
         squad,
         latencyMs: r.latencyMs,
         request: r.flight.request,
-        probs: r.advice,
+        probs: advice,
         prompt: r.flight.prompt,
         answer: r.answer,
         vanilla: r.flight.vanilla,

@@ -1,3 +1,5 @@
+import { ORDER_IDS } from '../sim/ai/tactics';
+import type { OrderId } from '../sim/types';
 import type { DecisionQuestion, SquadState } from './state';
 
 /**
@@ -56,3 +58,30 @@ export const PROMPTS = { v1: V1 } as const satisfies Readonly<Record<string, Pro
 
 /** The version used without an A/B assignment. */
 export const DEFAULT_PROMPT_ID = 'v1';
+
+type Questions = PromptVersion['questions'];
+
+/** Filtered questions per version's questions object and order subset, so equal subsets give the same object. */
+const subsets = new WeakMap<Questions, Map<string, Questions>>();
+
+/**
+ * `questions` with the order question's criteria cut down to `orders` (AI-PROMPT Task 6b), keys in ORDER_IDS order and
+ * texts as the version wrote them, so every version offers the same subset. With every order feasible it returns
+ * `questions` itself; otherwise one cached object per subset. Never changes `questions`.
+ */
+export function questionsFor(questions: Questions, orders: readonly OrderId[]): Questions {
+  const order = questions.order;
+  if (order.type !== 'choice' || ORDER_IDS.every((id) => orders.includes(id))) return questions;
+  const keep = ORDER_IDS.filter((id) => orders.includes(id));
+  const key = keep.join(',');
+  let cache = subsets.get(questions);
+  if (!cache) subsets.set(questions, (cache = new Map()));
+  let out = cache.get(key);
+  if (!out) {
+    const criteria: Partial<Record<OrderId, string>> = {};
+    for (const id of keep) if (Object.hasOwn(order.criteria, id)) criteria[id] = order.criteria[id];
+    out = { ...questions, order: { ...order, criteria } };
+    cache.set(key, out);
+  }
+  return out;
+}

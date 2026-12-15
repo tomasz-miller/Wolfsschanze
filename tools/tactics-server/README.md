@@ -99,7 +99,9 @@ object. A missing model or fixture directory exits 2, a load failure prints one 
 
 The fixtures are written by `tests/tactics/benchFixtures.test.ts`, which fails when they differ from what
 `buildRequest` gives today; regenerate them from the repo root with
-`WRITE_FIXTURES=1 npx vitest run tests/tactics/benchFixtures.test.ts`.
+`WRITE_FIXTURES=1 npx vitest run tests/tactics/benchFixtures.test.ts`. Since AI-PROMPT Task 6b the fixtures' order criteria list only the
+orders the squad can carry out (two of the three lost `raiseAlarm`), so bench numbers from before are not directly
+comparable.
 
 ### Results
 

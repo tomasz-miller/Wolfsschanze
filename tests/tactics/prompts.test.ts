@@ -3,8 +3,8 @@ import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
 import type { World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld } from '../../src/sim/world';
-import { DEFAULT_PROMPT_ID, PROMPTS, type PromptVersion } from '../../src/tactics/prompts';
-import { QUESTIONS, buildRequest, type SquadState } from '../../src/tactics/state';
+import { DEFAULT_PROMPT_ID, PROMPTS, type PromptVersion, questionsFor } from '../../src/tactics/prompts';
+import { QUESTIONS, buildRequest, feasibleOrders, type SquadState } from '../../src/tactics/state';
 
 // TEST_LEVEL has three lone guards (ids 0, 1, 2); in chase they are squads 0, 1 and 2.
 function world(): World {
@@ -52,7 +52,7 @@ describe('prompt versions (AI-PROMPT Task 1)', () => {
 
     const req = buildRequest(w, 1, test);
     expect(req.state.situation).toBe('test 1/1');
-    expect(req.questions).toBe(questions);
+    expect(req.questions).toBe(questionsFor(questions, feasibleOrders(w, 1)));
     expect(seen).toHaveLength(1);
     expect(seen[0]!.s).not.toHaveProperty('situation');
     const { situation: _, ...rest } = buildRequest(w, 1).state;

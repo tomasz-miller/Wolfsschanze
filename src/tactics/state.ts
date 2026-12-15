@@ -1,12 +1,14 @@
 import { DT } from '../core/fixedStep';
 import type { Vec2 } from '../core/math';
+import { alarmRoute } from '../sim/alarm';
+import { doorAt } from '../sim/doors';
 import { flood } from '../sim/flood';
 import { isWalkable } from '../sim/ai/pathfind';
 import { canSee } from '../sim/ai/perception';
-import { squadOf } from '../sim/ai/tactics';
+import { ORDER_IDS, squadOf } from '../sim/ai/tactics';
 import { BURST_WINDOW } from '../sim/tuning';
 import type { AiState, Enemy, OrderId, World } from '../sim/types';
-import { PROMPTS, type PromptVersion } from './prompts';
+import { PROMPTS, type PromptVersion, questionsFor } from './prompts';
 
 /**
  * What a squad knows, for the tactical decision model (Task 4, spec criterion 2). Built only from the squad's own
@@ -52,7 +54,8 @@ export interface MemberState {
 }
 
 export type DecisionQuestion =
-  | { type: 'choice'; instructions: string; criteria: Record<OrderId, string> }
+  /** `criteria` keys are order ids in ORDER_IDS order; a request lists only the squad's feasible orders. */
+  | { type: 'choice'; instructions: string; criteria: Partial<Record<OrderId, string>> }
   | { type: 'score'; instructions: string; criteria: readonly [string, string, string] };
 
 /** The body of a decision request: `{ state, questions }`. */
@@ -99,14 +102,79 @@ function switchFronts(world: World): number[] {
   return fronts;
 }
 
+/** A squad's members in id order, all and living. */
+function membersOf(world: World, squad: number): { all: Enemy[]; living: Enemy[] } {
+  const all = world.enemies.filter((e) => inSquads(e) && squadOf(world, e) === squad).sort((a, b) => a.id - b.id);
+  return { all, living: all.filter((e) => e.state !== 'dead') };
+}
+
+/**
+ * Doors enemies can pass within DOOR_STEPS squad-BFS steps of any of `living`: `all` is the request's `doorsWithin8`,
+ * `unlocked` counts only those with lock 'none', the doors ambushSpot (sim/ai/tactics.ts) can use.
+ */
+function doorsNear(world: World, living: readonly Enemy[]): { all: number; unlocked: number } {
+  const { width } = world.grid;
+  const doors = new Set<number>();
+  let unlocked = 0;
+  for (const e of living) {
+    const near = flood(world, e.pos, DOOR_STEPS, open(world));
+    for (let i = 0; i < near.length; i++) {
+      const x = i % width;
+      const y = Math.floor(i / width);
+      if (near[i]! < 0 || !isDoor(world, x, y) || doors.has(i)) continue;
+      doors.add(i);
+      if (doorAt(world, x, y)?.lock === 'none') unlocked++;
+    }
+  }
+  return { all: doors.size, unlocked };
+}
+
+/** Fewest squad-BFS steps from any of `from` to any of `fronts`; Infinity if none is reached (`alarmSwitchSteps`). */
+function stepsToSwitch(world: World, from: readonly Enemy[], fronts: readonly number[]): number {
+  let best = Infinity;
+  if (fronts.length === 0) return best;
+  for (const e of from) {
+    const dist = flood(world, e.pos, world.grid.width * world.grid.height, open(world));
+    for (const f of fronts) if (dist[f]! >= 0) best = Math.min(best, dist[f]!);
+  }
+  return best;
+}
+
+/** Only guards and soldiers run for the alarm (mayRunForAlarm in sim/ai/fsm.ts). */
+const mayRun = (e: Enemy): boolean => e.kind === 'guard' || e.kind === 'soldier';
+
+/** True while some enemy holds the single runner slot: the same check as runnerActive in sim/ai/fsm.ts. */
+const runnerActive = (world: World): boolean =>
+  world.enemies.some((x) => x.state === 'runToAlarm' || (x.state === 'pain' && x.runTo !== undefined));
+
+/** The orders `living` can carry out, given the squad's count of unlocked doors; see feasibleOrders. */
+function feasibleFor(world: World, living: readonly Enemy[], unlockedDoors: number): OrderId[] {
+  const raise =
+    !world.alarm.active && !runnerActive(world) && living.some((e) => mayRun(e) && alarmRoute(world, e) !== null);
+  return ORDER_IDS.filter((id) => (id === 'raiseAlarm' ? raise : id === 'ambush' ? unlockedDoors > 0 : true));
+}
+
+/**
+ * The orders `squad` can carry out now, in ORDER_IDS order (AI-PROMPT Task 6b), so the model is never offered, and the
+ * sim never draws, an order that would silently do nothing. hold, push, flank and fallBack always. ambush only with an
+ * unlocked door (lock 'none', as ambushSpot) among the squad's `doorsWithin8` doors. raiseAlarm only as the sim would
+ * let a member run: the alarm is off, no enemy holds the runner slot (runnerActive in sim/ai/fsm.ts) and a living
+ * guard or soldier of the squad (dogs never run for it) has an alarmRoute (sim/alarm.ts: an 8-direction path of at most
+ * ALARM_SWITCH_MAX_PATH to a switch's front tile). Pure: reads the world, changes nothing, draws no rng.
+ */
+export function feasibleOrders(world: World, squad: number): OrderId[] {
+  const { living } = membersOf(world, squad);
+  return feasibleFor(world, living, doorsNear(world, living).unlocked);
+}
+
 /**
  * The request for `squad` (squadOf id). Pure: reads the world, changes nothing, draws no rng. A squad with no living
  * member (or an unknown id) gives an empty `members` list; Task 5 decides whether to send it. `prompt` supplies the
- * situation text and the questions; the state fields do not depend on it.
+ * situation text and the questions; the state fields do not depend on it. The order question lists only
+ * `feasibleOrders` (in the prompt's own words, the same subset for every version).
  */
 export function buildRequest(world: World, squad: number, prompt: PromptVersion = PROMPTS.v1): DecisionRequest {
-  const all = world.enemies.filter((e) => inSquads(e) && squadOf(world, e) === squad).sort((a, b) => a.id - b.id);
-  const living = all.filter((e) => e.state !== 'dead');
+  const { all, living } = membersOf(world, squad);
 
   let seen = false;
   const members = living.map((e): MemberState => {
@@ -128,17 +196,9 @@ export function buildRequest(world: World, squad: number, prompt: PromptVersion 
   let heard = 0;
   for (const s of world.playerShots) if (s.heard && world.tick - s.tick < HEARD_TICKS) heard++;
 
-  const { width } = world.grid;
   const fronts = living.length > 0 ? switchFronts(world) : [];
-  let switchSteps = Infinity;
-  const doors = new Set<number>();
-  for (const e of living) {
-    const near = flood(world, e.pos, DOOR_STEPS, open(world));
-    for (let i = 0; i < near.length; i++) if (near[i]! >= 0 && isDoor(world, i % width, Math.floor(i / width))) doors.add(i);
-    if (fronts.length === 0) continue;
-    const far = flood(world, e.pos, world.grid.width * world.grid.height, open(world));
-    for (const f of fronts) if (far[f]! >= 0) switchSteps = Math.min(switchSteps, far[f]!);
-  }
+  const switchSteps = stepsToSwitch(world, living, fronts);
+  const doors = doorsNear(world, living);
 
   const partnerAlive = all.length < 2 ? null : living.length === all.length;
   const state: Omit<SquadState, 'situation'> = {
@@ -147,8 +207,9 @@ export function buildRequest(world: World, squad: number, prompt: PromptVersion 
     heardShotsLast3s: heard,
     alarm: world.alarm.active ? 'on' : 'off',
     alarmSwitchSteps: Number.isFinite(switchSteps) ? switchSteps : null,
-    doorsWithin8: doors.size,
+    doorsWithin8: doors.all,
     partnerAlive,
   };
-  return { state: { situation: prompt.situation(state, all.length), ...state }, questions: prompt.questions };
+  const questions = questionsFor(prompt.questions, feasibleFor(world, living, doors.unlocked));
+  return { state: { situation: prompt.situation(state, all.length), ...state }, questions };
 }

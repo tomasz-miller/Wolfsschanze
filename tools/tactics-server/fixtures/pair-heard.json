@@ -48,8 +48,7 @@
         "push": "Close in on the player and press the attack.",
         "flank": "Circle round to the player's last known spot from another side.",
         "ambush": "Wait beside the nearest door and shoot whoever comes through.",
-        "fallBack": "Pull back to the partner or post and keep distance.",
-        "raiseAlarm": "Run to the alarm switch and raise the alarm."
+        "fallBack": "Pull back to the partner or post and keep distance."
       }
     },
     "aggression": {
