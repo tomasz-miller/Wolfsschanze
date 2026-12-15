@@ -221,3 +221,15 @@ export class TelemetryRecorder {
     }
   }
 }
+
+/**
+ * `?dev`: a reload or a closed tab mid-level ends the open run as 'abandoned' on `pagehide`, so its outcomes, lifetimes
+ * and run summary are sent (with keepalive) instead of lost. `endRun` sends nothing for a run already ended, so a run
+ * that died or completed first, or a second `pagehide`, adds nothing.
+ */
+export function endRunOnPageHide(
+  target: { addEventListener(type: 'pagehide', listener: () => void): void },
+  recorder: Pick<TelemetryRecorder, 'endRun'>,
+): void {
+  target.addEventListener('pagehide', () => recorder.endRun('abandoned'));
+}

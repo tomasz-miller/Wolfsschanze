@@ -14,6 +14,7 @@ export interface TacticsClient {
   /**
    * Posts one dev telemetry message to the server's run log. Resolves when the server accepted it; rejects with
    * HttpStatusError on a non-ok status (400 invalid, 507 log full, ...), otherwise on a network failure or an abort.
+   * Sent with `keepalive`, so a POST made while the page unloads still goes out.
    */
   log(msg: object, signal?: AbortSignal): Promise<void>;
   /** The browser's loopback-network permission, if the client can tell. */
@@ -74,6 +75,8 @@ export function httpClient(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(msg),
+        // The run sent on pagehide (a reload mid-level) must outlive the page. Keepalive bodies share a 64 KiB budget.
+        keepalive: true,
         ...(signal ? { signal } : {}),
       });
       if (!res.ok) throw new HttpStatusError(res.status);

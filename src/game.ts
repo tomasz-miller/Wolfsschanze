@@ -27,7 +27,13 @@ import { PromptAssigner } from './tactics/ab';
 import { TacticsAdvisor } from './tactics/advisor';
 import { httpClient } from './tactics/client';
 import { TacticsLog, type DecisionLogEntry } from './tactics/log';
-import { TelemetryRecorder, createTelemetry, statusMessage, telemetrySessionId } from './tactics/telemetry';
+import {
+  TelemetryRecorder,
+  createTelemetry,
+  endRunOnPageHide,
+  statusMessage,
+  telemetrySessionId,
+} from './tactics/telemetry';
 import { enterFromPlay, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen } from './ui/screens';
 import { summaryRows } from './ui/summary';
@@ -122,6 +128,7 @@ const telemetry = DEV
     })
   : null;
 const recorder = telemetry ? new TelemetryRecorder(telemetry) : null;
+if (recorder) endRunOnPageHide(window, recorder);
 /** Bumped with every level change, like the tactics host's advisor epoch, so decision ids match the advisor's. */
 let levelEpoch = 0;
 /** Set by readCommand, which the loop calls once per frame right before the frame's first sim step. */
