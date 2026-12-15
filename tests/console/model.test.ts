@@ -344,7 +344,7 @@ describe('sessions', () => {
   });
 
   it('a run from a new session is kept after the old runs', () => {
-    const s = replay([run({ ticks: 1 }), run({ ticks: 2 }, 'sess-b')]);
+    const s = replay([run({ ticks: 2 }, 'sess-b')], replay([run({ ticks: 1 })]), 1000 + STALE_MS + 1);
     expect(s.runs.map((r) => r.ticks)).toEqual([1, 2]);
     expect(s.session).toBe('sess-b');
   });
@@ -476,9 +476,9 @@ describe('purity', () => {
     ].map(deepFreeze);
     const snapshots = msgs.map((m) => JSON.stringify(m));
     let s = deepFreeze(initialState());
-    for (const m of msgs) {
+    for (const [i, m] of msgs.entries()) {
       const json = JSON.stringify(s);
-      const next = reduce(s, m, 1);
+      const next = reduce(s, m, 1 + i * (STALE_MS + 1));
       expect(next).not.toBe(s);
       expect(JSON.stringify(s)).toBe(json);
       s = deepFreeze(next);

@@ -260,8 +260,9 @@ function apply(s: ConsoleState, m: Obj, now: number): ConsoleState | null {
  * The state after one telemetry message received at `now` (ms). Pure: never mutates `s` or `m`, and never throws,
  * because `m` comes off a BroadcastChannel and is checked at runtime whatever its type says. A message that is not
  * version 1 with a string session and a known type, or that lacks the fields its type needs, returns `s` itself (no
- * `lastMessageAt` bump). A message from a session other than a non-null `s.session` first clears cards, board, status
- * and arms (runs stay), then applies.
+ * `lastMessageAt` bump). A message from a session other than a non-null `s.session` returns `s` itself while that
+ * session is live (`isStale` false: a message within STALE_MS); once it is stale, the new session takes over: cards,
+ * board, status and arms are cleared (runs stay), then the message applies.
  */
 export function reduce(s: ConsoleState, m: TelemetryMessage, now: number): ConsoleState {
   try {
@@ -270,6 +271,9 @@ export function reduce(s: ConsoleState, m: TelemetryMessage, now: number): Conso
     const session = msg['session'];
     let base = s;
     if (s.session !== null && s.session !== session) {
+      // Another game tab on the channel: ignored while the current session is live, so an idle second tab cannot
+      // wipe it; a reload's new session takes over once the old one has been silent for STALE_MS.
+      if (!isStale(s, now)) return s;
       const { cards, board, status, arms } = initialState();
       base = { ...s, cards, board, status, arms };
     }
