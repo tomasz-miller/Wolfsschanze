@@ -75,7 +75,8 @@ depends on anything the page sends. `runs/` is git-ignored.
   (`2026-12-14T12:00:01.234Z`; it replaces a `received` the page sent), flushed at once. Entries from concurrent
   requests never interleave.
 - A file stops at 50 MiB: a line that would take it over gets 507 `{"error": "log full"}` and nothing is written.
-  Restart the server to start a new file. A disk error (a write that makes no progress counts as one) gets 500 and one
+  Restart the server to start a new file. A file removed or moved away while the server runs is not written to any
+  more: the next line creates the file again at the same path. A disk error (a write that makes no progress counts as one) gets 500 and one
   line on stderr, never the message; any part of the line already written is cut off again. If even that cut fails,
   the part stays as one broken line, but the next entry starts on a new line, so it is never merged into it.
 - Logging runs on the request thread, so it never waits behind a decision. The same `Host`/`Origin` checks and CORS

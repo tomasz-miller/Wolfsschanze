@@ -1082,5 +1082,48 @@ class CliTest(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
 
+class RunLogReopenTest(unittest.TestCase):
+    """AI-PROMPT final review: a run log removed or replaced while the server runs is written again, not lost."""
+
+    def lines(self, path):
+        with open(path, encoding='ascii') as f:
+            return [json.loads(line) for line in f]
+
+    def test_append_after_the_file_was_removed_recreates_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = server.RunLog(tmp, clock=lambda: 1797249600.0)
+            self.addCleanup(log.close)
+            self.assertTrue(log.append({**LOG_ENTRY, 'n': 1}))
+            os.remove(log.path)
+            self.assertTrue(log.append({**LOG_ENTRY, 'n': 2}))
+            self.assertTrue(os.path.exists(log.path))
+            self.assertEqual([e['n'] for e in self.lines(log.path)], [2])
+
+    def test_append_after_the_file_was_replaced_writes_to_the_new_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = server.RunLog(tmp, clock=lambda: 1797249600.0)
+            self.addCleanup(log.close)
+            self.assertTrue(log.append({**LOG_ENTRY, 'n': 1}))
+            moved = os.path.join(tmp, 'old.jsonl')
+            os.rename(log.path, moved)
+            with open(log.path, 'w', encoding='ascii') as f:
+                f.write('{"kept":true}\n')
+            self.assertTrue(log.append({**LOG_ENTRY, 'n': 2}))
+            self.assertEqual([e.get('n', 'kept') for e in self.lines(log.path)], ['kept', 2])
+            self.assertEqual([e['n'] for e in self.lines(moved)], [1])
+
+    def test_the_size_cap_counts_the_reopened_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = server.RunLog(tmp, clock=lambda: 1797249600.0)
+            self.addCleanup(log.close)
+            self.assertTrue(log.append({**LOG_ENTRY, 'n': 1}))
+            one = os.path.getsize(log.path)
+            log.max_bytes = one + 1  # Room for one line only.
+            os.remove(log.path)
+            self.assertTrue(log.append({**LOG_ENTRY, 'n': 2}))
+            self.assertFalse(log.append({**LOG_ENTRY, 'n': 3}))
+            self.assertEqual([e['n'] for e in self.lines(log.path)], [2])
+
+
 if __name__ == '__main__':
     unittest.main()

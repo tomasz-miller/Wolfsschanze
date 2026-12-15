@@ -189,7 +189,9 @@ class RunLog:
     raises OSError when the disk refuses (a write that makes no progress counts as a refusal), after cutting off any
     part of the line it wrote. If that cut fails too, the fragment stays as one broken line, but no later entry is merged
     into it: when the file is (re)opened and does not end in a newline, the next line is written after one, which counts
-    towards `max_bytes`. One lock serialises appends across handler threads.
+    towards `max_bytes`. If the file was removed or replaced (another inode at `path`) since it was opened, the next
+    append closes it and opens `path` again, so lines are never written into an unlinked file. One lock serialises
+    appends across handler threads.
     """
 
     def __init__(self, dir: str, max_bytes: int = MAX_LOG_BYTES, clock: Callable[[], float] = time.time):
@@ -206,6 +208,8 @@ class RunLog:
             line = json.dumps({**entry, 'received': _iso_utc(self.clock())}, ensure_ascii=True, allow_nan=False,
                               separators=(',', ':')) + '\n'
             data = line.encode('ascii')
+            if self._file is not None and not self._still_at_path():
+                self._close()  # Removed or replaced under us: reopen at the path through the lazy open below.
             if self._file is not None:
                 size = self._size  # An open file always ends in a newline: the last append wrote a whole line.
             else:
@@ -239,6 +243,15 @@ class RunLog:
     def close(self) -> None:
         with self._lock:
             self._close()
+
+    def _still_at_path(self) -> bool:
+        """Whether the open file is still the one at `path` (same st_dev and st_ino); False when the path is gone."""
+        try:
+            on_disk = os.stat(self.path)
+            mine = os.fstat(self._file.fileno())
+        except OSError:
+            return False
+        return (on_disk.st_dev, on_disk.st_ino) == (mine.st_dev, mine.st_ino)
 
     def _existing_tail(self) -> tuple[int, bool]:
         """Size of the file on disk (0 if there is none) and whether it ends in a fragment (no final newline)."""
