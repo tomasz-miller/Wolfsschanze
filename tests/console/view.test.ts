@@ -1,12 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { C, PALETTE } from '../../src/art/palette';
-import { abgrFromCss, cssColor } from '../../src/console/colors';
+import { COLORS, abgrFromCss, cssColor, cssVars } from '../../src/console/colors';
 import { DEMO_MESSAGES } from '../../src/console/demo';
 import { initialState, reduce, type ConsoleState, type DecisionCard } from '../../src/console/model';
 import { pixelImage } from '../../src/console/pixelText';
-import { escapeHtml, renderHtml } from '../../src/console/view';
+import { escapeHtml, printRaw, renderHtml } from '../../src/console/view';
 import { GLYPH_H, textWidth } from '../../src/render/font';
-import { HUD_WARN, VALUE } from '../../src/render/hud';
+import { HUD_WARN, VALUE, VALUE_IDLE } from '../../src/render/hud';
 import type { DecisionOutcome } from '../../src/tactics/outcome';
 
 const NOW = 100_000;
@@ -222,5 +222,179 @@ describe('renderHtml', () => {
     expect(html).toContain('Gatehouse');
     // v1's mean lifetime: (1330 - 780 + 1640 - 780) / 2 ticks = 705 ticks = 11.8 s.
     expect(html).toContain('11.8');
+  });
+});
+
+describe('printRaw (fix round 1)', () => {
+  it('prints 30 numbers followed by an object at depth 3 like JSON.stringify, in well under 100 ms', () => {
+    const v = { a: { b: { c: [...Array.from({ length: 30 }, (_, i) => i + 1), { x: 1 }] } } };
+    const t0 = performance.now();
+    const out = printRaw(v);
+    const ms = performance.now() - t0;
+    expect(out).toBe(JSON.stringify(v, null, 2));
+    expect(ms).toBeLessThan(100);
+  });
+
+  it('prints an array of primitives on one line and anything else like JSON.stringify(v, null, 2)', () => {
+    const v = { tile: [6.5, 14.5], flags: [true, null, 'a"b'], empty: [], obj: {}, nested: [{ a: 1 }], skip: undefined };
+    expect(printRaw(v)).toBe(
+      '{\n  "tile": [6.5, 14.5],\n  "flags": [true, null, "a\\"b"],\n  "empty": [],\n  "obj": {},\n  "nested": [\n    {\n      "a": 1\n    }\n  ]\n}',
+    );
+    expect(printRaw([1, Number.NaN, undefined])).toBe('[1, null, null]');
+    expect(printRaw(10n)).toBe('"10n"');
+    expect(printRaw('<x>')).toBe('"<x>"');
+  });
+
+  it('marks a cycle as [Circular] instead of throwing, and prints a shared (non-cyclic) object twice', () => {
+    const cyclic: Record<string, unknown> = { n: 1 };
+    cyclic['self'] = cyclic;
+    expect(() => printRaw(cyclic)).not.toThrow();
+    expect(printRaw(cyclic)).toContain('"self": "[Circular]"');
+    const shared = { k: 1 };
+    expect(printRaw({ a: shared, b: shared })).toBe(JSON.stringify({ a: shared, b: shared }, null, 2));
+  });
+
+  it('stops at depth 20 with "…"', () => {
+    let deep: unknown = { end: true };
+    for (let i = 0; i < 40; i++) deep = { d: deep };
+    const out = printRaw(deep);
+    expect(out).toContain('…');
+    expect(out).not.toContain('end');
+  });
+
+  it('truncates the printed text to 200 000 characters with a note', () => {
+    const big = Array.from({ length: 50_000 }, (_, i) => ({ i, s: 'x'.repeat(10) }));
+    const out = printRaw(big);
+    expect(out.length).toBeLessThanOrEqual(200_000 + '\n... truncated'.length);
+    expect(out.endsWith('\n... truncated')).toBe(true);
+  });
+
+  it('keeps the raw view escaped, also for a cyclic value', () => {
+    const cyclic: Record<string, unknown> = { note: '<script>alert(3)</script>' };
+    cyclic['self'] = cyclic;
+    const c = card({ raw: { request: cyclic, answer: { v: [1, '<b>'] } } });
+    const html = renderHtml(live({ cards: [c] }), NOW, new Set([c.decision]));
+    expect(html).not.toMatch(/<script|<b>/i);
+    expect(html).toContain('&lt;script&gt;alert(3)');
+    expect(html).toContain('[Circular]');
+  });
+});
+
+describe('pixel text bounds (fix round 1)', () => {
+  /** Every `attr="…"` value of the pixel-text canvases in `html`. */
+  const attrs = (html: string, attr: string): string[] =>
+    [...html.matchAll(new RegExp(`<canvas class="px[^>]*\\b${attr}="([^"]*)"`, 'g'))].map((m) => m[1]!);
+
+  it('cuts pixel text to 24 characters with "..." in data-pixel and aria-label', () => {
+    const long = 'v'.repeat(30) + 'TAIL';
+    const html = renderHtml(live({ arms: [long, 'v2'], cards: [card()] }), NOW);
+    const pixel = attrs(html, 'data-pixel');
+    const aria = attrs(html, 'aria-label');
+    for (const t of [...pixel, ...aria]) expect(t.length).toBeLessThanOrEqual(24);
+    expect(pixel).toContain(`A ${'v'.repeat(19)}...`);
+    expect(aria).toContain(`A ${'v'.repeat(19)}...`);
+    expect(html).not.toContain('TAIL');
+  });
+
+  it('clips pixelImage so the drawn width times the scale stays within 4096', () => {
+    const long = 'W'.repeat(5000);
+    expect(pixelImage(long, VALUE).width).toBeLessThanOrEqual(4096);
+    const img = pixelImage(long, VALUE, 9);
+    expect(img.width * 9).toBeLessThanOrEqual(4096);
+    expect(img.width).toBeGreaterThan(4096 / 9 - 2 * 6);
+    expect(img.data.length).toBe(img.width * img.height * 4);
+    expect(pixelImage('HP', VALUE, 9).width).toBe(textWidth('HP'));
+  });
+});
+
+/** WCAG relative luminance of a packed ABGR colour. */
+function luminance(c: number): number {
+  const lin = (v: number): number => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(c & 255) + 0.7152 * lin((c >>> 8) & 255) + 0.0722 * lin((c >>> 16) & 255);
+}
+const contrast = (a: number, b: number): number => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+// The project has no Node types (tsconfig `types: []`): node:fs through a non-literal dynamic import, as in
+// tests/tactics/benchFixtures.test.ts.
+const NODE_FS = 'node:fs';
+const readText = async (url: URL): Promise<string> =>
+  ((await import(/* @vite-ignore */ NODE_FS)) as { readFileSync(path: URL, encoding: 'utf8'): string }).readFileSync(url, 'utf8');
+
+describe('secondary text (fix round 1)', () => {
+  let css = '';
+  beforeAll(async () => {
+    // Without comments, so a rule's selector list starts at its first selector.
+    css = (await readText(new URL('../../src/console/console.css', import.meta.url))).replace(/\/\*[\s\S]*?\*\//g, '');
+  });
+
+  it('is the midpoint of VALUE_IDLE and VALUE with contrast >= 4.5:1 on the card panel', () => {
+    expect(cssColor(COLORS.inkSecondary)).toBe('rgb(159, 153, 140)');
+    expect(contrast(COLORS.inkSecondary, COLORS.panel)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(COLORS.inkSecondary, COLORS.bg)).toBeGreaterThanOrEqual(4.5);
+    expect(cssVars()['--ink-secondary']).toBe('rgb(159, 153, 140)');
+  });
+
+  it('uses no font size below 22 px and VALUE_IDLE only for decoration', () => {
+    const sizes = [...css.matchAll(/font(?:-size)?:\s*(\d+)px/g)].map((m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const s of sizes) expect(s).toBeGreaterThanOrEqual(22);
+    // --ink-dim (VALUE_IDLE) only in the lamp's glow: no text colour.
+    expect(css.match(/var\(--ink-dim\)/g)).toEqual(['var(--ink-dim)']);
+    expect(css).toMatch(/box-shadow:[^;]*var\(--ink-dim\)/);
+    let s = initialState();
+    DEMO_MESSAGES.forEach((m, i) => (s = reduce(s, m, NOW - 1000 + i)));
+    expect(renderHtml(s, NOW)).not.toContain(cssColor(VALUE_IDLE));
+    expect(renderHtml(initialState(), NOW)).not.toContain(cssColor(VALUE_IDLE));
+  });
+
+  it('lets long message text wrap anywhere and keeps the columns at 60/40 without growing', () => {
+    for (const sel of ['.situation', '.card-head .prompt', '.outcome', '.run-head', '.status-text']) {
+      const i = css.indexOf(`${sel} {`) >= 0 ? css.indexOf(`${sel} {`) : css.indexOf(`${sel},`);
+      expect(i, sel).toBeGreaterThanOrEqual(0);
+    }
+    const wrapRules = [...css.matchAll(/([^{}]+)\{[^}]*overflow-wrap:\s*anywhere[^}]*\}/g)].map((m) => m[1]!);
+    const selectors = wrapRules.flatMap((r) => r.split(',').map((x: string) => x.trim()));
+    for (const sel of ['.situation', '.card-head .prompt', '.outcome', '.run-head', '.status-text']) expect(selectors).toContain(sel);
+    expect(css).toMatch(/grid-template-columns:\s*minmax\(0,\s*60fr\)\s+minmax\(0,\s*40fr\)/);
+  });
+});
+
+describe('board and stream details (fix round 1)', () => {
+  it('lists at most 8 runs, newest first', () => {
+    const runs = Array.from({ length: 10 }, (_, i) => ({
+      level: `run-${String(i).padStart(2, '0')}`,
+      result: 'died' as const,
+      ticks: 600,
+      playerDamageTaken: 100,
+      damageByPrompt: {},
+      decisionsByPrompt: {},
+    }));
+    const html = renderHtml(live({ runs }), NOW);
+    const shown = [...html.matchAll(/<span class="level">(run-\d\d)<\/span>/g)].map((m) => m[1]);
+    expect(shown).toEqual(['run-09', 'run-08', 'run-07', 'run-06', 'run-05', 'run-04', 'run-03', 'run-02']);
+  });
+
+  it('shows the mean latency of the cards in the top bar', () => {
+    const cards = [card({ decision: 'a', latencyMs: 100 }), card({ decision: 'b', latencyMs: 200 }), card({ decision: 'c', latencyMs: 330 })];
+    const html = renderHtml(live({ cards }), NOW);
+    const m = /<div class="avg-latency">.*?<span class="num">([^<]*)<\/span>/.exec(html);
+    expect(m?.[1]).toBe(`${Math.round((100 + 200 + 330) / 3)} ms`);
+  });
+
+  it('draws 6 order bars and 3 aggression bars per card, the chosen order highlighted', () => {
+    const html = cardHtml(renderHtml(live({ cards: [card({ chosen: 'flank' })] }), NOW), '1:2:840');
+    const orders = /<div class="orders">(.*?)<\/div><div class="aggression">/.exec(html)![1]!;
+    const aggression = /<div class="aggression">(.*?)<\/div><div class="outcome/.exec(html)![1]!;
+    expect(orders.match(/class="bar-row/g)).toHaveLength(6);
+    expect(aggression.match(/class="bar-row/g)).toHaveLength(3);
+    const chosen = [...orders.matchAll(/<div class="bar-row chosen"><span class="bar-label">([^<]*)</g)].map((m) => m[1]);
+    expect(chosen).toEqual(['flank']);
+    expect(aggression).not.toContain('chosen');
   });
 });

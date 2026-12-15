@@ -10,6 +10,7 @@
   --ink: rgb(214, 206, 188);
   --ink-bright: rgb(228, 220, 200);
   --ink-dim: rgb(104, 100, 92);
+  --ink-secondary: rgb(159, 153, 140);
   --bar: rgb(118, 114, 106);
   --bar-track: rgb(56, 52, 45);
   --muted: rgb(84, 80, 72);
@@ -52,7 +53,7 @@ canvas.px {
 }
 
 .dim {
-  color: var(--ink-dim);
+  color: var(--ink-secondary);
 }
 
 .warn {
@@ -121,7 +122,8 @@ main {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 60fr 40fr;
+  /* minmax(0, …): long content wraps inside its column instead of widening it. */
+  grid-template-columns: minmax(0, 60fr) minmax(0, 40fr);
 }
 
 .stream,
@@ -137,6 +139,22 @@ main {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  /* A thin visible scrollbar: the stream is usually longer than the window. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--bar) var(--bg);
+}
+
+/* Message text can be any length: let it break anywhere rather than widen a column. */
+.situation,
+.card-head .squad,
+.card-head .prompt,
+.card-head .chosen-order,
+.outcome,
+.run-head,
+.run-detail,
+.status-text,
+.versions tbody th {
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -191,7 +209,7 @@ main {
 .card-head .latency {
   margin-left: auto;
   font-family: var(--mono);
-  color: var(--ink-dim);
+  color: var(--ink-secondary);
 }
 
 .situation {
@@ -257,14 +275,14 @@ main {
 }
 
 .outcome.pending {
-  color: var(--ink-dim);
+  color: var(--ink-secondary);
   font-family: var(--sans);
   font-style: italic;
 }
 
 .outcome .lost,
 .outcome .reason {
-  color: var(--ink-dim);
+  color: var(--ink-secondary);
 }
 
 .outcome .kill {
@@ -333,9 +351,9 @@ main {
 
 .versions thead th {
   font-family: var(--sans);
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 400;
-  color: var(--ink-dim);
+  color: var(--ink-secondary);
 }
 
 .versions tbody th {
@@ -366,7 +384,7 @@ main {
 
 .run-head .lost {
   margin-left: auto;
-  color: var(--ink-dim);
+  color: var(--ink-secondary);
 }
 
 .result.good {

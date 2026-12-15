@@ -97,8 +97,15 @@ const mean = (xs: readonly unknown[]): number => {
   return f.length === 0 ? Number.NaN : f.reduce((a, b) => a + b, 0) / f.length;
 };
 
-/** A placeholder main.ts fills with `s` in the game's font, `scale` CSS pixels per font pixel. */
-function px(s: string, scale: number, color: number, cls = ''): string {
+/** Pixel text longer than this is cut to PX_MAX_CHARS - 3 characters plus "..." (arm names come from messages). */
+export const PX_MAX_CHARS = 24;
+
+/**
+ * A placeholder main.ts fills with `s` in the game's font, `scale` CSS pixels per font pixel. `s` is cut to
+ * PX_MAX_CHARS ("..." rather than "…": the game font has no ellipsis glyph).
+ */
+function px(full: string, scale: number, color: number, cls = ''): string {
+  const s = full.length > PX_MAX_CHARS ? `${full.slice(0, PX_MAX_CHARS - 3)}...` : full;
   // The game font is ASCII only: draw the "–" of a missing number as a hyphen.
   const t = escapeHtml(s);
   const glyphs = escapeHtml(s.replace(/[\u2013\u2212]/g, '-'));
@@ -114,25 +121,97 @@ function armColor(prompt: unknown, arms: readonly string[]): number {
   return COLORS.ink;
 }
 
-/**
- * An array of primitives that JSON.stringify spread over lines, one element per line. A JSON string never holds a raw
- * newline and no line may hold a bracket or brace, so this never matches inside a string or around an object.
- */
-const PRIMITIVE_ARRAY = /\[((?:\n *[^\n[\]{}]+)+)\n *\]/g;
+/** Nesting below this many levels prints as "…" (a hostile or broken message cannot recurse the printer deep). */
+const RAW_MAX_DEPTH = 20;
+/** The printed raw text is cut to this many characters, then RAW_TRUNCATED is appended. */
+export const RAW_MAX_CHARS = 200_000;
+const RAW_TRUNCATED = '\n... truncated';
 
-/** A pretty-printed JSON copy of `v` (short arrays on one line), escaped; BigInts as text, the unprintable as a note. */
+/** What JSON.stringify leaves out of an object (and prints as null in an array). */
+const skipped = (v: unknown): boolean => v === undefined || typeof v === 'function' || typeof v === 'symbol';
+
+/** A JSON primitive's text, or null for objects and arrays. Non-finite numbers print as null, BigInts as "123n". */
+function primitive(v: unknown): string | null {
+  if (v === null || skipped(v)) return 'null';
+  if (typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'null';
+  if (typeof v === 'boolean') return String(v);
+  if (typeof v === 'bigint') return JSON.stringify(`${v}n`);
+  return null;
+}
+
+/** Thrown inside printRaw once the output is long enough. */
+class RawFull extends Error {}
+
+/**
+ * `v` printed like `JSON.stringify(v, null, 2)`, except that an array of primitives goes on one line (`[6.5, 14.5]`),
+ * BigInts print as `"123n"`, a reference back to an enclosing object as `"[Circular]"` and anything nested deeper than
+ * RAW_MAX_DEPTH as `…`. One pass over the value, stopped once the text passes RAW_MAX_CHARS (then cut there and
+ * RAW_TRUNCATED appended), so the time is linear in what is printed. Not escaped; `toJSON` is honoured like in JSON.
+ */
+export function printRaw(v: unknown): string {
+  const out: string[] = [];
+  let length = 0;
+  const emit = (s: string): void => {
+    out.push(s);
+    length += s.length;
+    if (length > RAW_MAX_CHARS) throw new RawFull();
+  };
+  const ancestors = new WeakSet<object>();
+
+  const print = (x: unknown, indent: string, depth: number): void => {
+    if (x !== null && typeof x === 'object' && typeof (x as { toJSON?: unknown }).toJSON === 'function') {
+      x = (x as { toJSON: () => unknown }).toJSON();
+    }
+    const p = primitive(x);
+    if (p !== null) return emit(p);
+    const o = x as object;
+    if (ancestors.has(o)) return emit('"[Circular]"');
+    if (depth >= RAW_MAX_DEPTH) return emit('…');
+    const inner = `${indent}  `;
+    ancestors.add(o);
+    if (Array.isArray(o)) {
+      // Array.from and the index loop visit holes too (as undefined, printed null like JSON).
+      const prims = Array.from(o as unknown[], primitive);
+      if (o.length === 0) emit('[]');
+      else if (prims.every((p) => p !== null)) emit(`[${prims.join(', ')}]`);
+      else {
+        emit('[');
+        for (let i = 0; i < o.length; i++) {
+          emit(`${i === 0 ? '' : ','}\n${inner}`);
+          print((o as unknown[])[i], inner, depth + 1);
+        }
+        emit(`\n${indent}]`);
+      }
+    } else {
+      const entries = Object.entries(o).filter(([, e]) => !skipped(e));
+      if (entries.length === 0) emit('{}');
+      else {
+        emit('{');
+        entries.forEach(([k, e], i) => {
+          emit(`${i === 0 ? '' : ','}\n${inner}${JSON.stringify(k)}: `);
+          print(e, inner, depth + 1);
+        });
+        emit(`\n${indent}}`);
+      }
+    }
+    ancestors.delete(o);
+  };
+
+  try {
+    if (skipped(v)) return String(v);
+    print(v, '', 0);
+    return out.join('');
+  } catch (e) {
+    if (!(e instanceof RawFull)) throw e;
+    return out.join('').slice(0, RAW_MAX_CHARS) + RAW_TRUNCATED;
+  }
+}
+
+/** The raw value pretty-printed by printRaw and escaped; anything that throws while printing gives a note. */
 function rawJson(v: unknown): string {
   try {
-    const s = JSON.stringify(v, (_k, x: unknown) => (typeof x === 'bigint' ? `${x}n` : x), 2);
-    if (s === undefined) return text(String(v));
-    const compact = s.replace(PRIMITIVE_ARRAY, (_m, inner: string) =>
-      `[${inner
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .join(' ')}]`,
-    );
-    return text(compact);
+    return escapeHtml(printRaw(v));
   } catch {
     return '(cannot print this value)';
   }
@@ -224,7 +303,7 @@ function versionRow(id: string, p: PromptStats, arms: readonly string[]): string
   const life = mean(Array.isArray(p.lifetimes) ? p.lifetimes : []) / TICKS_PER_SEC;
   const score = p.meanScore;
   const deaths = p.deaths;
-  const color = id === 'none' ? COLORS.inkDim : armColor(id, arms);
+  const color = id === 'none' ? COLORS.inkSecondary : armColor(id, arms);
   return (
     `<tr><th${style(color)}>${text(id)}</th>` +
     `<td>${num(p.decisions)}</td>` +
@@ -259,7 +338,7 @@ function board(s: ConsoleState): string {
   // Before the first message the board's zeros mean nothing: show dashes.
   const none = s.session === null;
   const hp = none ? Number.NaN : b.playerHealth;
-  const hpColor = none ? COLORS.inkDim : finite(hp) && Math.round(hp) < HEALTH_WARN ? COLORS.warn : COLORS.inkBright;
+  const hpColor = none ? COLORS.inkSecondary : finite(hp) && Math.round(hp) < HEALTH_WARN ? COLORS.warn : COLORS.inkBright;
   const alive = none ? Number.NaN : b.enemiesAlive;
   const total = none ? Number.NaN : b.enemiesTotal;
   const order = promptOrder(b.byPrompt, s.arms);
@@ -268,8 +347,8 @@ function board(s: ConsoleState): string {
   return (
     `<section class="board">` +
     `<div class="bigs">` +
-    `<div class="big">${px('HP', PX_LABEL, COLORS.inkDim)}${px(num(hp), PX_BIG, hpColor)}</div>` +
-    `<div class="big">${px('ENEMIES', PX_LABEL, COLORS.inkDim)}${px(`${num(alive)}/${num(total)}`, PX_BIG, none ? COLORS.inkDim : COLORS.inkBright)}</div>` +
+    `<div class="big">${px('HP', PX_LABEL, COLORS.inkSecondary)}${px(num(hp), PX_BIG, hpColor)}</div>` +
+    `<div class="big">${px('ENEMIES', PX_LABEL, COLORS.inkSecondary)}${px(`${num(alive)}/${num(total)}`, PX_BIG, none ? COLORS.inkSecondary : COLORS.inkBright)}</div>` +
     `</div>` +
     `<h2>${px('VERSIONS', PX_LABEL, COLORS.ink)}</h2>` +
     (rows

@@ -28,9 +28,23 @@ export function abgrFromCss(css: string): number {
   return abgr(r, g, b);
 }
 
+/** The channel-wise midpoint of two packed ABGR colours (rounded), opaque. */
+function mid(a: number, b: number): number {
+  const ch = (shift: number): number => Math.round((((a >>> shift) & 255) + ((b >>> shift) & 255)) / 2);
+  return abgr(ch(0), ch(8), ch(16));
+}
+
+/**
+ * Secondary text that carries information (latency, outcome details, table headers, labels): halfway between the
+ * HUD's idle grey VALUE_IDLE and its VALUE ink, rgb(159, 153, 140), over 4.5:1 on the card panel. VALUE_IDLE itself
+ * is too dark for text there (about 2.5:1) and stays for decoration only.
+ */
+export const VALUE_SECONDARY = mid(VALUE_IDLE, VALUE);
+
 /**
  * The console's colours, all the game's own: the HUD bar as background, its pale numbers as ink, the icon greys for
- * secondary text and bars, HUD_WARN for losses and deaths, and the key colours for the two A/B arms (A brass, B iron).
+ * bars, a midpoint of two HUD greys for secondary text, HUD_WARN for losses and deaths, and the key colours for the
+ * two A/B arms (A brass, B iron).
  */
 export const COLORS = {
   bg: BAR,
@@ -40,7 +54,9 @@ export const COLORS = {
   line: abgr(74, 67, 56),
   ink: VALUE,
   inkBright: ICON_SELECTED,
+  /** Decoration only (the status lamp's glow); text uses inkSecondary. */
   inkDim: VALUE_IDLE,
+  inkSecondary: VALUE_SECONDARY,
   bar: ICON_OWNED,
   barTrack: ICON_MISSING,
   muted: ICON_EMPTY,
