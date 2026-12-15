@@ -20,7 +20,8 @@ npx vitest run tests/sim/doors.test.ts             # one file
 npx vitest run tests/sim/doors.test.ts -t "door"   # tests whose name matches
 BENCH=1 npx vitest run tests/render/perf.test.ts --reporter=verbose   # render benchmark, skipped otherwise
 npm run test:e2e                 # builds, serves dist on :4173 (vite preview), runs the Chromium smoke test (Chromium is installed)
-python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py   # tactics server tests: stdlib, fake engine; npm test does not run them
+python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py tools/tactics-server/test_report.py   # tactics server and report tests: stdlib, fake engine; npm test does not run them
+python3 tools/tactics-server/report.py tools/tactics-server/runs/*.jsonl [--json]   # A/B report over run logs: version x order x visibility, A/B per prompt version
 WRITE_FIXTURES=1 npx vitest run tests/tactics/benchFixtures.test.ts   # rewrite tools/tactics-server/fixtures/*.json from buildRequest
 ```
 

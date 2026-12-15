@@ -82,6 +82,28 @@ depends on anything the page sends. `runs/` is git-ignored.
   apply as for the other endpoints.
 - Only `?dev` sessions of the game send logs.
 
+## Report
+
+From the repo root (stdlib only):
+
+```bash
+python3 tools/tactics-server/report.py tools/tactics-server/runs/*.jsonl [--json]
+```
+
+It joins each `outcome` to its `decision` by session and decision id (a decision without an id by session, squad and
+tick) and prints:
+
+- a table by prompt version x drawn order x what the squad knew of the player when it asked (`inSight`: the request
+  had `playerSeenAt`; `outOfSight`: a member had a `lastSeen`; `never`; `unknown`: no decision record): n, mean
+  `score`, player kills;
+- per version: n, mean score +/- 1.96 * sd / sqrt(n), the enemies' mean lifetime from first contact in seconds (60
+  ticks/s), the share of them that died and the player deaths its squads caused; with exactly two versions, the
+  difference of the means with its interval. Every version with n < 10 gets a `WARNING` line;
+- counts of skipped malformed lines, decisions without an outcome (the page closed before its window ended, or the
+  outcome was not logged) and outcomes without a decision.
+
+`--json` prints the same as one JSON object. A file it cannot read exits 2.
+
 ## Benchmark
 
 Times real decisions on three requests saved from the game (`fixtures/*.json`: a lone guard in chase, an alerted pair
@@ -121,7 +143,7 @@ well under 3 s.
 From the repo root (stdlib only, a fake engine, no mlx or model needed):
 
 ```bash
-python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py
+python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py tools/tactics-server/test_report.py
 ```
 
 `npm test` does not run these.
