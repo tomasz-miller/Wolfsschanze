@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -350,6 +351,45 @@ class FixRoundTest(unittest.TestCase):
         records = report.load([path, path, link, os.path.join(self.logs.dir.name, '.', 'a.jsonl')])
         self.assertEqual([r['type'] for r in records], ['decision', 'outcome'])
         self.assertEqual(records.skipped, 1)
+
+
+class FinalReviewTest(unittest.TestCase):
+    """AI-PROMPT final review: printable text output, ORDER_IDS pinned to the sim, and which logs to pass."""
+
+    REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    def test_log_strings_with_control_characters_print_as_question_marks(self):
+        bad = 'v\x1b[31m9'
+        records = report.Records([*paired(1, 60, 10, prompt=bad, order='pu\x07sh'), run('di\x1bed'),
+                                  *paired(2, 60, 5, prompt='v\n2'), lifetime(1, 0, 60, True, prompt=bad)])
+        out = report.report_text(records)
+        self.assertFalse([c for c in out if not c.isprintable() and c != '\n'], repr(out))
+        self.assertNotIn('v\n2', out)
+        self.assertIn('v?[31m9', out)
+        self.assertIn('pu?sh', out)
+        self.assertIn('di?ed 1', out)
+        self.assertIn('v?2', out)
+        self.assertIn('WARNING: v?[31m9 has n=1', out)
+
+    def test_order_ids_equal_the_sims_order_ids(self):
+        with open(os.path.join(self.REPO, 'src', 'sim', 'ai', 'tactics.ts'), encoding='utf-8') as f:
+            src = f.read()
+        m = re.search(r'export const ORDER_IDS\b[^=]*=\s*\[([^\]]*)\]', src)
+        self.assertIsNotNone(m, 'ORDER_IDS array not found in src/sim/ai/tactics.ts')
+        self.assertEqual(tuple(re.findall(r"'([^']*)'", m.group(1))), report.ORDER_IDS)
+
+    def test_order_ids_comment_points_to_the_sim_file(self):
+        with open(report.__file__, encoding='utf-8') as f:
+            src = f.read()
+        comment = re.search(r'#:([^\n]*)\nORDER_IDS = ', src)
+        self.assertIsNotNone(comment)
+        self.assertIn('src/sim/ai/tactics.ts', comment.group(1))
+
+    def test_help_and_docstring_say_to_pass_only_the_ab_sessions_logs(self):
+        for text in (report.__doc__, report.build_parser().format_help()):
+            flat = ' '.join(text.split())
+            self.assertIn('only the run logs of the A/B sessions', flat)
+            self.assertIn('out of runs/', flat)
 
 
 if __name__ == '__main__':

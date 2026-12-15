@@ -91,6 +91,10 @@ From the repo root (stdlib only):
 python3 tools/tactics-server/report.py tools/tactics-server/runs/*.jsonl [--json]
 ```
 
+Pass only the run logs of the A/B sessions. Every file given is pooled, so a log from before a prompt or filter change
+(for example the v1-only logs from before the v2 prompt, or from before squads were asked only in contact) would mix
+older decisions into the comparison: move those files out of `runs/` first, or name the A/B files one by one.
+
 It joins each `outcome` to its `decision` by session and decision id; an outcome still unpaired joins on session,
 squad and tick over every decision (an outcome with an id only takes a decision without one), each decision at most
 once. A file given twice (same real path) is read once. It prints:
@@ -106,7 +110,8 @@ once. A file given twice (same real path) is read once. It prints:
   outcome was not logged) and outcomes without a decision.
 
 `--json` prints the same as one JSON object (`unattributedPlayerDeaths` for the deaths no version got). A file it
-cannot read exits 2.
+cannot read exits 2. Strings from the logs (versions, orders, run results) are printed with every non-printable
+character as `?`, so a log line cannot drive the terminal.
 
 Lifetime is reported per version only: lifetime records carry no order and no visibility, so the version x order x
 visibility table has n, mean score and player kills only. The +/- 1.96 * sd / sqrt(n) interval treats decisions as

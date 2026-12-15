@@ -2,7 +2,10 @@
 
     python3 tools/tactics-server/report.py FILE... [--json]
 
-Reads the JSONL files `POST /v1/log` writes (tools/tactics-server/runs/*.jsonl) and prints:
+Reads the JSONL files `POST /v1/log` writes (tools/tactics-server/runs/*.jsonl) and prints the lines below. Pass
+only the run logs of the A/B sessions: every file is pooled, so a log from before a prompt or filter change would mix
+old decisions into the comparison. Move older logs out of runs/ first (or name the files one by one).
+
 
 - a table of decision outcomes by prompt version x drawn order x what the squad knew of the player when it asked
   (`inSight`: `playerSeenAt` in the request state; `outOfSight`: no sight but a member has a `lastSeen`; `never`:
@@ -40,7 +43,7 @@ TICKS_PER_SEC = 60
 MIN_N = 10
 #: 95% normal interval.
 Z95 = 1.96
-#: OrderId in the order the sim's draw walks (ORDER_IDS, src/sim/types.ts); others sort after, by name.
+#: OrderId in the order the sim's draw walks (ORDER_IDS in src/sim/ai/tactics.ts); others sort after, by name.
 ORDER_IDS = ('hold', 'push', 'flank', 'ambush', 'fallBack', 'raiseAlarm')
 VISIBILITIES = ('inSight', 'outOfSight', 'never', 'unknown')
 KNOWN_TYPES = ('decision', 'outcome', 'lifetime', 'run')
@@ -303,6 +306,11 @@ def summary(records: Iterable[dict]) -> dict[str, Any]:
 
 # Output ------------------------------------------------------------------------------------------------------------
 
+def _p(s: Any) -> str:
+    """A string from the logs, safe to print: every non-printable character (control, escape, line break) is '?'."""
+    return ''.join(c if c.isprintable() else '?' for c in str(s))
+
+
 def _f(x: Optional[float], fmt: str = '.1f', none: str = '-') -> str:
     return none if x is None else format(x, fmt)
 
@@ -325,28 +333,30 @@ def report_json(records: Records) -> dict[str, Any]:
 
 
 def report_text(records: Records) -> str:
+    """The report as text. Every string that comes from the logs (versions, orders, run results) goes through `_p`."""
     s = summary(records)
     a = ab(records)
     runs = s['runs']
     lines = [
         f'Decision outcomes: {s["outcomes"]}; runs: {runs["total"]} ('
-        + ', '.join(f'{k} {v}' for k, v in runs.items() if k != 'total') + ')',
+        + ', '.join(f'{_p(k)} {v}' for k, v in runs.items() if k != 'total') + ')',
         '',
         f'{"version":<10}{"order":<12}{"visibility":<12}{"n":>5}{"mean score":>12}{"player kills":>14}',
     ]
     for r in table(records):
-        lines.append(f'{r.version:<10}{r.order:<12}{r.visibility:<12}{r.n:>5}{r.mean_score:>12.1f}{r.player_kills:>14}')
+        lines.append(f'{_p(r.version):<10}{_p(r.order):<12}{_p(r.visibility):<12}{r.n:>5}{r.mean_score:>12.1f}'
+                     f'{r.player_kills:>14}')
     lines += ['', f'A/B by prompt version (score per decision +/- {Z95}*sd/sqrt(n); enemy lifetime from first contact):']
     for v, x in a.items():
-        lines.append(f'{v:<10}n={x["n"]:<5} mean score {_f(x["meanScore"])} +/- {_f(x["ci95"], none="n/a")}'
+        lines.append(f'{_p(v):<10}n={x["n"]:<5} mean score {_f(x["meanScore"])} +/- {_f(x["ci95"], none="n/a")}'
                      f'   enemies {x["enemies"]}, mean lifetime {_f(x["meanLifetimeSec"])} s,'
                      f' died {_pct(x["enemyDeathShare"])}   player deaths {x["playerDeaths"]}')
     d = difference(a)
     if d is not None:
-        lines.append(f'difference {d["b"]} - {d["a"]}: {d["meanDiff"]:.1f} +/- {d["ci95"]:.1f}')
+        lines.append(f'difference {_p(d["b"])} - {_p(d["a"])}: {d["meanDiff"]:.1f} +/- {d["ci95"]:.1f}')
     lines.append(f'player deaths no version got: {s["unattributedPlayerDeaths"]}')
     for w in warnings(a):
-        lines.append(f'WARNING: {w} decisions, too few for a reliable comparison')
+        lines.append(f'WARNING: {_p(w)} decisions, too few for a reliable comparison')
     np_ = s['noPromptEnemies']
     if np_['enemies']:
         lines.append(f'enemies whose squad never decided: {np_["enemies"]}, mean lifetime'
@@ -362,11 +372,18 @@ def report_text(records: Records) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description='A/B report over tactics server run logs (JSONL).')
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description='A/B report over tactics server run logs (JSONL). Pass only the run logs of the A/B sessions: '
+                    'every file is pooled, so move older logs (from before a prompt or filter change) out of runs/ '
+                    'first.')
     parser.add_argument('files', nargs='+', metavar='FILE', help='run log, e.g. tools/tactics-server/runs/*.jsonl')
     parser.add_argument('--json', action='store_true', help='print the report as one JSON object')
-    return parser.parse_args(argv)
+    return parser
+
+
+def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
 
 
 def main(argv: Optional[list[str]] = None) -> None:
