@@ -316,8 +316,8 @@ main {
   overflow: auto;
   background: var(--bg);
   border: 2px solid var(--line);
-  /* The one text under 15 px: raw JSON for reading up close (owner's ruling, look gate round 2). */
-  font: 400 14px/1.25 var(--mono);
+  /* The smallest text (14 px): raw JSON for reading up close (owner's ruling, look gate round 2). */
+  font: 14px/1.25 var(--mono);
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;

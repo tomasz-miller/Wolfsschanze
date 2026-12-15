@@ -340,10 +340,10 @@ describe('secondary text (fix round 1)', () => {
     expect(cssVars()['--ink-secondary']).toBe('rgb(159, 153, 140)');
   });
 
-  it('uses no font size below 15 px and VALUE_IDLE only for decoration', () => {
+  it('uses no font size below 14 px and VALUE_IDLE only for decoration', () => {
     const sizes = [...css.matchAll(/font(?:-size)?:\s*(\d+)px/g)].map((m) => Number(m[1]));
     expect(sizes.length).toBeGreaterThan(0);
-    for (const s of sizes) expect(s).toBeGreaterThanOrEqual(15);
+    for (const s of sizes) expect(s).toBeGreaterThanOrEqual(14);
     // --ink-dim (VALUE_IDLE) only in the lamp's glow: no text colour.
     expect(css.match(/var\(--ink-dim\)/g)).toEqual(['var(--ink-dim)']);
     expect(css).toMatch(/box-shadow:[^;]*var\(--ink-dim\)/);
@@ -484,7 +484,7 @@ describe('text sizes (look gate round 2)', () => {
 
   it('prints the raw view in 14 px monospace with a tight line height in both layouts', () => {
     const wide = css.slice(0, css.indexOf(NARROW));
-    const m = /font:\s*400 14px\/([\d.]+)\s+var\(--mono\)/.exec(rule(wide, '.raw'));
+    const m = /font:\s*14px\/([\d.]+)\s+var\(--mono\)/.exec(rule(wide, '.raw'));
     expect(m).not.toBeNull();
     expect(Number(m![1])).toBeLessThanOrEqual(1.25);
     // No later rule changes the raw view's font.
