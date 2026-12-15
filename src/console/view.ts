@@ -23,10 +23,10 @@ const RUNS_SHOWN_NARROW = 3;
 /**
  * The console has two layouts: 'wide' for a full screen and 'narrow' for half of a split screen (the game on the other
  * half). A window up to LAYOUT_NARROW_MAX CSS px wide gets the narrow one: main.ts picks it with matchMedia and
- * console.css has the same number in its `@media (max-width: 1279px)` block (a test keeps the two in step).
+ * console.css has the same number in its `@media (max-width: 1599px)` block (a test keeps the two in step).
  */
 export type Layout = 'wide' | 'narrow';
-export const LAYOUT_NARROW_MAX = 1279;
+export const LAYOUT_NARROW_MAX = 1599;
 /** What an empty or stale console says (lowercase; the tests look for it). */
 export const WAITING = 'waiting for game';
 
@@ -64,7 +64,7 @@ interface Scales {
 }
 const SCALES: Readonly<Record<Layout, Scales>> = {
   wide: { title: 5, arm: 4, label: 4, big: 9 },
-  narrow: { title: 3, arm: 3, label: 3, big: 6 },
+  narrow: { title: 4, arm: 3, label: 3, big: 6 },
 };
 
 const ESC: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -398,7 +398,9 @@ function board(s: ConsoleState, layout: Layout): string {
     (narrow ? '' : `<h2>${px('VERSIONS', sc.label, COLORS.ink)}</h2>`) +
     (rows
       ? `<table class="versions"><thead><tr><th></th><th>decisions</th><th>score</th><th>dmg</th><th>deaths</th><th>life</th></tr></thead><tbody>${rows}</tbody></table>`
-      : '<p class="dim">no decisions yet</p>') +
+      : narrow
+        ? ''
+        : '<p class="dim">no decisions yet</p>') +
     `<h2>${px('RUNS', sc.label, COLORS.ink)}</h2>` +
     (runs.length
       ? `<ol class="runs">${runs.map((r) => (narrow ? runLine(r, s.arms) : runItem(r))).join('')}</ol>`

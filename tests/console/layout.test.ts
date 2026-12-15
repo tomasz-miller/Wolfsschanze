@@ -79,13 +79,19 @@ describe('layout breakpoint', () => {
     mainTs = await readText(new URL('../../src/console/main.ts', import.meta.url));
   });
 
-  it('is 1279 px, and the CSS narrow block uses the same number', () => {
-    expect(LAYOUT_NARROW_MAX).toBe(1279);
+  it('is 1599 px, and the CSS narrow block uses the same number', () => {
+    expect(LAYOUT_NARROW_MAX).toBe(1599);
     expect(css).toContain(`@media (max-width: ${LAYOUT_NARROW_MAX}px)`);
     // No other breakpoint reaches above it: wide windows get the wide rules only.
     const widths = [...css.matchAll(/@media[^{]*\(max-width:\s*(\d+)px\)/g)].map((m) => Number(m[1]));
     expect(Math.max(...widths)).toBe(LAYOUT_NARROW_MAX);
     expect(css).not.toMatch(/@media[^{]*min-width/);
+  });
+
+  it('wraps the narrow run line and caps the strip at 40vh below 900 px', () => {
+    const block = /@media \(max-width: 899px\) \{([\s\S]*)$/.exec(css)![1]!;
+    expect(block).toMatch(/\.runs li \{[^}]*flex-wrap:\s*wrap/);
+    expect(block).not.toMatch(/\.board \{[^}]*max-height/);
   });
 
   it('keeps font sizes in px (no clamp or viewport units)', () => {
@@ -119,6 +125,18 @@ describe('renderHtml layouts', () => {
     }
     expect(scaleOf(narrow, '80')).toBeGreaterThan(scaleOf(narrow, 'HP'));
     for (const m of narrow.matchAll(/data-scale="([^"]*)"/g)) expect(m[1]).toMatch(/^\d+$/);
+  });
+
+  it('draws the narrow title at scale 4 and the wide one at 5', () => {
+    expect(scaleOf(renderHtml(s, NOW, new Set(), 'narrow'), 'WOLFSSCHANZE')).toBe(4);
+    expect(scaleOf(renderHtml(s, NOW), 'WOLFSSCHANZE')).toBe(5);
+  });
+
+  it('does not repeat "no decisions yet" in the narrow strip, only in the wide one', () => {
+    const base = live({});
+    const empty = { ...base, board: { ...base.board, byPrompt: {} } };
+    expect(renderHtml(empty, NOW, new Set(), 'narrow')).not.toContain('<p class="dim">no decisions yet</p>');
+    expect(renderHtml(empty, NOW, new Set(), 'wide')).toContain('<p class="dim">no decisions yet</p>');
   });
 
   it('puts the board strip above the stream, with the whole versions table and the last 3 runs', () => {

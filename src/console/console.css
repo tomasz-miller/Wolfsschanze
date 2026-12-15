@@ -402,12 +402,12 @@ main {
 }
 
 /*
- * Narrow layout: a window up to 1279 px wide, typically half of a split screen with the game on the other half, read
+ * Narrow layout: a window up to 1599 px wide, typically half of a split screen with the game on the other half, read
  * from 1 to 1.5 m. The number is LAYOUT_NARROW_MAX in view.ts; main.ts renders the 'narrow' markup (smaller pixel
  * text, the board before the stream, one-line runs) under the same query. The top bar wraps into a title line and a
  * status line, the board is a strip above the stream and the stream takes the full width.
  */
-@media (max-width: 1279px) {
+@media (max-width: 1599px) {
   html,
   body {
     font-size: 22px;
@@ -589,8 +589,16 @@ main {
 
 /* Below about 900 px three bars per row leave no room for the bar itself: the 6 order bars go in 2 columns. */
 @media (max-width: 899px) {
-  .board {
-    max-height: 46vh;
+  /* The run line wraps its damage list onto a second line instead of cutting it. */
+  .runs li {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .runs li > .run-dmg {
+    flex: 1 0 100%;
+    overflow: visible;
+    text-overflow: clip;
   }
 
   .orders {
