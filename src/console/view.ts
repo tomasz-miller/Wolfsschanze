@@ -17,6 +17,16 @@ import { isStale, type ConsoleState, type DecisionCard, type PromptStats } from 
 const TICKS_PER_SEC = 60;
 /** Runs listed under the board, newest first. */
 const RUNS_SHOWN = 8;
+/** Runs listed in the narrow layout's board strip, newest first. */
+const RUNS_SHOWN_NARROW = 3;
+
+/**
+ * The console has two layouts: 'wide' for a full screen and 'narrow' for half of a split screen (the game on the other
+ * half). A window up to LAYOUT_NARROW_MAX CSS px wide gets the narrow one: main.ts picks it with matchMedia and
+ * console.css has the same number in its `@media (max-width: 1279px)` block (a test keeps the two in step).
+ */
+export type Layout = 'wide' | 'narrow';
+export const LAYOUT_NARROW_MAX = 1279;
 /** What an empty or stale console says (lowercase; the tests look for it). */
 export const WAITING = 'waiting for game';
 
@@ -45,11 +55,17 @@ const STATUS_LAMP: Readonly<Record<TacticsStatus, number>> = {
   denied: COLORS.warn,
 };
 
-/** Pixel-text scales (CSS pixels per font pixel). */
-const PX_TITLE = 5;
-const PX_ARM = 4;
-const PX_LABEL = 4;
-const PX_BIG = 9;
+/** Pixel-text scales (CSS pixels per font pixel, always whole so the glyphs stay crisp) per layout. */
+interface Scales {
+  readonly title: number;
+  readonly arm: number;
+  readonly label: number;
+  readonly big: number;
+}
+const SCALES: Readonly<Record<Layout, Scales>> = {
+  wide: { title: 5, arm: 4, label: 4, big: 9 },
+  narrow: { title: 3, arm: 3, label: 3, big: 6 },
+};
 
 const ESC: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -265,17 +281,17 @@ function cardHtml(c: DecisionCard, arms: readonly string[], open: boolean): stri
   );
 }
 
-function topBar(s: ConsoleState, stale: boolean): string {
+function topBar(s: ConsoleState, stale: boolean, sc: Scales): string {
   const lamp = stale ? COLORS.muted : (STATUS_LAMP[s.status] ?? COLORS.muted);
   const label = stale ? WAITING : (STATUS_LABEL[s.status] ?? text(s.status));
   const arms = (Array.isArray(s.arms) ? s.arms : [])
     .slice(0, 2)
-    .map((a, i) => px(`${i === 0 ? 'A' : 'B'} ${String(a)}`, PX_ARM, i === 0 ? COLORS.armA : COLORS.armB))
+    .map((a, i) => px(`${i === 0 ? 'A' : 'B'} ${String(a)}`, sc.arm, i === 0 ? COLORS.armA : COLORS.armB))
     .join('');
   const latency = mean((Array.isArray(s.cards) ? s.cards : []).map((c) => c.latencyMs));
   return (
     `<header class="top">` +
-    `<div class="title">${px('WOLFSSCHANZE', PX_TITLE, COLORS.inkBright)}<span class="sep"></span>${px('TACTICAL AI', PX_TITLE, COLORS.ink)}</div>` +
+    `<div class="title">${px('WOLFSSCHANZE', sc.title, COLORS.inkBright)}<span class="sep"></span>${px('TACTICAL AI', sc.title, COLORS.ink)}</div>` +
     `<div class="status"><span class="lamp${!stale && s.status === 'connected' ? ' on' : ''}" style="background: ${cssColor(lamp)}"></span><span class="status-text">${label}</span></div>` +
     `<div class="arms">${arms || '<span class="dim">no arms</span>'}</div>` +
     `<div class="avg-latency"><span class="dim">avg latency</span> <span class="num">${num(latency)}${finite(latency) ? ' ms' : ''}</span></div>` +
@@ -333,29 +349,60 @@ function runItem(r: RunSummary): string {
   );
 }
 
-function board(s: ConsoleState): string {
+/** One run on one line for the narrow board strip: level, result, time, health lost and damage by prompt (arms first). */
+function runLine(r: RunSummary, arms: readonly string[]): string {
+  const result = r.result === 'died' ? 'warn' : r.result === 'complete' ? 'good' : 'dim';
+  const secs = finite(r.ticks) ? r.ticks / TICKS_PER_SEC : Number.NaN;
+  return (
+    `<li class="run-head"><span class="level">${text(r.level)}</span>` +
+    `<span class="result ${result}">${text(r.result)}</span>` +
+    `<span class="num">${num(secs, 1)}${finite(secs) ? ' s' : ''}</span>` +
+    `<span class="num lost">−${num(r.playerDamageTaken)} hp</span>` +
+    `<span class="run-dmg"><span class="dim">dmg</span> ${byPromptList(armsFirst(r.damageByPrompt, arms))}</span></li>`
+  );
+}
+
+/** `r` with its keys in promptOrder (arms, others, 'none'), so a line cut short loses 'none' first. */
+function armsFirst(r: Readonly<Record<string, unknown>> | undefined, arms: readonly string[]): Record<string, unknown> | undefined {
+  if (typeof r !== 'object' || r === null) return undefined;
+  const keys = Object.keys(r);
+  const first = arms.filter((a) => keys.includes(a));
+  const rest = keys.filter((k) => !first.includes(k) && k !== 'none').sort();
+  return Object.fromEntries([...first, ...rest, ...(keys.includes('none') ? ['none'] : [])].map((k) => [k, r[k]]));
+}
+
+/**
+ * HP, enemies, the versions table and the last runs: a column beside the stream in the wide layout, a compact strip
+ * above it in the narrow one (labels beside the big numbers, no VERSIONS heading, RUNS_SHOWN_NARROW one-line runs).
+ */
+function board(s: ConsoleState, layout: Layout): string {
   const b = s.board;
-  // Before the first message the board's zeros mean nothing: show dashes.
-  const none = s.session === null;
+  const sc = SCALES[layout];
+  // Before the first message the board's zeros mean nothing, and a status with no enemies comes from a game without a
+  // session (its menus send zeros): show dashes, never a red 0 HP.
+  const none = s.session === null || b.enemiesTotal === 0;
   const hp = none ? Number.NaN : b.playerHealth;
   const hpColor = none ? COLORS.inkSecondary : finite(hp) && Math.round(hp) < HEALTH_WARN ? COLORS.warn : COLORS.inkBright;
   const alive = none ? Number.NaN : b.enemiesAlive;
   const total = none ? Number.NaN : b.enemiesTotal;
   const order = promptOrder(b.byPrompt, s.arms);
   const rows = order.map((id) => versionRow(id, b.byPrompt[id]!, s.arms)).join('');
-  const runs = (Array.isArray(s.runs) ? s.runs : []).slice(-RUNS_SHOWN).reverse();
+  const narrow = layout === 'narrow';
+  const runs = (Array.isArray(s.runs) ? s.runs : []).slice(narrow ? -RUNS_SHOWN_NARROW : -RUNS_SHOWN).reverse();
   return (
     `<section class="board">` +
     `<div class="bigs">` +
-    `<div class="big">${px('HP', PX_LABEL, COLORS.inkSecondary)}${px(num(hp), PX_BIG, hpColor)}</div>` +
-    `<div class="big">${px('ENEMIES', PX_LABEL, COLORS.inkSecondary)}${px(`${num(alive)}/${num(total)}`, PX_BIG, none ? COLORS.inkSecondary : COLORS.inkBright)}</div>` +
+    `<div class="big">${px('HP', sc.label, COLORS.inkSecondary)}${px(num(hp), sc.big, hpColor)}</div>` +
+    `<div class="big">${px('ENEMIES', sc.label, COLORS.inkSecondary)}${px(`${num(alive)}/${num(total)}`, sc.big, none ? COLORS.inkSecondary : COLORS.inkBright)}</div>` +
     `</div>` +
-    `<h2>${px('VERSIONS', PX_LABEL, COLORS.ink)}</h2>` +
+    (narrow ? '' : `<h2>${px('VERSIONS', sc.label, COLORS.ink)}</h2>`) +
     (rows
       ? `<table class="versions"><thead><tr><th></th><th>decisions</th><th>score</th><th>dmg</th><th>deaths</th><th>life</th></tr></thead><tbody>${rows}</tbody></table>`
       : '<p class="dim">no decisions yet</p>') +
-    `<h2>${px('RUNS', PX_LABEL, COLORS.ink)}</h2>` +
-    (runs.length ? `<ol class="runs">${runs.map(runItem).join('')}</ol>` : '<p class="dim">no finished run yet</p>') +
+    `<h2>${px('RUNS', sc.label, COLORS.ink)}</h2>` +
+    (runs.length
+      ? `<ol class="runs">${runs.map((r) => (narrow ? runLine(r, s.arms) : runItem(r))).join('')}</ol>`
+      : '<p class="dim">no finished run yet</p>') +
     `</section>`
   );
 }
@@ -363,14 +410,22 @@ function board(s: ConsoleState): string {
 /**
  * The whole console for `state` at `now` (ms, the clock `reduce` was given). `open` holds the decision ids whose card
  * shows its raw request and answer (main.ts keeps it across renders). Stale (`isStale`) or empty, it says "waiting
- * for game".
+ * for game". `layout` 'narrow' (a window up to LAYOUT_NARROW_MAX wide) marks the root `narrow`, uses the smaller pixel
+ * scales and puts the board strip before the stream; the cards are the same in both.
  */
-export function renderHtml(state: ConsoleState, now: number, open: ReadonlySet<string> = new Set()): string {
+export function renderHtml(
+  state: ConsoleState,
+  now: number,
+  open: ReadonlySet<string> = new Set(),
+  layout: Layout = 'wide',
+): string {
   const stale = isStale(state, now);
+  const narrow = layout === 'narrow';
+  const cards = stream(state, stale, open);
   return (
-    `<div class="console${stale ? ' stale' : ''}">` +
-    topBar(state, stale) +
-    `<main>${stream(state, stale, open)}${board(state)}</main>` +
+    `<div class="console${narrow ? ' narrow' : ''}${stale ? ' stale' : ''}">` +
+    topBar(state, stale, SCALES[layout]) +
+    `<main>${narrow ? board(state, layout) + cards : cards + board(state, layout)}</main>` +
     `</div>`
   );
 }

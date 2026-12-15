@@ -3,7 +3,7 @@ import { cssVars } from './colors';
 import { DEMO_MESSAGES } from './demo';
 import { initialState, isStale, reduce, type ConsoleState } from './model';
 import { drawPixelCanvases } from './pixelText';
-import { renderHtml } from './view';
+import { LAYOUT_NARROW_MAX, renderHtml } from './view';
 
 /**
  * The tactical AI console (console.html, dev only): a second window that shows the decisions of a `?dev` game live.
@@ -12,6 +12,7 @@ import { renderHtml } from './view';
  * page's HTML with it.
  * `?demo` plays DEMO_MESSAGES instead (no game, no channel) and repeats the last status every second, so it never goes
  * stale. A click on a decision card shows or hides its raw request and answer.
+ * A window up to LAYOUT_NARROW_MAX wide (half of a split screen) gets the narrow layout; crossing that width redraws.
  */
 
 /** The channel game.ts posts dev telemetry to. */
@@ -36,6 +37,9 @@ let drawnStale: boolean | null = null;
 let lastHtml: string | null = null;
 
 const now = (): number => performance.now();
+
+/** Matches while the window is narrow enough for the narrow layout (the same query as console.css). */
+const narrowQuery = window.matchMedia(`(max-width: ${LAYOUT_NARROW_MAX}px)`);
 
 function receive(m: unknown, at = now()): void {
   state = reduce(state, m as TelemetryMessage, at);
@@ -122,7 +126,7 @@ function render(force = false): void {
     drawnState = state;
     drawnStale = stale;
     for (const id of open) if (!state.cards.some((c) => c.decision === id)) open.delete(id);
-    const html = renderHtml(state, t, open);
+    const html = renderHtml(state, t, open, narrowQuery.matches ? 'narrow' : 'wide');
     if (html !== lastHtml) rebuild(html);
   } catch (e) {
     console.error('console: render failed', e);
@@ -152,5 +156,6 @@ if (new URLSearchParams(location.search).has('demo')) {
   channel.onmessage = (e: MessageEvent) => receive(e.data);
 }
 
+narrowQuery.addEventListener('change', () => render(true));
 setInterval(() => render(), CHECK_MS);
 render(true);
