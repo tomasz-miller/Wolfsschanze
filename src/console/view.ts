@@ -108,6 +108,24 @@ function width(p: unknown): string {
   return `${finite(p) ? Math.max(0, Math.min(1, p)) * 100 : 0}%`;
 }
 
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+/** A wall-clock time (ms since the epoch) as local `HH:MM:SS`, else "–". */
+export function clockTime(at: unknown): string {
+  if (!finite(at)) return '–';
+  const d = new Date(at);
+  const h = d.getHours();
+  // A finite number outside the Date range gives an invalid date.
+  return Number.isNaN(h) ? '–' : `${pad2(h)}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+/** A sim tick as game time `m:ss` (whole seconds, floored; minutes not wrapped at 60), else "–". */
+export function gameTime(tick: unknown): string {
+  if (!finite(tick) || tick < 0) return '–';
+  const secs = Math.floor(tick / TICKS_PER_SEC);
+  return `${Math.floor(secs / 60)}:${pad2(secs % 60)}`;
+}
+
 const mean = (xs: readonly unknown[]): number => {
   const f = xs.filter(finite);
   return f.length === 0 ? Number.NaN : f.reduce((a, b) => a + b, 0) / f.length;
@@ -271,6 +289,7 @@ function cardHtml(c: DecisionCard, arms: readonly string[], open: boolean): stri
     `<div class="card-head"><span class="squad">squad ${num(c.squad)}</span>` +
     `<span class="prompt"${style(armColor(c.prompt, arms))}>${text(c.prompt)}</span>` +
     `<span class="chosen-order">${c.chosen ? escapeHtml(ORDER_LABEL[c.chosen] ?? String(c.chosen)) : 'no order drawn'}</span>` +
+    `<span class="when">${clockTime(c.at)} · ${gameTime(c.tick)}</span>` +
     `<span class="latency">${num(c.latencyMs)} ms</span></div>` +
     `<p class="situation">${text(c.situation)}</p>` +
     `<div class="orders">${orders}</div>` +
@@ -413,7 +432,8 @@ function board(s: ConsoleState, layout: Layout): string {
  * The whole console for `state` at `now` (ms, the clock `reduce` was given). `open` holds the decision ids whose card
  * shows its raw request and answer (main.ts keeps it across renders). Stale (`isStale`) or empty, it says "waiting
  * for game". `layout` 'narrow' (a window up to LAYOUT_NARROW_MAX wide) marks the root `narrow`, uses the smaller pixel
- * scales and puts the board strip before the stream; the cards are the same in both.
+ * scales and puts the board strip before the stream; the cards are the same in both. A card's head shows when it
+ * arrived (local wall-clock time) and the game time of its tick, so cards can be put in order when read later.
  */
 export function renderHtml(
   state: ConsoleState,

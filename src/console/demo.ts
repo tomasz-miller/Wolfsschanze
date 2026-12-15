@@ -132,6 +132,14 @@ const status = (playerHealth: number, enemiesAlive: number, squads: number): Tel
     postErrors: 0,
   });
 
+/** `?demo` spreads its messages over this long (ms) before the page loaded, so the cards show different times. */
+export const DEMO_SPAN_MS = 60_000;
+
+/** Arrival times (ms) for `count` demo messages: evenly spread over the `spanMs` before `now`, the last one at `now`. */
+export function demoArrivals(count: number, now: number, spanMs = DEMO_SPAN_MS): number[] {
+  return Array.from({ length: count }, (_, i) => (count < 2 ? now : now - (spanMs * (count - 1 - i)) / (count - 1)));
+}
+
 export const DEMO_MESSAGES: TelemetryMessage[] = [
   status(100, 11, 0),
   lifetime({ enemy: 0, kind: 'guard', squad: 0, prompt: null, firstContactTick: 300, endTick: 412, died: true }),

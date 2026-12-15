@@ -1,6 +1,6 @@
 import type { TelemetryMessage } from '../tactics/telemetry';
 import { cssVars } from './colors';
-import { DEMO_MESSAGES } from './demo';
+import { DEMO_MESSAGES, demoArrivals } from './demo';
 import { initialState, isStale, reduce, type ConsoleState } from './model';
 import { drawPixelCanvases } from './pixelText';
 import { LAYOUT_NARROW_MAX, renderHtml } from './view';
@@ -10,8 +10,8 @@ import { LAYOUT_NARROW_MAX, renderHtml } from './view';
  * It listens on the BroadcastChannel the game's dev telemetry posts to (game.ts), folds every message into the state
  * with `reduce` and redraws the page at most 4 times a second, only when the state or its stale flag changed and the
  * page's HTML with it.
- * `?demo` plays DEMO_MESSAGES instead (no game, no channel) and repeats the last status every second, so it never goes
- * stale. A click on a decision card shows or hides its raw request and answer.
+ * `?demo` plays DEMO_MESSAGES instead (no game, no channel), as if they had arrived over the last minute, and repeats
+ * the last status every second, so it never goes stale. A click on a decision card shows or hides its raw request and answer.
  * A window up to LAYOUT_NARROW_MAX wide (half of a split screen) gets the narrow layout; crossing that width redraws.
  */
 
@@ -36,7 +36,8 @@ let drawnStale: boolean | null = null;
 /** The HTML last written to the page. */
 let lastHtml: string | null = null;
 
-const now = (): number => performance.now();
+/** Wall-clock ms: the cards show it as their arrival time, and `isStale` only needs differences. */
+const now = (): number => Date.now();
 
 /** Matches while the window is narrow enough for the narrow layout (the same query as console.css). */
 const narrowQuery = window.matchMedia(`(max-width: ${LAYOUT_NARROW_MAX}px)`);
@@ -147,8 +148,8 @@ el.addEventListener('click', (e) => {
 });
 
 if (new URLSearchParams(location.search).has('demo')) {
-  const t0 = now() - DEMO_MESSAGES.length;
-  DEMO_MESSAGES.forEach((m, i) => receive(m, t0 + i));
+  const times = demoArrivals(DEMO_MESSAGES.length, now());
+  DEMO_MESSAGES.forEach((m, i) => receive(m, times[i]));
   const lastStatus = [...DEMO_MESSAGES].reverse().find((m) => m.type === 'status');
   if (lastStatus) setInterval(() => receive(lastStatus), DEMO_STATUS_MS);
 } else {

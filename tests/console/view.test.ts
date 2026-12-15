@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { C, PALETTE } from '../../src/art/palette';
 import { COLORS, abgrFromCss, cssColor, cssVars } from '../../src/console/colors';
-import { DEMO_MESSAGES } from '../../src/console/demo';
+import { DEMO_MESSAGES, DEMO_SPAN_MS, demoArrivals } from '../../src/console/demo';
 import { initialState, reduce, type ConsoleState, type DecisionCard } from '../../src/console/model';
 import { pixelImage } from '../../src/console/pixelText';
-import { escapeHtml, printRaw, renderHtml } from '../../src/console/view';
+import { clockTime, escapeHtml, gameTime, printRaw, renderHtml } from '../../src/console/view';
 import { GLYPH_H, textWidth } from '../../src/render/font';
 import { HUD_WARN, VALUE, VALUE_IDLE } from '../../src/render/hud';
 import type { DecisionOutcome } from '../../src/tactics/outcome';
@@ -340,10 +340,10 @@ describe('secondary text (fix round 1)', () => {
     expect(cssVars()['--ink-secondary']).toBe('rgb(159, 153, 140)');
   });
 
-  it('uses no font size below 22 px and VALUE_IDLE only for decoration', () => {
+  it('uses no font size below 15 px and VALUE_IDLE only for decoration', () => {
     const sizes = [...css.matchAll(/font(?:-size)?:\s*(\d+)px/g)].map((m) => Number(m[1]));
     expect(sizes.length).toBeGreaterThan(0);
-    for (const s of sizes) expect(s).toBeGreaterThanOrEqual(22);
+    for (const s of sizes) expect(s).toBeGreaterThanOrEqual(15);
     // --ink-dim (VALUE_IDLE) only in the lamp's glow: no text colour.
     expect(css.match(/var\(--ink-dim\)/g)).toEqual(['var(--ink-dim)']);
     expect(css).toMatch(/box-shadow:[^;]*var\(--ink-dim\)/);
@@ -396,5 +396,121 @@ describe('board and stream details (fix round 1)', () => {
     const chosen = [...orders.matchAll(/<div class="bar-row chosen"><span class="bar-label">([^<]*)</g)].map((m) => m[1]);
     expect(chosen).toEqual(['flank']);
     expect(aggression).not.toContain('chosen');
+  });
+});
+
+describe('card timestamps (look gate round 2)', () => {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  /** HH:MM:SS of `at` in the machine's own time zone, built with the same Date getters as the view. */
+  const local = (at: number): string => {
+    const d = new Date(at);
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  };
+  const AT = new Date(2026, 11, 15, 14, 3, 7, 250).getTime();
+
+  it('formats the arrival time as zero-padded local HH:MM:SS, "–" when it is not finite', () => {
+    expect(clockTime(AT)).toBe('14:03:07');
+    expect(clockTime(AT)).toBe(local(AT));
+    const midnight = new Date(2026, 0, 2, 0, 0, 0).getTime();
+    expect(clockTime(midnight)).toBe('00:00:00');
+    for (const bad of [undefined, Number.NaN, Number.POSITIVE_INFINITY, '12', null, 8.64e15 + 1]) expect(clockTime(bad)).toBe('–');
+  });
+
+  it('formats the game time as m:ss from tick / 60, floored, "–" when it is not a finite tick >= 0', () => {
+    expect(gameTime(0)).toBe('0:00');
+    expect(gameTime(59)).toBe('0:00');
+    expect(gameTime(60)).toBe('0:01');
+    expect(gameTime(83 * 60)).toBe('1:23');
+    expect(gameTime(83 * 60 + 59)).toBe('1:23');
+    expect(gameTime(605 * 60)).toBe('10:05');
+    expect(gameTime(3605 * 60)).toBe('60:05');
+    for (const bad of [undefined, Number.NaN, Number.NEGATIVE_INFINITY, -60, '120', null]) expect(gameTime(bad)).toBe('–');
+  });
+
+  it('shows "arrival · game time" in the card head, before the latency', () => {
+    const html = cardHtml(renderHtml(live({ cards: [card({ at: AT, tick: 83 * 60 })] }), NOW), '1:2:840');
+    expect(html).toContain(`<span class="when">${local(AT)} · 1:23</span><span class="latency">412 ms</span>`);
+  });
+
+  it('shows "–" for a card without an arrival time or a tick', () => {
+    const html = cardHtml(renderHtml(live({ cards: [card()] }), NOW), '1:2:840');
+    expect(html).toContain('<span class="when">– · –</span>');
+    const nan = cardHtml(renderHtml(live({ cards: [card({ at: Number.NaN, tick: Number.NaN })] }), NOW), '1:2:840');
+    expect(nan).toContain('<span class="when">– · –</span>');
+  });
+
+  it('gives the cards of a session their own times through reduce', () => {
+    let s = initialState();
+    const times = demoArrivals(DEMO_MESSAGES.length, AT);
+    DEMO_MESSAGES.forEach((m, i) => (s = reduce(s, m, times[i]!)));
+    const html = renderHtml(s, AT);
+    for (const c of s.cards) expect(cardHtml(html, c.decision)).toContain(`<span class="when">${local(c.at!)} · ${gameTime(c.tick)}</span>`);
+    expect(new Set(s.cards.map((c) => local(c.at!))).size).toBe(s.cards.length);
+  });
+});
+
+describe('demoArrivals (look gate round 2)', () => {
+  it('spreads the messages evenly over the last 60 s, oldest first, the last one at now', () => {
+    expect(DEMO_SPAN_MS).toBe(60_000);
+    const t = demoArrivals(5, 1_000_000);
+    expect(t).toEqual([940_000, 955_000, 970_000, 985_000, 1_000_000]);
+    expect(demoArrivals(1, 500)).toEqual([500]);
+    expect(demoArrivals(0, 500)).toEqual([]);
+  });
+});
+
+describe('text sizes (look gate round 2)', () => {
+  let css = '';
+  let mainTs = '';
+  beforeAll(async () => {
+    css = (await readText(new URL('../../src/console/console.css', import.meta.url))).replace(/\/\*[\s\S]*?\*\//g, '');
+    mainTs = await readText(new URL('../../src/console/main.ts', import.meta.url));
+  });
+  const NARROW = '@media (max-width: 1599px)';
+  /** The declarations of the first rule whose selector list is exactly `selector`, in `block`. */
+  const rule = (block: string, selector: string): string => {
+    const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/,\s*/g, ',\\s*');
+    const m = new RegExp(`(?:^|[{}])\\s*${esc}\\s*\\{([^}]*)\\}`).exec(block);
+    expect(m, selector).not.toBeNull();
+    return m![1]!;
+  };
+
+  it('sets the body text to 20 px wide and 18 px narrow', () => {
+    const wide = css.slice(0, css.indexOf(NARROW));
+    const narrow = css.slice(css.indexOf(NARROW));
+    expect(rule(wide, 'html, body')).toMatch(/font:\s*20px\//);
+    expect(rule(narrow, 'html, body')).toMatch(/font-size:\s*18px/);
+  });
+
+  it('prints the raw view in 14 px monospace with a tight line height in both layouts', () => {
+    const wide = css.slice(0, css.indexOf(NARROW));
+    const m = /font:\s*400 14px\/([\d.]+)\s+var\(--mono\)/.exec(rule(wide, '.raw'));
+    expect(m).not.toBeNull();
+    expect(Number(m![1])).toBeLessThanOrEqual(1.25);
+    // No later rule changes the raw view's font.
+    expect(css.match(/\.raw\s*\{[^}]*font[^}]*\}/g)).toHaveLength(1);
+  });
+
+  it('scales the card headline and the versions table down by about 20%', () => {
+    const wide = css.slice(0, css.indexOf(NARROW));
+    const narrow = css.slice(css.indexOf(NARROW));
+    const size = (decl: string): number => Number(/font-size:\s*(\d+)px/.exec(decl)![1]);
+    expect(size(rule(wide, '.card-head'))).toBe(22);
+    expect(size(rule(narrow, '.card-head'))).toBe(20);
+    expect(size(rule(wide, '.versions'))).toBe(21);
+    expect(size(rule(narrow, '.versions'))).toBe(19);
+  });
+
+  it('shows the card time in the secondary colour, pushed to the right with the latency', () => {
+    const wide = css.slice(0, css.indexOf(NARROW));
+    const when = rule(wide, '.card-head .when');
+    expect(when).toMatch(/color:\s*var\(--ink-secondary\)/);
+    expect(when).toMatch(/margin-left:\s*auto/);
+  });
+
+  it('reads the wall clock in main.ts, so card times are real times', () => {
+    expect(mainTs).toContain('Date.now()');
+    expect(mainTs).not.toContain('performance.now');
+    expect(mainTs).toContain('demoArrivals(');
   });
 });

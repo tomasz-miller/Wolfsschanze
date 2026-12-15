@@ -554,3 +554,49 @@ describe('DEMO_MESSAGES', () => {
     expect(s.runs.some((r) => r.result === 'died')).toBe(true);
   });
 });
+
+describe('card times (look gate round 2)', () => {
+  it('stamps a new card with the reduce time and the entry tick', () => {
+    const s = reduce(initialState(), decision('a', { tick: 4980 }), 1_765_800_000_123);
+    expect(s.cards[0]!.at).toBe(1_765_800_000_123);
+    expect(s.cards[0]!.tick).toBe(4980);
+  });
+
+  it('keeps each card its own arrival time, newest first', () => {
+    let s = reduce(initialState(), decision('a', { tick: 100 }), 1000);
+    s = reduce(s, decision('b', { tick: 220 }), 3000);
+    s = reduce(s, decision('c', { tick: 340 }), 5000);
+    expect(s.cards.map((c) => [c.decision, c.at, c.tick])).toEqual([
+      ['c', 5000, 340],
+      ['b', 3000, 220],
+      ['a', 1000, 100],
+    ]);
+  });
+
+  it('updates at and tick when a card with the same id is replaced', () => {
+    const s1 = replay([decision('a'), decision('b', { tick: 200 }), decision('c')], initialState(), 1000);
+    const s2 = reduce(s1, decision('b', { tick: 260 }), 7000);
+    expect(s2.cards.map((c) => c.at)).toEqual([1000, 7000, 1000]);
+    expect(s2.cards[1]!.tick).toBe(260);
+  });
+
+  it('leaves at alone when an outcome, a status or another card arrives', () => {
+    let s = reduce(initialState(), decision('a'), 1000);
+    s = reduce(s, outcome('a'), 2000);
+    s = reduce(s, status(), 3000);
+    s = reduce(s, decision('b'), 4000);
+    expect(s.cards.find((c) => c.decision === 'a')!.at).toBe(1000);
+    expect(s.lastMessageAt).toBe(4000);
+  });
+
+  it('accepts a decision whose tick is missing or not finite and leaves tick out', () => {
+    for (const tick of [Number.NaN, Number.POSITIVE_INFINITY, '120', null, undefined]) {
+      const m = decision('a', { tick: tick as unknown as number });
+      const s = reduce(initialState(), m, 1000);
+      expect(s.cards).toHaveLength(1);
+      expect(s.cards[0]!.tick).toBeUndefined();
+      expect('tick' in s.cards[0]!).toBe(false);
+      expect(s.cards[0]!.at).toBe(1000);
+    }
+  });
+});

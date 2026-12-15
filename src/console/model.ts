@@ -31,6 +31,13 @@ export interface DecisionCard {
   outcome?: DecisionOutcome;
   /** The request as sent and the server's answer (null without one), for the raw view. */
   raw: { request: unknown; answer: unknown };
+  /**
+   * When the card was made or last replaced: the `now` given to `reduce` (wall-clock ms in the console page). `reduce`
+   * always sets it; optional only so a card built by hand needs none.
+   */
+  at?: number;
+  /** The sim tick of the decision (`entry.tick`); left out when the message has no finite one. */
+  tick?: number;
 }
 
 /** What one prompt version did in the current session. */
@@ -65,7 +72,7 @@ export interface ConsoleState {
   };
   /** Oldest first, at most RUNS_MAX; kept when a new session starts. */
   runs: readonly RunSummary[];
-  /** Time (ms, the caller's clock) of the last accepted message; null before one. */
+  /** Time (ms, the caller's clock; wall-clock in the console page) of the last accepted message; null before one. */
   lastMessageAt: number | null;
 }
 
@@ -143,13 +150,13 @@ function aggression(a: unknown): [number, number, number] {
 }
 
 /** The card for a decision entry; null when the entry lacks what a card needs. */
-function card(entry: unknown): DecisionCard | null {
+function card(entry: unknown, now: number): DecisionCard | null {
   if (!isObj(entry)) return null;
   const { decision, squad, latencyMs, request, probs } = entry;
   if (!isStr(decision) || !isNum(squad) || !isNum(latencyMs) || !isObj(request) || !isObj(probs)) return null;
   const state = request['state'];
   if (!isObj(state) || !isStr(state['situation'])) return null;
-  const { chosen, prompt, answer } = entry;
+  const { chosen, prompt, answer, tick } = entry;
   return {
     decision,
     squad,
@@ -160,12 +167,17 @@ function card(entry: unknown): DecisionCard | null {
     ...(isOrderId(chosen) ? { chosen } : {}),
     latencyMs,
     raw: { request, answer: answer === undefined ? null : answer },
+    at: now,
+    ...(isNum(tick) ? { tick } : {}),
   };
 }
 
-/** A new id becomes the newest card and counts for its prompt; a kept id replaces its card in place (outcome kept). */
-function applyDecision(s: ConsoleState, entry: unknown): ConsoleState | null {
-  const c = card(entry);
+/**
+ * A new id becomes the newest card and counts for its prompt; a kept id replaces its card in place (outcome kept, `at`
+ * and `tick` from the new message).
+ */
+function applyDecision(s: ConsoleState, entry: unknown, now: number): ConsoleState | null {
+  const c = card(entry, now);
   if (!c) return null;
   const at = s.cards.findIndex((k) => k.decision === c.decision);
   if (at >= 0) {
@@ -227,10 +239,10 @@ function applyStatus(s: ConsoleState, m: Obj): ConsoleState | null {
   return { ...s, status, arms: [...arms], board: { ...s.board, playerHealth, enemiesAlive, enemiesTotal } };
 }
 
-function apply(s: ConsoleState, m: Obj): ConsoleState | null {
+function apply(s: ConsoleState, m: Obj, now: number): ConsoleState | null {
   switch (m['type']) {
     case 'decision':
-      return applyDecision(s, m['entry']);
+      return applyDecision(s, m['entry'], now);
     case 'outcome':
       return applyOutcome(s, m['outcome']);
     case 'lifetime':
@@ -261,7 +273,7 @@ export function reduce(s: ConsoleState, m: TelemetryMessage, now: number): Conso
       const { cards, board, status, arms } = initialState();
       base = { ...s, cards, board, status, arms };
     }
-    const next = apply(base, msg);
+    const next = apply(base, msg, now);
     return next ? { ...next, session, lastMessageAt: now } : s;
   } catch {
     // A getter or proxy that throws: treat the message as malformed.
