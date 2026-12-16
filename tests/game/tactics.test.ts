@@ -134,6 +134,7 @@ describe('tactics host with a real advisor and no working server (spec criterion
           decides++;
           return decide(req, signal);
         },
+        log: async () => {},
       };
       const { clock, advance } = manualClock();
       const advisor = new TacticsAdvisor(client, undefined, clock);

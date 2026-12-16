@@ -1,9 +1,11 @@
 import { squadOf, squads } from '../sim/ai/tactics';
-import type { SquadAdvice, World } from '../sim/types';
+import type { OrderId, SquadAdvice, World } from '../sim/types';
 import { parseAnswer } from './answer';
 import { HttpStatusError, type LoopbackPermission, type TacticsClient, type TacticsStatus } from './client';
+import type { PromptAssigner } from './ab';
 import type { DecisionLogEntry } from './log';
-import { buildRequest, type DecisionRequest } from './state';
+import { DEFAULT_PROMPT_ID, PROMPTS, type PromptVersion } from './prompts';
+import { buildRequest, feasibleOrders, inContact, type DecisionRequest } from './state';
 
 /**
  * A squad asks again at the earliest this many sim ticks after its previous request (2 s). A minimum gap only: with
@@ -31,6 +33,8 @@ interface Flight {
   epoch: number;
   sentTick: number;
   sentAt: number;
+  /** Id of the prompt version `request` was built with. */
+  prompt: string;
   request: DecisionRequest;
   vanilla: DecisionLogEntry['vanilla'];
   controller: AbortController;
@@ -44,6 +48,8 @@ interface HealthProbe {
 
 interface Ready {
   advice: SquadAdvice;
+  /** The server's JSON as the client resolved it, before parseAnswer. */
+  answer: unknown;
   flight: Flight;
   latencyMs: number;
 }
@@ -60,6 +66,20 @@ function vanillaOf(world: World, squad: number): DecisionLogEntry['vanilla'] {
       const last = e.path[e.path.length - 1];
       return last ? { id: e.id, state: e.state, goal: { x: last.x, y: last.y } } : { id: e.id, state: e.state };
     });
+}
+
+/**
+ * `advice` with its order weights cut down to the orders its squad can carry out in `world` now (feasibleOrders,
+ * AI-PROMPT Task 6b): the world may have changed since the request was sent. Null when no feasible order keeps a
+ * positive finite weight, so the advice is dropped like an invalid answer (applyAdvice would draw nothing from it).
+ * Returns `advice` itself when nothing was cut.
+ */
+function feasibleAdvice(world: World, advice: SquadAdvice): SquadAdvice | null {
+  const order: Partial<Record<OrderId, number>> = {};
+  for (const id of feasibleOrders(world, advice.squad)) if (Object.hasOwn(advice.order, id)) order[id] = advice.order[id];
+  const weights = Object.values(order);
+  if (!weights.some((v) => Number.isFinite(v) && v > 0)) return null;
+  return weights.length === Object.keys(advice.order).length ? advice : { ...advice, order };
 }
 
 /**
@@ -92,6 +112,10 @@ export class TacticsAdvisor {
     private readonly client: TacticsClient,
     private readonly log?: (e: DecisionLogEntry) => void,
     clock: AdvisorClock = {},
+    /** Picks each squad's prompt version; without one every request uses DEFAULT_PROMPT_ID. */
+    private readonly assigner?: PromptAssigner,
+    /** The versions an assigned id is looked up in; an id not in it falls back to DEFAULT_PROMPT_ID. */
+    private readonly prompts: Readonly<Record<string, PromptVersion>> = PROMPTS,
   ) {
     this.now = clock.now ?? (() => performance.now());
     this.setTimer = clock.setTimer ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
@@ -108,10 +132,14 @@ export class TacticsAdvisor {
     else this.status = 'off';
   }
 
-  /** A new level (or restart): drops requests, answers and periods of the previous epoch; re-probes after a failure. */
+  /**
+   * A new level (or restart): drops requests, answers and periods of the previous epoch and the squads' prompt
+   * assignment; re-probes after a failure.
+   */
   startLevel(epoch: number): void {
     this.epoch = epoch;
     this.reset();
+    this.assigner?.startLevel();
     if (this.enabled && this.status === 'noServer') {
       this.stopProbe();
       this.probe++;
@@ -120,50 +148,70 @@ export class TacticsAdvisor {
   }
 
   /**
-   * After a sim step, while no request is in flight: asks for one squad in a fight whose period has passed. A squad not
-   * asked in this epoch goes first (lowest id), otherwise the one with the oldest `lastSent` (ties to the lower id).
+   * After a sim step, while no request is in flight: asks for one squad in a fight and in contact with the player
+   * (inContact, AI-PROMPT Task 6c) whose period has passed. A squad not asked in this epoch goes first (lowest id),
+   * otherwise the one with the oldest `lastSent` (ties to the lower id).
    */
   tick(world: World): void {
     if (!this.enabled || this.status !== 'connected' || this.flight) return;
     const last = (squad: number): number => this.lastSent.get(squad) ?? -Infinity;
     const due = squads(world)
-      .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS)
+      .filter((squad) => world.tick - last(squad) >= REQUEST_PERIOD_TICKS && inContact(world, squad))
       .sort((a, b) => last(a) - last(b) || a - b);
     for (const squad of due) {
-      const request = buildRequest(world, squad);
-      if (request.state.members.length === 0) continue;
-      this.send(world, squad, request);
+      // A squad without a living member is skipped before it gets a prompt, so it never takes an A/B slot.
+      if (!world.enemies.some((e) => inSquads(e) && e.state !== 'dead' && squadOf(world, e) === squad)) continue;
+      const prompt = this.promptFor(squad);
+      this.send(world, squad, prompt.id, buildRequest(world, squad, prompt));
       return;
     }
   }
 
-  /** Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped. */
+  /** The squad's assigned prompt version, or the default one without an assigner or for an id not in `prompts`. */
+  private promptFor(squad: number): PromptVersion {
+    const id = this.assigner?.versionFor(squad) ?? DEFAULT_PROMPT_ID;
+    if (Object.hasOwn(this.prompts, id)) return this.prompts[id]!;
+    return Object.hasOwn(this.prompts, DEFAULT_PROMPT_ID) ? this.prompts[DEFAULT_PROMPT_ID]! : PROMPTS.v1;
+  }
+
+  /**
+   * Ready advice not older than ANSWER_MAX_AGE_TICKS, one per squad, ascending squad id; stale ones are dropped, and so
+   * is advice for a squad no longer in contact with the player (inContact, AI-PROMPT Task 6c), not logged. Order
+   * weights are filtered by feasibleOrders against `world` (feasibleAdvice); advice with nothing left is dropped and
+   * not logged. The log gets the filtered weights and the server's raw answer.
+   */
   take(world: World): SquadAdvice[] {
     const out: SquadAdvice[] = [];
     for (const squad of [...this.ready.keys()].sort((a, b) => a - b)) {
       const r = this.ready.get(squad)!;
       this.ready.delete(squad);
       if (world.tick - r.flight.sentTick > ANSWER_MAX_AGE_TICKS) continue;
-      out.push(r.advice);
+      if (!inContact(world, squad)) continue;
+      const advice = feasibleAdvice(world, r.advice);
+      if (!advice) continue;
+      out.push(advice);
       this.log?.({
         tick: world.tick,
         squad,
         latencyMs: r.latencyMs,
         request: r.flight.request,
-        probs: r.advice,
+        probs: advice,
+        prompt: r.flight.prompt,
+        answer: r.answer,
         vanilla: r.flight.vanilla,
       });
     }
     return out;
   }
 
-  private send(world: World, squad: number, request: DecisionRequest): void {
+  private send(world: World, squad: number, prompt: string, request: DecisionRequest): void {
     const controller = new AbortController();
     const flight: Flight = {
       squad,
       epoch: this.epoch,
       sentTick: world.tick,
       sentAt: this.now(),
+      prompt,
       request,
       vanilla: vanillaOf(world, squad),
       controller,
@@ -200,7 +248,7 @@ export class TacticsAdvisor {
     if (!this.claim(flight)) return;
     const advice = parseAnswer(json, flight.squad);
     if (!advice) return;
-    this.ready.set(flight.squad, { advice, flight, latencyMs: this.now() - flight.sentAt });
+    this.ready.set(flight.squad, { advice, answer: json, flight, latencyMs: this.now() - flight.sentAt });
   }
 
   private failed(flight: Flight, err: unknown): void {

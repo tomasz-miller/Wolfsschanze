@@ -1,0 +1,637 @@
+/*
+ * The tactical AI console (console.html), read at a desk: body text 20 px (18 px in the narrow layout), secondary
+ * labels down to 15 px and the raw request/answer view 14 px monospace; nothing below 15 px otherwise. The game's colours (custom properties set by main.ts from colors.ts; the fallbacks are the same values), no images and
+ * no web fonts. Pixel text is <canvas class="px"> scaled up without smoothing.
+ */
+:root {
+  --bg: rgb(33, 30, 26);
+  --panel: rgb(42, 38, 33);
+  --line: rgb(74, 67, 56);
+  --ink: rgb(214, 206, 188);
+  --ink-bright: rgb(228, 220, 200);
+  --ink-dim: rgb(104, 100, 92);
+  --ink-secondary: rgb(159, 153, 140);
+  --bar: rgb(118, 114, 106);
+  --bar-track: rgb(56, 52, 45);
+  --muted: rgb(84, 80, 72);
+  --warn: rgb(206, 56, 44);
+  --arm-a: rgb(200, 155, 45);
+  --arm-b: rgb(95, 105, 125);
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font: 20px/1.3 var(--sans);
+}
+
+#console,
+.console {
+  height: 100%;
+}
+
+.console {
+  display: flex;
+  flex-direction: column;
+}
+
+canvas.px {
+  display: inline-block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  vertical-align: middle;
+}
+
+.dim {
+  color: var(--ink-secondary);
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.num {
+  font-family: var(--mono);
+}
+
+/* Top bar */
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 48px;
+  padding: 20px 32px;
+  border-bottom: 3px solid var(--line);
+  flex: none;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-right: auto;
+}
+
+.title .sep {
+  width: 10px;
+  height: 10px;
+  background: var(--line);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 22px;
+}
+
+.lamp {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid var(--line);
+}
+
+.lamp.on {
+  box-shadow: 0 0 14px 2px var(--ink-dim);
+}
+
+.arms {
+  display: flex;
+  gap: 28px;
+  align-items: center;
+}
+
+.avg-latency {
+  font-size: 22px;
+}
+
+/* Columns */
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* minmax(0, …): long content wraps inside its column instead of widening it. */
+  grid-template-columns: minmax(0, 60fr) minmax(0, 40fr);
+}
+
+.stream,
+.board {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 24px 32px;
+}
+
+.stream {
+  border-right: 3px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  /* A thin visible scrollbar: the stream is usually longer than the window. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--bar) var(--bg);
+}
+
+/* Message text can be any length: let it break anywhere rather than widen a column. */
+.situation,
+.card-head .squad,
+.card-head .prompt,
+.card-head .chosen-order,
+.outcome,
+.run-head,
+.run-detail,
+.status-text,
+.versions tbody th {
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  margin: auto;
+  font-size: 38px;
+  color: var(--ink);
+}
+
+.console.stale .card,
+.console.stale .board {
+  opacity: 0.55;
+}
+
+/* Decision cards */
+
+.card {
+  flex: none;
+  background: var(--panel);
+  border-left: 6px solid var(--line);
+  padding: 16px 22px 14px;
+  cursor: pointer;
+}
+
+.card.open {
+  border-left-color: var(--arm-a);
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 24px;
+  font-size: 22px;
+}
+
+.card-head .squad {
+  color: var(--ink-bright);
+  font-weight: 600;
+}
+
+.card-head .prompt {
+  font-family: var(--mono);
+  font-weight: 700;
+}
+
+.card-head .chosen-order {
+  color: var(--arm-a);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Arrival time and game time of the decision, pushed to the right together with the latency. */
+.card-head .when {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 17px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.card-head .latency {
+  font-family: var(--mono);
+  font-size: 17px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.situation {
+  margin: 6px 0 12px;
+  color: var(--ink);
+}
+
+.orders,
+.aggression {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  column-gap: 28px;
+  row-gap: 6px;
+}
+
+.aggression {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 2px solid var(--bar-track);
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 112px 1fr 58px;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  color: var(--ink);
+}
+
+.bar {
+  height: 12px;
+  background: var(--bar-track);
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--bar);
+}
+
+.pct {
+  text-align: right;
+  font-family: var(--mono);
+}
+
+.bar-row.chosen {
+  color: var(--arm-a);
+  font-weight: 700;
+}
+
+.bar-row.chosen .fill {
+  background: var(--arm-a);
+}
+
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin-top: 12px;
+  font-family: var(--mono);
+  font-size: 20px;
+}
+
+.outcome.pending {
+  color: var(--ink-secondary);
+  font-family: var(--sans);
+  font-style: italic;
+}
+
+.outcome .lost,
+.outcome .reason {
+  color: var(--ink-secondary);
+}
+
+.outcome .kill {
+  color: var(--arm-a);
+}
+
+.outcome .score {
+  margin-left: auto;
+  color: var(--ink-bright);
+  font-weight: 700;
+}
+
+.outcome.negative .score {
+  color: var(--warn);
+}
+
+.raw {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  max-height: 520px;
+  overflow: auto;
+  background: var(--bg);
+  border: 2px solid var(--line);
+  /* The smallest text (14 px): raw JSON for reading up close (owner's ruling, look gate round 2). */
+  font: 14px/1.25 var(--mono);
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+}
+
+.raw-head {
+  color: var(--arm-a);
+  font-weight: 700;
+}
+
+/* Board */
+
+.board h2 {
+  margin: 30px 0 14px;
+}
+
+.bigs {
+  display: flex;
+  gap: 56px;
+}
+
+.big {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.versions {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 21px;
+}
+
+.versions th,
+.versions td {
+  padding: 8px 6px;
+  text-align: right;
+  border-bottom: 2px solid var(--bar-track);
+}
+
+.versions thead th {
+  font-family: var(--sans);
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+
+.versions tbody th {
+  text-align: left;
+  font-weight: 700;
+}
+
+.runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.runs li {
+  padding: 10px 0;
+  border-bottom: 2px solid var(--bar-track);
+}
+
+.run-head {
+  display: flex;
+  gap: 22px;
+  align-items: baseline;
+}
+
+.run-head .level {
+  color: var(--ink-bright);
+}
+
+.run-head .lost {
+  margin-left: auto;
+  color: var(--ink-secondary);
+}
+
+.result.good {
+  color: var(--ink-bright);
+}
+
+.run-detail {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 18px;
+}
+
+.run-detail .gap {
+  margin-left: 22px;
+}
+
+/*
+ * Narrow layout: a window up to 1599 px wide, typically half of a split screen with the game on the other half, read
+ * from 1 to 1.5 m. The number is LAYOUT_NARROW_MAX in view.ts; main.ts renders the 'narrow' markup (smaller pixel
+ * text, the board before the stream, one-line runs) under the same query. The top bar wraps into a title line and a
+ * status line, the board is a strip above the stream and the stream takes the full width.
+ */
+@media (max-width: 1599px) {
+  html,
+  body {
+    font-size: 18px;
+  }
+
+  .top {
+    flex-wrap: wrap;
+    gap: 8px 28px;
+    padding: 12px 16px 10px;
+  }
+
+  .title {
+    flex: 0 0 100%;
+    gap: 12px;
+    margin-right: 0;
+  }
+
+  .title .sep {
+    width: 6px;
+    height: 6px;
+  }
+
+  .status,
+  .avg-latency {
+    font-size: 20px;
+  }
+
+  .status {
+    gap: 10px;
+  }
+
+  .lamp {
+    width: 18px;
+    height: 18px;
+  }
+
+  .arms {
+    gap: 18px;
+  }
+
+  .avg-latency {
+    margin-left: auto;
+  }
+
+  main {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .board {
+    flex: none;
+    max-height: 40vh;
+    padding: 12px 16px 10px;
+    border-bottom: 3px solid var(--line);
+    /* If the strip ever needs more than its share (many versions), it scrolls with a visible bar. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--bar) var(--bg);
+  }
+
+  .stream {
+    flex: 1;
+    border-right: none;
+    padding: 14px 16px;
+    gap: 14px;
+  }
+
+  .empty {
+    font-size: 28px;
+  }
+
+  /* Board strip: HP and ENEMIES on one line (label beside its number), the table, then one line per run. */
+
+  .bigs {
+    gap: 40px;
+    align-items: flex-end;
+    margin-bottom: 8px;
+  }
+
+  .big {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 12px;
+  }
+
+  /* The label's empty descender row is 3 px, the number's 6: lift the label so the two stand on one line. */
+  .big canvas.px:first-child {
+    margin-bottom: 3px;
+  }
+
+  .versions {
+    font-size: 19px;
+  }
+
+  .versions thead th {
+    font-size: 15px;
+  }
+
+  .versions th,
+  .versions td {
+    padding: 3px 6px;
+  }
+
+  .board h2 {
+    margin: 12px 0 4px;
+    line-height: 1;
+  }
+
+  .board p {
+    margin: 4px 0;
+  }
+
+  /* One line per run; a line too long for the window is cut at the end of its damage list. */
+  .runs li {
+    display: flex;
+    gap: 18px;
+    padding: 1px 0;
+    border-bottom: none;
+    white-space: nowrap;
+  }
+
+  .runs li > span {
+    flex: none;
+  }
+
+  .run-head .lost {
+    margin-left: 0;
+  }
+
+  .runs li > .run-dmg {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--mono);
+  }
+
+  /* Cards */
+
+  .card {
+    padding: 12px 16px 12px;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    font-size: 20px;
+  }
+
+  .card-head .when,
+  .card-head .latency {
+    font-size: 15px;
+  }
+
+  .situation {
+    margin: 4px 0 10px;
+  }
+
+  .orders,
+  .aggression {
+    column-gap: 20px;
+    row-gap: 4px;
+  }
+
+  .aggression {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .bar-row {
+    grid-template-columns: 98px 1fr 48px;
+    gap: 8px;
+    font-size: 16px;
+  }
+
+  .aggression .bar-row {
+    grid-template-columns: 76px 1fr 48px;
+  }
+
+  .outcome {
+    gap: 4px 20px;
+    margin-top: 10px;
+    font-size: 18px;
+  }
+
+  .raw {
+    max-height: 420px;
+  }
+}
+
+/* Below about 900 px three bars per row leave no room for the bar itself: the 6 order bars go in 2 columns. */
+@media (max-width: 899px) {
+  /* The run line wraps its damage list onto a second line instead of cutting it. */
+  .runs li {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .runs li > .run-dmg {
+    flex: 1 0 100%;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .orders {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .aggression {
+    column-gap: 12px;
+  }
+
+  .aggression .bar-row {
+    grid-template-columns: max-content 1fr max-content;
+    gap: 6px;
+  }
+}

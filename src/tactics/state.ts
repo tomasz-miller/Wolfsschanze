@@ -1,11 +1,14 @@
 import { DT } from '../core/fixedStep';
 import type { Vec2 } from '../core/math';
+import { alarmRoute } from '../sim/alarm';
+import { doorAt } from '../sim/doors';
 import { flood } from '../sim/flood';
 import { isWalkable } from '../sim/ai/pathfind';
 import { canSee } from '../sim/ai/perception';
-import { squadOf } from '../sim/ai/tactics';
+import { ORDER_IDS, squadOf } from '../sim/ai/tactics';
 import { BURST_WINDOW } from '../sim/tuning';
 import type { AiState, Enemy, OrderId, World } from '../sim/types';
+import { PROMPTS, type PromptVersion, questionsFor } from './prompts';
 
 /**
  * What a squad knows, for the tactical decision model (Task 4, spec criterion 2). Built only from the squad's own
@@ -51,7 +54,8 @@ export interface MemberState {
 }
 
 export type DecisionQuestion =
-  | { type: 'choice'; instructions: string; criteria: Record<OrderId, string> }
+  /** `criteria` keys are order ids in ORDER_IDS order; a request lists only the squad's feasible orders. */
+  | { type: 'choice'; instructions: string; criteria: Partial<Record<OrderId, string>> }
   | { type: 'score'; instructions: string; criteria: readonly [string, string, string] };
 
 /** The body of a decision request: `{ state, questions }`. */
@@ -60,29 +64,8 @@ export interface DecisionRequest {
   questions: Record<'order' | 'aggression', DecisionQuestion>;
 }
 
-/**
- * The questions sent with every request. `order.criteria` keys are ORDER_IDS in that order (sim/ai/tactics.ts);
- * `aggression.criteria` are levels 0 cautious, 1 normal, 2 reckless.
- */
-export const QUESTIONS = {
-  order: {
-    type: 'choice',
-    instructions: 'Choose the squad order for the next few seconds of the gunfight.',
-    criteria: {
-      hold: 'Keep fighting as now: chase, shoot, search.',
-      push: 'Close in on the player and press the attack.',
-      flank: "Circle round to the player's last known spot from another side.",
-      ambush: 'Wait beside the nearest door and shoot whoever comes through.',
-      fallBack: 'Pull back to the partner or post and keep distance.',
-      raiseAlarm: 'Run to the alarm switch and raise the alarm.',
-    },
-  },
-  aggression: {
-    type: 'score',
-    instructions: 'How much risk the squad should take.',
-    criteria: ['Cautious: keep distance, stay alive.', 'Normal: fight steadily.', 'Reckless: get close, ignore losses.'],
-  },
-} as const satisfies Record<'order' | 'aggression', DecisionQuestion>;
+/** The questions of prompt v1, kept under this name for existing callers (AI-PROMPT: the texts live in prompts.ts). */
+export const QUESTIONS = PROMPTS.v1.questions;
 
 /** BFS radius for `doorsWithin8`. */
 const DOOR_STEPS = 8;
@@ -119,26 +102,90 @@ function switchFronts(world: World): number[] {
   return fronts;
 }
 
-function situation(s: Omit<SquadState, 'situation'>, total: number): string {
-  if (s.members.length === 0) return 'No member alive.';
-  const parts = [
-    `${s.members.length} of ${total} alive`,
-    s.playerSeenAt ? 'player in sight' : s.members.some((m) => m.lastSeen) ? 'player out of sight' : 'player never seen',
-    `${s.heardShotsLast3s} shots heard`,
-    `alarm ${s.alarm}`,
-  ];
-  if (s.alarmSwitchSteps !== null) parts.push(`switch ${s.alarmSwitchSteps} steps away`);
-  parts.push(`${s.doorsWithin8} doors near`);
-  return `${parts.join(', ')}.`;
+/** A squad's members in id order, all and living. */
+function membersOf(world: World, squad: number): { all: Enemy[]; living: Enemy[] } {
+  const all = world.enemies.filter((e) => inSquads(e) && squadOf(world, e) === squad).sort((a, b) => a.id - b.id);
+  return { all, living: all.filter((e) => e.state !== 'dead') };
+}
+
+/**
+ * True while `squad` knows something about the player (AI-PROMPT Task 6c): a living member `canSee` him (as for the
+ * request's `playerSeenAt`) or has a `lastSeen` (set by sight and by a heard player shot, sim/noise.ts). An alarm
+ * search alone sends the whole garrison into `search`, so `squads(world)` counts squads that know nothing; the advisor
+ * asks the model only for squads in contact. The sim never clears `lastSeen`, so contact lasts while such a member
+ * lives. Pure: reads the world, changes nothing, draws no rng.
+ */
+export function inContact(world: World, squad: number): boolean {
+  return membersOf(world, squad).living.some((e) => e.lastSeen !== undefined || canSee(world, e));
+}
+
+/**
+ * Doors enemies can pass within DOOR_STEPS squad-BFS steps of any of `living`: `all` is the request's `doorsWithin8`,
+ * `unlocked` counts only those with lock 'none', the doors ambushSpot (sim/ai/tactics.ts) can use.
+ */
+function doorsNear(world: World, living: readonly Enemy[]): { all: number; unlocked: number } {
+  const { width } = world.grid;
+  const doors = new Set<number>();
+  let unlocked = 0;
+  for (const e of living) {
+    const near = flood(world, e.pos, DOOR_STEPS, open(world));
+    for (let i = 0; i < near.length; i++) {
+      const x = i % width;
+      const y = Math.floor(i / width);
+      if (near[i]! < 0 || !isDoor(world, x, y) || doors.has(i)) continue;
+      doors.add(i);
+      if (doorAt(world, x, y)?.lock === 'none') unlocked++;
+    }
+  }
+  return { all: doors.size, unlocked };
+}
+
+/** Fewest squad-BFS steps from any of `from` to any of `fronts`; Infinity if none is reached (`alarmSwitchSteps`). */
+function stepsToSwitch(world: World, from: readonly Enemy[], fronts: readonly number[]): number {
+  let best = Infinity;
+  if (fronts.length === 0) return best;
+  for (const e of from) {
+    const dist = flood(world, e.pos, world.grid.width * world.grid.height, open(world));
+    for (const f of fronts) if (dist[f]! >= 0) best = Math.min(best, dist[f]!);
+  }
+  return best;
+}
+
+/** Only guards and soldiers run for the alarm (mayRunForAlarm in sim/ai/fsm.ts). */
+const mayRun = (e: Enemy): boolean => e.kind === 'guard' || e.kind === 'soldier';
+
+/** True while some enemy holds the single runner slot: the same check as runnerActive in sim/ai/fsm.ts. */
+const runnerActive = (world: World): boolean =>
+  world.enemies.some((x) => x.state === 'runToAlarm' || (x.state === 'pain' && x.runTo !== undefined));
+
+/** The orders `living` can carry out, given the squad's count of unlocked doors; see feasibleOrders. */
+function feasibleFor(world: World, living: readonly Enemy[], unlockedDoors: number): OrderId[] {
+  const raise =
+    !world.alarm.active && !runnerActive(world) && living.some((e) => mayRun(e) && alarmRoute(world, e) !== null);
+  return ORDER_IDS.filter((id) => (id === 'raiseAlarm' ? raise : id === 'ambush' ? unlockedDoors > 0 : true));
+}
+
+/**
+ * The orders `squad` can carry out now, in ORDER_IDS order (AI-PROMPT Task 6b), so the model is never offered, and the
+ * sim never draws, an order that would silently do nothing. hold, push, flank and fallBack always. ambush only with an
+ * unlocked door (lock 'none', as ambushSpot) among the squad's `doorsWithin8` doors. raiseAlarm only as the sim would
+ * let a member run: the alarm is off, no enemy holds the runner slot (runnerActive in sim/ai/fsm.ts) and a living
+ * guard or soldier of the squad (dogs never run for it) has an alarmRoute (sim/alarm.ts: an 8-direction path of at most
+ * ALARM_SWITCH_MAX_PATH to a switch's front tile). Pure: reads the world, changes nothing, draws no rng.
+ */
+export function feasibleOrders(world: World, squad: number): OrderId[] {
+  const { living } = membersOf(world, squad);
+  return feasibleFor(world, living, doorsNear(world, living).unlocked);
 }
 
 /**
  * The request for `squad` (squadOf id). Pure: reads the world, changes nothing, draws no rng. A squad with no living
- * member (or an unknown id) gives an empty `members` list; Task 5 decides whether to send it.
+ * member (or an unknown id) gives an empty `members` list; Task 5 decides whether to send it. `prompt` supplies the
+ * situation text and the questions; the state fields do not depend on it. The order question lists only
+ * `feasibleOrders` (in the prompt's own words, the same subset for every version).
  */
-export function buildRequest(world: World, squad: number): DecisionRequest {
-  const all = world.enemies.filter((e) => inSquads(e) && squadOf(world, e) === squad).sort((a, b) => a.id - b.id);
-  const living = all.filter((e) => e.state !== 'dead');
+export function buildRequest(world: World, squad: number, prompt: PromptVersion = PROMPTS.v1): DecisionRequest {
+  const { all, living } = membersOf(world, squad);
 
   let seen = false;
   const members = living.map((e): MemberState => {
@@ -160,17 +207,9 @@ export function buildRequest(world: World, squad: number): DecisionRequest {
   let heard = 0;
   for (const s of world.playerShots) if (s.heard && world.tick - s.tick < HEARD_TICKS) heard++;
 
-  const { width } = world.grid;
   const fronts = living.length > 0 ? switchFronts(world) : [];
-  let switchSteps = Infinity;
-  const doors = new Set<number>();
-  for (const e of living) {
-    const near = flood(world, e.pos, DOOR_STEPS, open(world));
-    for (let i = 0; i < near.length; i++) if (near[i]! >= 0 && isDoor(world, i % width, Math.floor(i / width))) doors.add(i);
-    if (fronts.length === 0) continue;
-    const far = flood(world, e.pos, world.grid.width * world.grid.height, open(world));
-    for (const f of fronts) if (far[f]! >= 0) switchSteps = Math.min(switchSteps, far[f]!);
-  }
+  const switchSteps = stepsToSwitch(world, living, fronts);
+  const doors = doorsNear(world, living);
 
   const partnerAlive = all.length < 2 ? null : living.length === all.length;
   const state: Omit<SquadState, 'situation'> = {
@@ -179,8 +218,9 @@ export function buildRequest(world: World, squad: number): DecisionRequest {
     heardShotsLast3s: heard,
     alarm: world.alarm.active ? 'on' : 'off',
     alarmSwitchSteps: Number.isFinite(switchSteps) ? switchSteps : null,
-    doorsWithin8: doors.size,
+    doorsWithin8: doors.all,
     partnerAlive,
   };
-  return { state: { situation: situation(state, all.length), ...state }, questions: QUESTIONS };
+  const questions = questionsFor(prompt.questions, feasibleFor(world, living, doors.unlocked));
+  return { state: { situation: prompt.situation(state, all.length), ...state }, questions };
 }

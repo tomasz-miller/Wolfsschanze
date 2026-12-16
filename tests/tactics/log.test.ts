@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { TEST_LEVEL } from '../../src/level/levels';
 import { parseLevel } from '../../src/level/parse';
-import { SCREEN_H, SCREEN_W, createFramebuffer } from '../../src/render/framebuffer';
-import { drawTacticsLog } from '../../src/render/screens';
 import { squadOf, squads } from '../../src/sim/ai/tactics';
 import { hashWorld } from '../../src/sim/hash';
 import type { SimEvent, SquadAdvice, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld } from '../../src/sim/world';
-import { TacticsLog, formatLogLines, type DecisionLogEntry } from '../../src/tactics/log';
+import { TacticsLog, type DecisionLogEntry } from '../../src/tactics/log';
 import { buildRequest } from '../../src/tactics/state';
 import { runVanilla } from '../sim/vanillaRun';
 
@@ -31,44 +29,6 @@ function entry(over: Partial<DecisionLogEntry> = {}): DecisionLogEntry {
     ...over,
   };
 }
-
-const ASCII = /^[\x20-\x7e]*$/;
-
-function expectWithinLimits(lines: string[]): void {
-  expect(lines.length).toBeLessThanOrEqual(3);
-  for (const l of lines) {
-    expect(l.length).toBeLessThanOrEqual(52);
-    expect(l).toMatch(ASCII);
-  }
-}
-
-describe('formatLogLines', () => {
-  it('formatLogLines shows probabilities, choice and vanilla states', () => {
-    const lines = formatLogLines(entry({ chosen: 'flank' }));
-    expect(lines).toEqual(['t1234 s3 140ms > flank', 'ho42 pu10 fl20 am08 fb10 ra10 ag20/50/30', 'fsm 3 chase>12,7  4 search']);
-    expectWithinLimits(lines);
-  });
-
-  it("shows '-' while the choice is unknown, '--' for a missing order and caps 1 at 99", () => {
-    const lines = formatLogLines(entry({ probs: { squad: 3, order: { push: 1 }, aggression: [0, 1, 0] }, vanilla: [] }));
-    expect(lines).toEqual(['t1234 s3 140ms > -', 'ho-- pu99 fl-- am-- fb-- ra-- ag00/99/00', 'fsm -']);
-  });
-
-  it('stays within 3 ASCII lines of 52 characters for the widest entry', () => {
-    const wide = entry({
-      tick: 9_999_999,
-      squad: 99,
-      latencyMs: 99_999,
-      chosen: 'raiseAlarm',
-      vanilla: [
-        { id: 99, state: 'runToAlarm', goal: { x: 63.5, y: 63.5 } },
-        { id: 100, state: 'runToAlarm', goal: { x: 63.5, y: 63.5 } },
-        { id: 101, state: 'runToAlarm', goal: { x: 63.5, y: 63.5 } },
-      ],
-    });
-    expectWithinLimits(formatLogLines(wide));
-  });
-});
 
 describe('TacticsLog', () => {
   it('keeps the newest 6 entries, oldest first', () => {
@@ -102,7 +62,6 @@ describe('the decision log and the sim', () => {
     const plain = hashWorld(runVanilla('test', { tactics: advice }).world);
 
     const log = new TacticsLog();
-    const fb = createFramebuffer(SCREEN_W, SCREEN_H);
     let recorded = 0;
     const logged = runVanilla('test', {
       tactics: (world, tick) => {
@@ -118,8 +77,6 @@ describe('the decision log and the sim', () => {
       },
       onEvents: (events) => {
         log.track(events);
-        for (const e of log.recent()) formatLogLines(e);
-        drawTacticsLog(fb, log.recent());
       },
     });
     expect(recorded).toBeGreaterThan(0);

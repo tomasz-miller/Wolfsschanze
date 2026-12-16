@@ -234,5 +234,43 @@ class CliTest(unittest.TestCase):
         self.assertEqual(len(engine.calls), 6)
 
 
+class FixtureDirsTest(unittest.TestCase):
+    """AI-PROMPT final review: bench.py times both committed fixture sets, v1 (fixtures/) and v2 (fixtures-v2/)."""
+
+    V2_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures-v2')
+
+    class AnyStateEngine:
+        def __init__(self):
+            self.situations = []
+
+        def decide(self, state, questions):
+            self.situations.append(state['situation'])
+            return ANSWER
+
+    def test_the_committed_v2_fixtures_are_game_requests_for_the_same_situations(self):
+        v1 = bench.load_fixtures(bench.FIXTURES_DIR)
+        v2 = bench.load_fixtures(self.V2_DIR)
+        self.assertEqual([n for n, _ in v2], [n for n, _ in v1])
+        for (_, a), (_, b) in zip(v1, v2):
+            self.assertEqual(set(b), {'state', 'questions'})
+            self.assertEqual(set(b['questions']), {'order', 'aggression'})
+            self.assertEqual({k: v for k, v in a['state'].items() if k != 'situation'},
+                             {k: v for k, v in b['state'].items() if k != 'situation'})
+            self.assertNotEqual(a['state']['situation'], b['state']['situation'])
+
+    def test_cli_runs_on_either_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = model_repo(tmp)
+            for directory in (bench.FIXTURES_DIR, self.V2_DIR):
+                engine = self.AnyStateEngine()
+                with mock.patch.object(bench.server, 'load_engine', return_value=engine), \
+                        mock.patch('sys.stdout', new_callable=io.StringIO) as out:
+                    bench.main(['--model', repo, '--fixtures', directory, '--n', '3', '--json'])
+                result = json.loads(out.getvalue())
+                self.assertEqual(result['fixtures'], ['lone-chase.json', 'pair-alarm.json', 'pair-heard.json'])
+                expected = [req['state']['situation'] for _, req in bench.load_fixtures(directory)]
+                self.assertEqual(engine.situations, [expected[0], *expected])
+
+
 if __name__ == '__main__':
     unittest.main()

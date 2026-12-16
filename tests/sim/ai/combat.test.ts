@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../../src/level/parse';
 import type { LevelObject } from '../../../src/level/types';
-import { damageEnemy, enemyAttack, hitChance } from '../../../src/sim/ai/combat';
+import { BOSS_ARENA_LEVEL } from '../../../src/level/levels';
+import { damageEnemy, damagePlayer, enemyAttack, hitChance } from '../../../src/sim/ai/combat';
 import { hashWorld } from '../../../src/sim/hash';
 import {
   AIM_TIME,
@@ -521,5 +522,79 @@ describe('enemy animation ticks (R12j)', () => {
     b.enemies[1]!.lastShotTick--;
     b.enemies[0]!.deathTick++;
     expect(hashWorld(a)).not.toBe(hashWorld(b));
+  });
+});
+
+describe('who hit the player (AI-PROMPT Task 2)', () => {
+  /** Lets `e` attack until one of its attacks hits the player; returns that tick's player hits. */
+  function firstHit(w: World, e: Enemy): Extract<SimEvent, { t: 'hit' }>[] {
+    w.player.health = 1e9;
+    for (let i = 0; i < 200; i++) {
+      enemyAttack(w, e);
+      const hits = playerHits(takeEvents(w));
+      if (hits.length > 0) return hits;
+    }
+    throw new Error('no hit in 200 attacks');
+  }
+
+  it("a guard's shot that hits the player names the guard as `by`", () => {
+    const w = mk([at('dog', 10.5), at('guard', 3.5)]);
+    const guard = w.enemies.find((e) => e.kind === 'guard')!;
+    expect(guard.id).not.toBe(0);
+    const hits = firstHit(w, guard);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.by).toBe(guard.id);
+  });
+
+  it("a soldier's shot names the soldier", () => {
+    const w = mk([at('guard', 10.5), at('soldier', 3.5)]);
+    const soldier = w.enemies.find((e) => e.kind === 'soldier')!;
+    expect(firstHit(w, soldier)[0]!.by).toBe(soldier.id);
+  });
+
+  it("a dog's bite names the dog", () => {
+    const w = mk([at('guard', 10.5), at('dog', 2.3)]);
+    const dog = w.enemies.find((e) => e.kind === 'dog')!;
+    w.player.health = 1000;
+    enemyAttack(w, dog);
+    const hits = playerHits(takeEvents(w));
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.by).toBe(dog.id);
+  });
+
+  it("the boss's pistol names the boss", () => {
+    const w = createWorld(parseLevel(BOSS_ARENA_LEVEL), 4, DEFAULT_LOADOUT);
+    const boss = w.enemies.find((e) => e.kind === 'boss')!;
+    expect(firstHit(w, boss)[0]!.by).toBe(boss.id);
+  });
+
+  it('a real fight: every player hit carries the id of the enemy that attacked', () => {
+    const w = mk([at('guard', 4.5), at('dog', 2.3)]);
+    for (const e of w.enemies) chasing(w, e);
+    w.player.health = 1e9;
+    const hits = playerHits(run(w, 60 * 4));
+    const ids = new Set(w.enemies.map((e) => e.id));
+    expect(hits.length).toBeGreaterThan(0);
+    for (const h of hits) expect(ids.has(h.by!)).toBe(true);
+    expect(new Set(hits.map((h) => h.by))).toEqual(ids);
+  });
+
+  it('damagePlayer without `by` leaves the key out', () => {
+    const w = mk([]);
+    damagePlayer(w, 5);
+    const ev = takeEvents(w);
+    expect(ev).toEqual([{ t: 'hit', target: 'player', dmg: 5 }]);
+    expect('by' in ev[0]!).toBe(false);
+    damagePlayer(w, 3, 7);
+    expect(takeEvents(w)).toEqual([{ t: 'hit', target: 'player', dmg: 3, by: 7 }]);
+  });
+
+  it('god mode: attacks emit no hit, with or without `by`', () => {
+    const w = mk([at('dog', 2.3), at('guard', 3.5)]);
+    w.player.god = true;
+    for (let i = 0; i < 50; i++) for (const e of w.enemies) enemyAttack(w, e);
+    damagePlayer(w, 5, 0);
+    expect(playerHits(takeEvents(w))).toEqual([]);
+    expect(w.player.health).toBe(100);
   });
 });

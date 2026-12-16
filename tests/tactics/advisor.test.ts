@@ -10,13 +10,15 @@ import {
   TacticsAdvisor,
 } from '../../src/tactics/advisor';
 import { HttpStatusError, type TacticsClient } from '../../src/tactics/client';
+import { PromptAssigner } from '../../src/tactics/ab';
 import type { DecisionLogEntry } from '../../src/tactics/log';
-import type { DecisionRequest } from '../../src/tactics/state';
+import { PROMPTS, type PromptVersion, questionsFor } from '../../src/tactics/prompts';
+import { type DecisionRequest, feasibleOrders } from '../../src/tactics/state';
 
 // TEST_LEVEL has three lone guards (ids 0, 1, 2); in chase they are squads 0, 1 and 2.
 function world(): World {
   const w = createWorld(parseLevel(TEST_LEVEL), 1, DEFAULT_LOADOUT);
-  for (const e of w.enemies) e.state = 'chase';
+  for (const e of w.enemies) { e.state = 'chase'; e.lastSeen = { x: w.player.pos.x, y: w.player.pos.y }; }
   return w;
 }
 
@@ -39,6 +41,7 @@ function fakeClient(
       return opts.health ? opts.health(signal) : Promise.resolve(true);
     },
     decide: (req, signal) => new Promise((resolve, reject) => calls.push({ req, signal, resolve, reject })),
+    log: () => Promise.resolve(),
     ...(opts.permission ? { permission: opts.permission } : {}),
   };
   return { client, calls, healthCalls: () => healthCalls };
@@ -593,5 +596,106 @@ describe('TacticsAdvisor (Task 5)', () => {
     await flush();
     expect(a.status).toBe('connected');
     expect(timers.count()).toBe(0); // settling clears the timer
+  });
+});
+
+describe('TacticsAdvisor prompt versions (AI-PROMPT Task 1)', () => {
+  it('without an assigner every request uses v1 and the log shows v1 and the raw answer', async () => {
+    const entries: DecisionLogEntry[] = [];
+    const { a, calls } = await connected((e) => entries.push(e));
+    const w = world();
+    w.tick = 10;
+    const raw = [answer(0.7), answer(0.4), answer(0.1)];
+    for (let i = 0; i < 3; i++) {
+      a.tick(w);
+      calls[i]!.resolve(raw[i]);
+      await flush();
+    }
+    for (const c of calls) {
+      expect(c.req.questions).toBe(questionsFor(PROMPTS.v1.questions, feasibleOrders(w, squadAsked(w, c))));
+    }
+    a.take(w);
+    expect(entries.map((e) => e.prompt)).toEqual(['v1', 'v1', 'v1']);
+    expect(entries.map((e) => e.answer)).toEqual(raw);
+    for (let i = 0; i < 3; i++) expect(entries[i]!.answer).toBe(raw[i]);
+  });
+
+  it('asks each squad with its assigned prompt and logs that prompt; startLevel starts the assignment over', async () => {
+    const vT: PromptVersion = {
+      id: 'vT',
+      situation: () => 'test situation',
+      questions: {
+        order: { ...PROMPTS.v1.questions.order, instructions: 'Test order.' },
+        aggression: PROMPTS.v1.questions.aggression,
+      },
+    };
+    const prompts = { v1: PROMPTS.v1, vT };
+    let draws = 0;
+    const rands = [0, 0.9];
+    const assigner = new PromptAssigner(['v1', 'vT'], () => rands[draws++]!);
+    const entries: DecisionLogEntry[] = [];
+    const fake = fakeClient();
+    const timers = fakeTimers();
+    const a = new TacticsAdvisor(fake.client, (e) => entries.push(e), timers, assigner, prompts);
+    a.enable(true);
+    await flush();
+    a.startLevel(1);
+    expect(a.status).toBe('connected');
+
+    const w = world();
+    const isVT = (c: Call): boolean =>
+      c.req.questions === questionsFor(vT.questions, feasibleOrders(w, squadAsked(w, c)));
+    w.tick = 10;
+    await askAll(a, fake.calls, w);
+    // Never-asked squads go in id order: 0, 1, 2 get v1, vT, v1 (rand 0 picks the first arm for squad 0).
+    expect(fake.calls.map((c) => squadAsked(w, c))).toEqual([0, 1, 2]);
+    expect(fake.calls.map((c) => c.req.state.situation === 'test situation')).toEqual([false, true, false]);
+    expect(fake.calls[1]!.req.questions).toBe(questionsFor(vT.questions, feasibleOrders(w, 1)));
+    expect(fake.calls[0]!.req.questions).toBe(PROMPTS.v1.questions);
+    a.take(w);
+    expect(entries.map((e) => [e.squad, e.prompt])).toEqual([
+      [0, 'v1'],
+      [1, 'vT'],
+      [2, 'v1'],
+    ]);
+
+    // The same squad keeps its prompt within the level.
+    w.tick = 130;
+    await askAll(a, fake.calls, w);
+    expect(fake.calls.slice(3).map((c) => [squadAsked(w, c), isVT(c)])).toEqual([
+      [0, false],
+      [1, true],
+      [2, false],
+    ]);
+    expect(draws).toBe(1);
+
+    // A new level draws again: rand 0.9 picks the second arm for the first squad asked.
+    a.startLevel(2);
+    w.tick = 300;
+    await askAll(a, fake.calls, w);
+    expect(draws).toBe(2);
+    expect(fake.calls.slice(6).map((c) => [squadAsked(w, c), isVT(c)])).toEqual([
+      [0, true],
+      [1, false],
+      [2, true],
+    ]);
+  });
+
+  it('an assigned id the advisor does not know falls back to v1, and the log says so', async () => {
+    const entries: DecisionLogEntry[] = [];
+    const fake = fakeClient();
+    const timers = fakeTimers();
+    const a = new TacticsAdvisor(fake.client, (e) => entries.push(e), timers, new PromptAssigner(['nope'], () => 0));
+    a.enable(true);
+    await flush();
+    a.startLevel(1);
+    const w = world();
+    w.tick = 10;
+    a.tick(w);
+    expect(fake.calls[0]!.req.questions).toBe(PROMPTS.v1.questions);
+    fake.calls[0]!.resolve(answer());
+    await flush();
+    a.take(w);
+    expect(entries[0]!.prompt).toBe('v1');
   });
 });

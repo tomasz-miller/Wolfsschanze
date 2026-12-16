@@ -55,4 +55,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 --version
-      - run: python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py
+      - run: python3 -m unittest tools/tactics-server/test_server.py tools/tactics-server/test_bench.py tools/tactics-server/test_report.py

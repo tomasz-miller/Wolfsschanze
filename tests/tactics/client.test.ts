@@ -70,3 +70,51 @@ describe('httpClient (Task 5)', () => {
     expect(await httpClient('http://h:1', fakeFetch(200, {}).fn).permission!()).toBe('unknown');
   });
 });
+
+describe('httpClient.log (AI-PROMPT Task 3)', () => {
+  const msg = { v: 1, type: 'decision', session: 'abc-1', squad: 3 };
+  /** The server's answer to a logged message: 204, no body. */
+  function noContent() {
+    const seen: Seen[] = [];
+    const fn = (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return Promise.resolve(new Response(null, { status: 204 }));
+    };
+    return { fn: fn as typeof fetch, seen };
+  }
+
+  it('posts the message as JSON to /v1/log on the loopback server', async () => {
+    const f = noContent();
+    const ctl = new AbortController();
+    await expect(httpClient('http://127.0.0.1:8765', f.fn).log(msg, ctl.signal)).resolves.toBeUndefined();
+    const s = f.seen[0]!;
+    expect(s.url).toBe('http://127.0.0.1:8765/v1/log');
+    expect(s.init.method).toBe('POST');
+    expect(s.init.mode).toBe('cors');
+    expect(s.init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(s.init.targetAddressSpace).toBe('loopback');
+    expect(s.init.signal).toBe(ctl.signal);
+    expect(JSON.parse(s.init.body as string)).toEqual(msg);
+  });
+
+  it('sends no signal when none is given', async () => {
+    const f = noContent();
+    await httpClient('http://h:1', f.fn).log(msg);
+    expect(f.seen[0]!.init.signal).toBeUndefined();
+  });
+
+  it('a non-ok status rejects with HttpStatusError', async () => {
+    for (const status of [400, 500, 507]) {
+      const err = await httpClient('http://h:1', fakeFetch(status, { error: 'x' }).fn)
+        .log(msg)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(HttpStatusError);
+      expect((err as HttpStatusError).status).toBe(status);
+    }
+  });
+
+  it('a network failure rejects', async () => {
+    const down = ((): Promise<Response> => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch;
+    await expect(httpClient('http://h:1', down).log(msg)).rejects.toBeInstanceOf(TypeError);
+  });
+});

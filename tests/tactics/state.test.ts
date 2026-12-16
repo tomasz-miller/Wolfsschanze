@@ -6,7 +6,8 @@ import { canSee } from '../../src/sim/ai/perception';
 import { ORDER_IDS, squadOf } from '../../src/sim/ai/tactics';
 import type { Enemy, World } from '../../src/sim/types';
 import { DEFAULT_LOADOUT, createWorld } from '../../src/sim/world';
-import { QUESTIONS, buildRequest } from '../../src/tactics/state';
+import { questionsFor } from '../../src/tactics/prompts';
+import { QUESTIONS, buildRequest, feasibleOrders } from '../../src/tactics/state';
 
 // Two rooms split by the wall column x = 8. An alert pair (0, 1) stands in the west room facing east, a lone guard (2)
 // stands in the east room facing north. No doors, no alarm switch.
@@ -168,7 +169,7 @@ describe('squad state (Task 4)', () => {
     expect(QUESTIONS.order.type).toBe('choice');
     expect(QUESTIONS.aggression.type).toBe('score');
     expect(QUESTIONS.aggression.criteria).toHaveLength(3);
-    expect(buildRequest(rooms(), 0).questions).toBe(QUESTIONS);
+    expect(buildRequest(rooms(), 0).questions).toBe(questionsFor(QUESTIONS, feasibleOrders(rooms(), 0)));
   });
 
   it('building a request changes nothing in the world', () => {

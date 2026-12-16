@@ -9,12 +9,12 @@ import { SCREEN_H, SCREEN_W } from './render/framebuffer';
 import { WinceTracker } from './render/hud';
 import { FlashTracker } from './render/lighting';
 import { MessageTracker } from './render/messages';
-import { drawFrameTime, drawScreen, drawTacticsHeader, drawTacticsLog, type ScreenInfo } from './render/screens';
+import { drawFrameTime, drawScreen, drawTacticsHeader, type ScreenInfo } from './render/screens';
 import { createFootsteps, createWebAudioSink, routeEvents } from './audio/audioSystem';
 import { CAMPAIGN } from './level/levels';
 import { devLevelsFromSearch } from './dev/level';
 import { loadoutFromSearch } from './dev/loadout';
-import { devCheat, devFlags, giveAll, sessionStoreFor, smoothFrameMs, toggleGod } from './game/dev';
+import { abArms, devCheat, devFlags, giveAll, sessionStoreFor, smoothFrameMs, toggleGod } from './game/dev';
 import { FROZEN_SCREENS, lockGranted, loopChange, screenChange, type Effect } from './game/flow';
 import { loadOptions, saveOptions, type Options } from './game/options';
 import { loadSave } from './game/save';
@@ -23,9 +23,17 @@ import { createTacticsHost } from './game/tactics';
 import { browserStore, memoryStore } from './platform/storage';
 import { squads } from './sim/ai/tactics';
 import { DEFAULT_LOADOUT, step, takeEvents } from './sim/world';
+import { PromptAssigner } from './tactics/ab';
 import { TacticsAdvisor } from './tactics/advisor';
 import { httpClient } from './tactics/client';
 import { TacticsLog, type DecisionLogEntry } from './tactics/log';
+import {
+  TelemetryRecorder,
+  createTelemetry,
+  endRunOnPageHide,
+  statusMessage,
+  telemetrySessionId,
+} from './tactics/telemetry';
 import { enterFromPlay, initialUi, uiKey, uiPointer, type UiResult, type UiState } from './ui/menu';
 import { nextScreen } from './ui/screens';
 import { summaryRows } from './ui/summary';
@@ -86,7 +94,7 @@ let deathAt: number | null = null;
 let showFrameTime = false;
 let frameMs = 0;
 let lastFrameSec = 0;
-/** Dev (F4): show the last tactical decisions next to what the plain FSM was doing. */
+/** Dev (F4): show the one-line tactical AI status. */
 let showTacticsLog = false;
 
 /** Seconds on the clock the render time uses, for input event times. */
@@ -101,7 +109,28 @@ const logDecision = (e: DecisionLogEntry): void => {
   tacticsLog.record(e);
   if (DEV) console.debug('[tactics]', e);
 };
-const tactics = createTacticsHost(new TacticsAdvisor(httpClient(), logDecision));
+const client = httpClient();
+/** `?dev` only: the prompt versions squads are split between (`?ab=`), v1 alone by default. */
+const ARMS = DEV ? abArms(window.location.search) : [];
+const tactics = createTacticsHost(
+  new TacticsAdvisor(client, logDecision, {}, DEV ? new PromptAssigner(ARMS, Math.random) : undefined),
+);
+/**
+ * `?dev` only: telemetry on the BroadcastChannel 'wolfsschanze-tactics' and, while the advisor is connected, to the
+ * server's run log: decisions, their outcomes, enemy lifetimes, one summary per run, and the status once a second.
+ */
+const telemetry = DEV
+  ? createTelemetry({
+      channel: new BroadcastChannel('wolfsschanze-tactics'),
+      client,
+      status: () => tactics.status(),
+      session: telemetrySessionId(),
+    })
+  : null;
+const recorder = telemetry ? new TelemetryRecorder(telemetry) : null;
+if (recorder) endRunOnPageHide(window, recorder);
+/** Bumped with every level change, like the tactics host's advisor epoch, so decision ids match the advisor's. */
+let levelEpoch = 0;
 /** Set by readCommand, which the loop calls once per frame right before the frame's first sim step. */
 let firstStepOfFrame = false;
 
@@ -138,6 +167,8 @@ function resetLevelState(): void {
   footsteps.reset();
   deathAt = null;
   tactics.levelChanged();
+  recorder?.endRun('abandoned');
+  recorder?.startLevel(++levelEpoch);
 }
 
 /** Runs effects from `screenChange` or `lockGranted`, in order. */
@@ -207,6 +238,7 @@ function leavePlaying(ev: 'esc' | 'died' | 'levelComplete'): void {
   const t = now();
   const next = nextScreen('playing', ev);
   if (next === 'dead') deathAt = t;
+  if (ev !== 'esc') recorder?.endRun(ev === 'died' ? 'died' : 'complete');
   apply({ ui: enterFromPlay(ui, next, t), action: null });
 }
 
@@ -218,7 +250,7 @@ function fbPoint(e: MouseEvent): [number, number] {
 
 /**
  * Dev cheats (`devCheat`: F1-F4, only with `?dev`): F1 every weapon and full ammo, F2 god mode on/off (both confirmed
- * by a message, both need a session), F3 the frame-time readout, F4 the tactical decision log. Returns true for a
+ * by a message, both need a session), F3 the frame-time readout, F4 the one-line tactical AI status. Returns true for a
  * cheat key, which then reaches neither the screens nor the browser.
  */
 function devKey(e: KeyboardEvent): boolean {
@@ -271,7 +303,6 @@ const drawDev = (fb: Framebuffer): void => {
   if (DEV && showTacticsLog) {
     const fighting = session ? squads(session.world).length : 0;
     drawTacticsHeader(fb, { status: tactics.status(), squads: fighting, total: tacticsLog.total });
-    drawTacticsLog(fb, tacticsLog.recent());
   }
 };
 const drawUi = (fb: Framebuffer): void => {
@@ -298,7 +329,8 @@ const loop = createGameLoop({
       messages.track(events, renderTime);
       wince.track(events, renderTime);
       routeEvents(events, world, sink);
-      tacticsLog.track(events);
+      const chosen = tacticsLog.track(events);
+      recorder?.afterStep(events, world, chosen);
       footsteps.update(world, sink);
       tactics.afterStep(world);
     }
@@ -333,3 +365,10 @@ const loop = createGameLoop({
   isPaused: () => !(session && ui.screen === 'playing' && locked()),
 });
 loop.start();
+
+if (telemetry) {
+  // Every second, on menus too (zeros without a session).
+  setInterval(() => {
+    telemetry.send(statusMessage(session?.world ?? null, tactics.status(), ARMS, telemetry.postErrors()));
+  }, 1000);
+}

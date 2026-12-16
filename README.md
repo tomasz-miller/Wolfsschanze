@@ -38,8 +38,14 @@ Dev URLs:
 
 - `?give=all` starts with every weapon and full ammo.
 - `?level=boss` plays the boss arena alone.
-- `?dev` enables cheats: F1 all weapons, F2 god mode, F3 frame time, F4 tactical AI log.
+- `?dev` enables cheats: F1 all weapons, F2 god mode, F3 frame time, F4 tactical AI status (one line: AI status,
+  squads in a fight, decisions so far). It also sends tactical AI telemetry to the console below and, with the server
+  connected, to its run log.
+- `?dev&ab=v1,v2` splits the squads between the two prompt versions for an A/B test (v1 alone by default).
 - `?dev=sprites` shows every sprite frame.
+- `/console.html` (dev server only, never in `dist/`) is the tactical AI console: open it in a second window next to a
+  `?dev` game on the same origin to watch each squad decision, its outcome and the per-version board.
+  `/console.html?demo` shows it with sample data, no game needed.
 
 Dev sessions never write the real autosave.
 
@@ -49,14 +55,15 @@ Dev sessions never write the real autosave.
 npm test            # unit tests (Vitest, Node)
 npm run typecheck   # tsc --noEmit
 npm run build       # typecheck and production build
-npm run test:e2e    # Playwright smoke test in Chromium
+npm run test:e2e    # Playwright in Chromium: smoke test, and that dist has no console
 ```
 
 ## Tactical AI server (optional)
 
 A small local server in `tools/tactics-server` lets an on-device model choose squad orders. It listens on
 `127.0.0.1` only and needs Apple Silicon. Setup and model choice are in
-[`tools/tactics-server/README.md`](tools/tactics-server/README.md). Turn it on in Options → Tactical AI.
+[`tools/tactics-server/README.md`](tools/tactics-server/README.md). Turn it on in Options → Tactical AI. The same
+README covers the run log the server writes from `?dev` sessions and `report.py`, the A/B report over those logs.
 
 ## Content
 
