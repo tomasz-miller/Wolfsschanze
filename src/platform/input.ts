@@ -105,8 +105,18 @@ export function createInput(
     }
     state.held.add(k.code);
   };
+  /**
+   * Releases the key. A Shift keyup that reports no Shift still down (`shiftKey` false) drops both Shift codes: after a
+   * clear a held right Shift is stored as ShiftLeft (syncShift), so deleting only ShiftRight would leave the sneak on.
+   * A Shift keyup with the other Shift still down drops only its own code.
+   */
   const onKeyUp = (e: Event): void => {
-    state.held.delete((e as KeyboardEvent).code);
+    const k = e as KeyboardEvent;
+    state.held.delete(k.code);
+    if ((k.code === 'ShiftLeft' || k.code === 'ShiftRight') && k.shiftKey === false) {
+      state.held.delete('ShiftLeft');
+      state.held.delete('ShiftRight');
+    }
   };
   const onMouseMove = (e: Event): void => {
     if (!locked()) return;

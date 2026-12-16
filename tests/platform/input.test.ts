@@ -158,6 +158,36 @@ describe('createInput', () => {
     expect(input.consumeCommand(1).turn).toBeCloseTo(0.1);
   });
 
+  it('a right Shift restored after onBlur ends the sneak on its keyup', () => {
+    const { target, win, doc, input } = setup();
+    (doc as unknown as { pointerLockElement: unknown }).pointerLockElement = target;
+    win.dispatchEvent(ev('keydown', { code: 'ShiftRight', repeat: false, shiftKey: true }));
+    input.onBlur();
+    // The held right Shift comes back as ShiftLeft on the first locked mousemove.
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: true }));
+    win.dispatchEvent(ev('keydown', { code: 'KeyW', repeat: false, shiftKey: true }));
+    expect(input.consumeCommand(1).sneak).toBe(true);
+    // Releasing it reports a ShiftRight keyup with no Shift left down: the sneak ends at once, W stays held.
+    win.dispatchEvent(ev('keyup', { code: 'ShiftRight', shiftKey: false }));
+    const c = input.consumeCommand(1);
+    expect('sneak' in c).toBe(false);
+    expect(c.forward).toBe(1);
+    input.dispose();
+  });
+
+  it('a mousemove without the pointer lock never changes Shift, whatever shiftKey says', () => {
+    const { win, input } = setup();
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: true }));
+    expect([...input.state.held]).toEqual([]);
+    expect('sneak' in input.consumeCommand(1)).toBe(false);
+
+    win.dispatchEvent(ev('keydown', { code: 'ShiftLeft', repeat: false, shiftKey: true }));
+    win.dispatchEvent(ev('mousemove', { movementX: 5, shiftKey: false }));
+    expect([...input.state.held]).toEqual(['ShiftLeft']);
+    expect(input.consumeCommand(1).sneak).toBe(true);
+    input.dispose();
+  });
+
   it('Space is edge-triggered: key repeat does not set use again', () => {
     const { win, input } = setup();
     win.dispatchEvent(ev('keydown', { code: 'Space', repeat: false }));
