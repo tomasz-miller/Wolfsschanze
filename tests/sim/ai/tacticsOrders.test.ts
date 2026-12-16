@@ -390,13 +390,17 @@ describe('push in a search keeps the search timer for after the order', () => {
   ];
   const SEARCH_TICKS = Math.round(SEARCH_TIME / DT);
 
-  /** Ticks the guard stays in search after `done(g)` first holds. */
-  function searchAfter(lastSeen: Vec2, done: (g: Enemy) => boolean): { ticks: number; at: [number, number] } {
+  /** Ticks the guard stays in search after `done(g)` first holds; the push order lasts `ttlSec`. */
+  function searchAfter(
+    lastSeen: Vec2,
+    done: (g: Enemy) => boolean,
+    ttlSec: number = ORDER_TTL,
+  ): { ticks: number; at: [number, number] } {
     const w = mk(LONG_POCKET, [guard(2.5, 2.5, 'W')], { x: 1.5, y: 5.5 });
     const g = w.enemies[0]!;
     setState(g, 'search');
     g.lastSeen = { ...lastSeen };
-    give(g, 'push', 1, w.tick + Math.round(ORDER_TTL / DT));
+    give(g, 'push', 1, w.tick + Math.round(ttlSec / DT));
     let guardTicks = 0;
     while (!done(g) && guardTicks++ < 2000) run(w, 1);
     expect(g.state).toBe('search');
@@ -411,7 +415,9 @@ describe('push in a search keeps the search timer for after the order', () => {
   }
 
   it('when the order expires mid-walk', () => {
-    const { ticks, at } = searchAfter({ x: 17.5, y: 2.5 }, (g) => g.order === undefined);
+    // A guard under an order runs, so with ORDER_TTL it would arrive at x 17 before the order expired; a 3 s order
+    // ends mid-walk at about tile 10.
+    const { ticks, at } = searchAfter({ x: 17.5, y: 2.5 }, (g) => g.order === undefined, 3);
     expect(at[0]).toBeGreaterThan(5);
     expect(at[0]).toBeLessThan(17);
     expect(ticks).toBeGreaterThanOrEqual(SEARCH_TICKS - 1);

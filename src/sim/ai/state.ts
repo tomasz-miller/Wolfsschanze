@@ -17,7 +17,7 @@ export const FIGHTING_STATES: ReadonlySet<AiState> = new Set<AiState>(['alerted'
  * `returnHome` survives only search: any other state (chase on sight, alerted on a shot, the return itself) ends the
  * pending return to duty, so an enemy that later loses the player searches and stands as before (Task 13b).
  * A squad `order` survives only the fighting states (FIGHTING_STATES): death, a return to duty or a run for the alarm
- * ends it (Task 3a).
+ * ends it (Task 3a). The heard spot `investigate` survives only investigate (AI stage A Task 3).
  */
 export function setState(e: Enemy, s: AiState): void {
   e.state = s;
@@ -34,14 +34,56 @@ export function setState(e: Enemy, s: AiState): void {
     e.returnHome = false;
   }
   if (!FIGHTING_STATES.has(s)) delete e.order;
+  if (s !== 'investigate') delete e.investigate;
 }
 
 /**
- * True if the enemy is at its duty and not yet fighting: standing, patrolling, or returning to its post after an alarm
- * switch-off (Task 13b). These states react alike to sight, noise, hits, the knife backstab and the alarm.
+ * True if the enemy is at its duty and not yet fighting: standing, patrolling, returning to its post after an alarm
+ * switch-off (Task 13b), or investigating heard footsteps or a door the player opened (AI stage A Tasks 3-4). These
+ * states react alike to sight, noise, hits, the knife backstab and the alarm.
  */
 export function isOnDuty(e: Enemy): boolean {
-  return e.state === 'stand' || e.state === 'patrol' || e.state === 'return';
+  return e.state === 'stand' || e.state === 'patrol' || e.state === 'return' || e.state === 'investigate';
+}
+
+/**
+ * The enemy heard footsteps or noticed a door the player opened (AI stage A Tasks 3-4) and checks `at`: it
+ * investigates the spot.
+ * - From any other state: enters investigate facing `at`, with no path and `repath` 0, so it plans at once.
+ * - Already investigating a spot in the same tile as `at`: nothing changes (it keeps its path and facing).
+ * - Already investigating, walking to another tile or looking around: `at` becomes the new spot, it faces it and drops
+ *   its path, but `repath` is kept, so path searches stay at most one per REPATH_INTERVAL. Looking around, the
+ *   look-around starts again once it has walked there.
+ * - Already investigating and giving way (`giveWay` > 0): the jam bookkeeping (`giveWay`, `blocked`, `blockedBy`,
+ *   `stall`) is kept, so it goes on backing away from the enemy it jammed with and that enemy still sees the jam; it
+ *   heads for the new spot once the give-way is over. Otherwise the jam bookkeeping goes with the old path, as in
+ *   dropPath. Entry from another state goes through setState, which clears all of it.
+ * Once investigating, the give-way count `yields` is kept across new spots: the RETURN_MAX_GIVE_WAYS cap counts for the
+ * whole investigation (setState zeroes it on entry).
+ * The caller decides who notices (hearPlayerSteps, noticeDoor in sim/noise.ts); this draws no rng value and emits no
+ * event.
+ */
+export function startInvestigating(world: World, e: Enemy, at: Vec2): void {
+  const cur = e.investigate;
+  if (
+    e.state === 'investigate' &&
+    cur !== undefined &&
+    Math.floor(cur.x) === Math.floor(at.x) &&
+    Math.floor(cur.y) === Math.floor(at.y)
+  ) {
+    return;
+  }
+  if (e.state !== 'investigate') {
+    setState(e, 'investigate');
+    e.repath = 0;
+  }
+  e.investigate = { x: at.x, y: at.y };
+  e.angle = angleTo(e.pos, at);
+  e.path = [];
+  if (e.giveWay > 0) return;
+  e.stall = 0;
+  e.blocked = 0;
+  e.blockedBy = undefined;
 }
 
 /**

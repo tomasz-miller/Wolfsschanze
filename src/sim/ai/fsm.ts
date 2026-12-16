@@ -11,6 +11,7 @@ import {
   BLOCKED_REPATH_TIME,
   DOG_MELEE_RANGE,
   ENEMY_RADIUS,
+  ENEMY_RUN_SPEED,
   ENEMY_SPEED,
   GIVE_WAY_TIME,
   MAX_PATH_NODES,
@@ -112,7 +113,7 @@ function unblock(world: World, e: Enemy, goal: Vec2): boolean {
     // side still sees an active jam on its own turn.
     if (e.id > b.id) {
       e.giveWay = GIVE_WAY_TIME;
-      if (e.state === 'return') e.yields++;
+      if (e.state === 'return' || e.state === 'investigate') e.yields++;
     }
     else e.blocked = DT;
     return false;
@@ -149,7 +150,8 @@ function turnRound(e: Enemy): void {
 
 /**
  * True if the enemy is actively trying to move (chasing, patrolling, running for the alarm, wandering in an alarm
- * search or returning to duty) and is held up or giving way right now.
+ * search, returning to duty or walking to heard footsteps or a door the player opened) and is held up or giving way
+ * right now.
  */
 function isPushing(b: Enemy): boolean {
   const moving =
@@ -157,7 +159,8 @@ function isPushing(b: Enemy): boolean {
     b.state === 'patrol' ||
     b.state === 'runToAlarm' ||
     b.state === 'search' ||
-    b.state === 'return';
+    b.state === 'return' ||
+    b.state === 'investigate';
   return moving && (b.blocked > 0 || b.giveWay > 0);
 }
 
@@ -171,13 +174,24 @@ function noteMove(e: Enemy, from: Vec2): void {
 }
 
 /**
+ * Movement speed of `e` in tiles per second: a guard or soldier runs (ENEMY_RUN_SPEED) in chase, while running for the
+ * alarm and under any squad order; everything else, dogs and the boss included, walks at ENEMY_SPEED.
+ */
+export function enemySpeed(e: Enemy): number {
+  if ((e.kind === 'guard' || e.kind === 'soldier') && (e.state === 'chase' || e.state === 'runToAlarm' || e.order)) {
+    return ENEMY_RUN_SPEED[e.kind];
+  }
+  return ENEMY_SPEED[e.kind];
+}
+
+/**
  * Walks one tick along `e.path` (or backs away while giving way), opening unlocked doors on the way and keeping track
  * of other enemies holding it up. `goal` is where the path leads, for the repath around a blocker. Returns true when
  * the enemy is stuck behind another enemy (see unblock), or when a decor footprint stops it short of a last node in a
  * decor tile (the path is then walked out).
  */
 function advance(world: World, e: Enemy, goal: Vec2): boolean {
-  const step = ENEMY_SPEED[e.kind] * DT;
+  const step = enemySpeed(e) * DT;
   const from = { x: e.pos.x, y: e.pos.y };
 
   if (e.giveWay > 0) {
@@ -764,6 +778,60 @@ function walkHome(world: World, e: Enemy): void {
   if (e.path.length === 0 && e.giveWay === 0 && dist(e.pos, home) <= ARRIVE_EPS) standAtPost(e);
 }
 
+/**
+ * `investigate` tick without sight of the player (AI stage A Task 3). With a heard spot (`investigate`) it walks at
+ * walking speed to the centre of that spot's tile like a patrol to a waypoint (findPath, unlocked doors opened on the
+ * way, path searches at most one per REPATH_INTERVAL). It is there once the path is walked out within ARRIVE_EPS of
+ * that centre; no path, stuck behind another enemy or a decor footprint (advance returns true), or RETURN_MAX_GIVE_WAYS
+ * give-ways in this state (a head-on jam, counted in unblock) end the walk where it is. Either way the spot is
+ * cleared and `stateTime` restarts: it looks around in place (turning at SEARCH_TURN_SPEED) and after SEARCH_TIME
+ * returns to duty (returnToDuty: a patroller resumes its route, anyone else walks back to its post).
+ */
+function investigate(world: World, e: Enemy): void {
+  const spot = e.investigate;
+  if (!spot) {
+    if (e.stateTime >= SEARCH_TIME) {
+      returnToDuty(e);
+      return;
+    }
+    e.angle = normAngle(e.angle + SEARCH_TURN_SPEED * DT);
+    return;
+  }
+  // A head-on jam in a 1-wide corridor must not push it back all the way (as walkHome): after RETURN_MAX_GIVE_WAYS
+  // give-ways in this state the walk ends where it is.
+  if (e.yields >= RETURN_MAX_GIVE_WAYS && e.giveWay === 0) {
+    endInvestigateWalk(e);
+    return;
+  }
+  const goal = centreOf(spot);
+  if (e.path.length === 0 && e.giveWay === 0) {
+    if (dist(e.pos, goal) <= ARRIVE_EPS) {
+      endInvestigateWalk(e);
+      return;
+    }
+    if (e.repath > 0) return;
+    e.repath = REPATH_INTERVAL;
+    const path = findPath(world, e.pos, goal);
+    if (path === null) {
+      endInvestigateWalk(e);
+      return;
+    }
+    e.path = path.length > 0 ? path : [goal];
+  }
+  if (advance(world, e, goal)) {
+    endInvestigateWalk(e);
+    return;
+  }
+  if (e.path.length === 0 && e.giveWay === 0 && dist(e.pos, goal) <= ARRIVE_EPS) endInvestigateWalk(e);
+}
+
+/** The walk to the heard spot is over (arrived, no path or stuck): clear the spot and start the look-around. */
+function endInvestigateWalk(e: Enemy): void {
+  delete e.investigate;
+  e.stateTime = 0;
+  dropPath(e);
+}
+
 function search(world: World, e: Enemy): void {
   if (canSee(world, e)) {
     if (e.order?.kind === 'ambush') delete e.order; // seen: the ambush is over (R6)
@@ -818,6 +886,7 @@ export function updateEnemies(world: World): void {
       case 'stand':
       case 'patrol':
       case 'return':
+      case 'investigate':
         if (canSee(world, e)) {
           becomeAlerted(world, e);
           const partner = byId(world, e.partner);
@@ -826,6 +895,8 @@ export function updateEnemies(world: World): void {
           patrol(world, e);
         } else if (e.state === 'return') {
           walkHome(world, e);
+        } else if (e.state === 'investigate') {
+          investigate(world, e);
         }
         break;
       case 'alerted':

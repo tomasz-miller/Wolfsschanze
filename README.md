@@ -28,6 +28,7 @@ Open `http://localhost:5173` and choose New Game. The mouse locks when play star
 | Action | Control |
 | --- | --- |
 | Move, strafe | W A S D |
+| Sneak (slow, quiet steps) | Left Shift (hold) |
 | Turn | Mouse |
 | Fire | Left click |
 | Use (doors, switches, lift) | Space |

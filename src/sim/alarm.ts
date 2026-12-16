@@ -163,8 +163,8 @@ export function touchesAlarmSwitch(world: World, pos: Vec2, goal: Vec2): boolean
 /**
  * Turns the level alarm on (R13e). A call while the alarm is on does nothing; otherwise it sets `alarm.active`,
  * `alarm.tick` (so the tick is that of the latest trigger, Task 13b) and emits one `alarm` event. Enemies standing,
- * patrolling, returning to duty, alerted or running for the alarm switch to search (patrols end; the search wanders
- * while the alarm is on, see sim/ai/fsm.ts). Deviation from the plan's "all non-dead → search":
+ * patrolling, returning to duty, investigating, alerted or running for the alarm switch to search (patrols end; the
+ * search wanders while the alarm is on, see sim/ai/fsm.ts). Deviation from the plan's "all non-dead → search":
  * enemies in chase, attack or pain keep their state, so a fight already under way is not interrupted, and enemies
  * already searching simply go on searching in alarm mode. A boss keeps his state whatever it is (R16e).
  */

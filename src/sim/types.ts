@@ -20,6 +20,8 @@ export interface Command {
   select?: WeaponId;
   /** Mouse wheel step: 1 = next owned weapon in slot order, -1 = previous, wrapping. Ignored when `select` is set. */
   cycle?: -1 | 1;
+  /** Left Shift held: move at PLAYER_SNEAK_SPEED. Set only when true, so vanilla commands and hashes are unchanged. */
+  sneak?: true;
   /** Squad advice from the tactical model (sim/ai/tactics.ts); absent or empty changes nothing, not even the rng. */
   tactics?: SquadAdvice[];
 }
@@ -78,6 +80,8 @@ export interface Player {
   god: boolean;
   /** True if the player actually moved this tick (set by the movement step); lowers enemy hit chance. */
   moved: boolean;
+  /** True only on a tick where the player moved with `Command.sneak`; deleted otherwise (never false). */
+  sneaking?: true;
 }
 
 export interface Door {
@@ -110,6 +114,11 @@ export type AiState =
   | 'search'
   /** Walking back to the spawn position after an alarm switch-off, then stand (Task 13b). */
   | 'return'
+  /**
+   * On duty but heard footsteps or noticed a door the player opened (AI stage A Tasks 3-4): walks to the spot
+   * (`investigate`), looks around there for SEARCH_TIME, then returns to duty.
+   */
+  | 'investigate'
   | 'pain'
   | 'dead';
 
@@ -161,6 +170,12 @@ export interface Enemy {
   deathTick: number;
   /** runToAlarm: centre of the tile in front of the alarm switch the enemy runs to (R13c). */
   runTo?: Vec2;
+  /**
+   * investigate: the spot to check (where footsteps were heard, or the tile in front of a door the player opened),
+   * while the enemy still walks there; deleted on arrival (it then looks around) and outside investigate (see
+   * setState).
+   */
+  investigate?: Vec2;
   /** Alarm-mode search: centre of the tile the enemy wanders around; unset while it still heads for `lastSeen` (R13f). */
   wander?: Vec2;
   /** Alarm-mode search: seconds left pausing at the current spot. */

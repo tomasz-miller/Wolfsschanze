@@ -2,6 +2,8 @@ import type { WeaponId } from './types';
 
 /** All simulation numbers live here. Distances in tiles, speeds in tiles per second. */
 export const PLAYER_SPEED = 3.0;
+/** Player speed while sneaking (Left Shift held). */
+export const PLAYER_SNEAK_SPEED = 1.5;
 export const PLAYER_RADIUS = 0.25;
 /** Door tiles with `open` at or above this value no longer block the player. */
 export const DOOR_PASSABLE_OPEN = 0.9;
@@ -43,6 +45,11 @@ export const LAMP_HIT_RADIUS = 0.08;
 
 /** Enemy walking speed in tiles per second (R11b). */
 export const ENEMY_SPEED = { guard: 1.6, soldier: 1.6, boss: 1.4, dog: 4.5 } as const;
+/**
+ * Run speed in tiles per second of a guard or soldier in chase, running for the alarm or under a squad order (AI stage
+ * A Task 2, ADR-006); see enemySpeed in sim/ai/fsm.ts. Dogs and the boss have no run speed.
+ */
+export const ENEMY_RUN_SPEED = { guard: 2.6, soldier: 2.6 } as const;
 /** Half-width of the enemy view cone: 60 degrees, stored in radians. */
 export const VIEW_HALF_ANGLE = (60 * Math.PI) / 180;
 /** Enemies see the player up to this many tiles away. */
@@ -110,6 +117,16 @@ export const BOSS_DOGS_TOTAL = 6;
 
 /** A player firearm shot is heard by enemies at most this many tiles away along passable tiles (R13a). */
 export const NOISE_MAX_DIST = 20;
+/**
+ * The player's footsteps (walking, not sneaking) are heard by enemies on duty at most this many tiles away, along the
+ * same flood as shots (AI stage A Task 3).
+ */
+export const STEP_NOISE_DIST = 3;
+/**
+ * An enemy on duty hears the player open a closed door at most this many tiles from the door tile, along the same flood
+ * as shots (AI stage A Task 4); one that sees the door's centre notices it at any distance it can see.
+ */
+export const DOOR_NOISE_DIST = 6;
 /** An alerted guard or soldier runs for an alarm switch only if the tile in front of it is at most this far (R13c). */
 export const ALARM_SWITCH_MAX_PATH = 12;
 /**

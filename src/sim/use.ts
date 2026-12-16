@@ -1,6 +1,7 @@
 import { switchAlarmOff } from './alarm';
 import { USE_RANGE } from './tuning';
 import { doorAt, openDoor } from './doors';
+import { noticeDoor } from './noise';
 import { isTileFreeForPushwall } from './pushwalls';
 import type { World } from './types';
 
@@ -34,8 +35,9 @@ function findTarget(world: World): { x: number; y: number } | undefined {
 }
 
 /**
- * Handles the `use` command: opens doors, pushes secret walls, switches the alarm off (see switchAlarmOff), calls the
- * elevator. Only while playing. The elevator is locked (one `exitLocked`) while a boss is alive (R16f).
+ * Handles the `use` command: opens doors (a closed one is noticed, see noticeDoor), pushes secret walls, switches the
+ * alarm off (see switchAlarmOff), calls the elevator. Only while playing. The elevator is locked (one `exitLocked`)
+ * while a boss is alive (R16f).
  */
 export function tryUse(world: World): void {
   // A player killed earlier this tick (by an enemy) can no longer use anything, the elevator included.
@@ -52,7 +54,11 @@ export function tryUse(world: World): void {
       world.events.push({ t: 'locked', key: d.lock });
       return;
     }
+    // Only a door the player starts opening from closed is noticed (AI stage A Task 4); reopening a closing door or
+    // holding an open one is not.
+    const wasClosed = d.state === 'closed';
     openDoor(world, d);
+    if (wasClosed) noticeDoor(world, d);
     return;
   }
 
