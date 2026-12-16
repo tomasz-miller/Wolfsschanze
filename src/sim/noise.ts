@@ -102,9 +102,10 @@ export function hearPlayerSteps(world: World): void {
  * The tile an enemy checks after a door opened (AI stage A Task 4): the centre of the door's neighbour on the passage
  * axis, on the enemy's side. The axis is E-W when both the N and S neighbours are not empty (the renderer's door plane
  * x = tx + 0.5), else N-S. The enemy's side is the neighbour it reaches in fewer steps without crossing the door: a
- * 4-neighbour flood from its tile over walkable tiles (isWalkable, as enemies path) with the door tile left out, at
- * most DOOR_NOISE_DIST + 1 steps, as ambushSpot picks its side. When neither neighbour is reached (an enemy that only
- * sees the door from farther away) or both at the same count, the side is the sign of the enemy's offset from the door
+ * 4-neighbour flood from its tile over walkable tiles (isWalkable, as enemies path) with the door tile left out, as
+ * ambushSpot picks its side. The flood is bounded only by the grid size, not by DOOR_NOISE_DIST: hearing ignores solid
+ * decor but walking does not, so a heard enemy may need a longer detour. When neither neighbour is reached (no route
+ * to either without the door) or both at the same count, the side is the sign of the enemy's offset from the door
  * centre along the axis; an offset of exactly 0 takes the negative side (W or N). Pure geometry, no rng.
  */
 function doorFront(world: World, d: Door, from: Vec2): Vec2 {
@@ -112,7 +113,7 @@ function doorFront(world: World, d: Door, from: Vec2): Vec2 {
   const ew = world.grid.tile(d.x, d.y - 1) !== 'empty' && world.grid.tile(d.x, d.y + 1) !== 'empty';
   const [ax, ay] = ew ? [1, 0] : [0, 1];
   const open = (x: number, y: number): boolean => !(x === d.x && y === d.y) && isWalkable(world, x, y);
-  const reach = flood(world, from, DOOR_NOISE_DIST + 1, open);
+  const reach = flood(world, from, width * height, open);
   const at = (x: number, y: number): number =>
     x < 0 || y < 0 || x >= width || y >= height ? -1 : reach[y * width + x]!;
   const neg = at(d.x - ax, d.y - ay);

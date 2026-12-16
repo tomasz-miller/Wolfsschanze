@@ -363,4 +363,33 @@ describe('door noticed', () => {
       expect(dist(e0(w).pos, { x: 6.5, y: 3.5 })).toBeLessThan(1e-6);
     }
   });
+
+  it('a guard that hears the door but must walk round solid decor still checks the side it can reach', () => {
+    // Door (5,5) between walls N and S: the passage runs E-W. The guard at (3,3) faces east and cannot see the door; it
+    // hears it at 6 sound steps (sound ignores decor). Two solid barrels at (4,3) and (4,2) make its walk to the east
+    // neighbour (6,5) 9 steps, past DOOR_NOISE_DIST + 1; the west neighbour (4,5) is reachable only through the door.
+    // Its position projects onto the west side (offset -2), the player's side.
+    const GRID = ['#########', '#.......#', '#.......#', '#.......#', '######.##', '#....D.##', '#....####', '#########'];
+    const barrel = (x: number, y: number): LevelObject => ({ type: 'decor', sprite: 'barrel', x, y, solid: true });
+    const doorTile = { x: 5, y: 5 };
+    const eastFront = { x: 6.5, y: 5.5 };
+    const w = mk(GRID, [guard(3.5, 3.5, 'E'), barrel(4.5, 3.5), barrel(4.5, 2.5)], { x: 4, y: 5, facing: 'E' });
+    const ev = run(w, 1, USE);
+    expect(ev).toEqual([{ t: 'door', x: 5, y: 5, open: true }]);
+    const g = e0(w);
+    expect(g.state).toBe('investigate');
+    expect(g.investigate).toEqual(eastFront);
+
+    // The player slips into the west room's south-west corner; the guard walks round the barrels to the east neighbour
+    // and never sets foot in the door tile on the way.
+    w.player.pos = { x: 1.5, y: 6.5 };
+    let n = 0;
+    while (dist(e0(w).pos, eastFront) > 1e-6 && n < ticks(15)) {
+      run(w, 1);
+      n++;
+      expect(e0(w).state).toBe('investigate');
+      expect(Math.floor(e0(w).pos.x) === doorTile.x && Math.floor(e0(w).pos.y) === doorTile.y).toBe(false);
+    }
+    expect(dist(e0(w).pos, eastFront)).toBeLessThan(1e-6);
+  });
 });
